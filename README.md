@@ -4,7 +4,7 @@ A React Native app (Expo, TypeScript) for the one person who organizes a regular
 
 Players never install it. There is no account, no server, and no real money handling. Everything stays in AsyncStorage on the organizer's phone.
 
-This is an Expo SDK 54 project so it opens in the Expo Go app from the App Store and Play Store.
+This is an Expo SDK 57 project so it opens in the current Expo Go app from the App Store and Play Store.
 
 ## What it does
 
@@ -29,7 +29,7 @@ npx expo start
 
 ## Test on your phone with Expo Go
 
-1. Install **Expo Go** from the App Store or Play Store. Use the store app. It matches SDK 54.
+1. Install **Expo Go** from the App Store or Play Store. Use the current store app. It matches SDK 57.
 2. On the computer running this project, start the dev server:
 
 ```bash
