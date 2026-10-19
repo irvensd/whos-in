@@ -1,0 +1,239 @@
+import {
+  applyRsvp,
+  applySessionPatch,
+  cashAppPayUrl,
+  courtsNeeded,
+  defaultCap,
+  enforceCap,
+  exportRosterPayload,
+  inviteText,
+  lineupText,
+  mergeImportedRoster,
+  nextWeeklyDate,
+  parseRosterImport,
+  perPlayerFee,
+  repeatSession,
+  sessionStats,
+  stillOwesText,
+  upcomingSession,
+  venmoPayUrl,
+} from './logic';
+import type { Player, Session } from './types';
+
+function session(partial: Partial<Session> = {}): Session {
+  return {
+    id: 's1',
+    date: '2026-10-24',
+    time: '08:00',
+    venue: 'Memorial Park',
+    courts: 2,
+    cap: 8,
+    totalCost: 32,
+    splitMode: 'even',
+    fixedPerPlayer: 0,
+    rsvps: {},
+    waitlistOrder: [],
+    inOrder: [],
+    paid: {},
+    createdAt: 1,
+    ...partial,
+  };
+}
+
+const players: Player[] = [
+  { id: 'a', name: 'Alex', level: '', venmo: '', cashapp: '' },
+  { id: 'b', name: 'Blair', level: '', venmo: '', cashapp: '' },
+  { id: 'c', name: 'Casey', level: '', venmo: '', cashapp: '' },
+  { id: 'd', name: 'Drew', level: '', venmo: '', cashapp: '' },
+  { id: 'e', name: 'Eden', level: '', venmo: '', cashapp: '' },
+];
+
+describe('courts and cap', () => {
+  it('defaults cap to 4 per court', () => {
+    expect(defaultCap(3)).toBe(12);
+    expect(defaultCap(0)).toBe(0);
+  });
+
+  it('counts courts needed from In players', () => {
+    expect(courtsNeeded(0)).toBe(0);
+    expect(courtsNeeded(1)).toBe(1);
+    expect(courtsNeeded(4)).toBe(1);
+    expect(courtsNeeded(5)).toBe(2);
+    expect(courtsNeeded(12)).toBe(3);
+  });
+});
+
+describe('RSVP waitlist', () => {
+  it('sends the next In to waitlist once the cap is full', () => {
+    let current = session({ cap: 2 });
+    current = applyRsvp(current, 'a', 'in');
+    current = applyRsvp(current, 'b', 'in');
+    current = applyRsvp(current, 'c', 'in');
+    expect(current.rsvps.a).toBe('in');
+    expect(current.rsvps.b).toBe('in');
+    expect(current.rsvps.c).toBe('waitlist');
+    expect(current.waitlistOrder).toEqual(['c']);
+    expect(sessionStats(current).open).toBe(0);
+    expect(sessionStats(current).waitlist).toBe(1);
+  });
+
+  it('promotes the first waitlisted player when a spot opens', () => {
+    let current = session({ cap: 2 });
+    current = applyRsvp(current, 'a', 'in');
+    current = applyRsvp(current, 'b', 'in');
+    current = applyRsvp(current, 'c', 'in');
+    current = applyRsvp(current, 'd', 'in');
+    expect(current.waitlistOrder).toEqual(['c', 'd']);
+    current = applyRsvp(current, 'a', 'out');
+    expect(current.rsvps.a).toBe('out');
+    expect(current.rsvps.c).toBe('in');
+    expect(current.rsvps.d).toBe('waitlist');
+    expect(current.waitlistOrder).toEqual(['d']);
+  });
+
+  it('keeps an explicit Waitlist tap even when a spot is open', () => {
+    let current = applyRsvp(session({ cap: 4 }), 'a', 'waitlist');
+    expect(current.rsvps.a).toBe('waitlist');
+    expect(sessionStats(current).in).toBe(0);
+    expect(sessionStats(current).open).toBe(4);
+  });
+
+  it('clears a status when the same chip is tapped again', () => {
+    let current = applyRsvp(session(), 'a', 'maybe');
+    current = applyRsvp(current, 'a', 'maybe');
+    expect(current.rsvps.a).toBeUndefined();
+  });
+
+  it('moves extra In players to the waitlist when the cap shrinks', () => {
+    let current = session({ cap: 3 });
+    current = applyRsvp(current, 'a', 'in');
+    current = applyRsvp(current, 'b', 'in');
+    current = applyRsvp(current, 'c', 'in');
+    current = applySessionPatch(current, { cap: 1 });
+    expect(sessionStats(current).in).toBe(1);
+    expect(current.rsvps.a).toBe('in');
+    expect(current.rsvps.b).toBe('waitlist');
+    expect(current.rsvps.c).toBe('waitlist');
+  });
+
+  it('promotes waitlist when the cap grows', () => {
+    let current = session({ cap: 1 });
+    current = applyRsvp(current, 'a', 'in');
+    current = applyRsvp(current, 'b', 'in');
+    current = applySessionPatch(current, { cap: 2 });
+    expect(current.rsvps.b).toBe('in');
+    expect(sessionStats(current).waitlist).toBe(0);
+  });
+});
+
+describe('fees and pay links', () => {
+  it('splits the court cost across In players', () => {
+    let current = session({ totalCost: 36, splitMode: 'even' });
+    current = applyRsvp(current, 'a', 'in');
+    current = applyRsvp(current, 'b', 'in');
+    current = applyRsvp(current, 'c', 'in');
+    expect(perPlayerFee(current)).toBe(12);
+  });
+
+  it('uses a fixed per-player price when selected', () => {
+    expect(perPlayerFee(session({ splitMode: 'fixed', fixedPerPlayer: 8.5 }))).toBe(8.5);
+  });
+
+  it('returns 0 for an even split with nobody In', () => {
+    expect(perPlayerFee(session({ totalCost: 40 }))).toBe(0);
+  });
+
+  it('builds Venmo and Cash App links with amount and note', () => {
+    expect(venmoPayUrl('@Irvens', 7.2, 'Sat pickleball')).toBe(
+      'https://venmo.com/Irvens?txn=pay&amount=7.20&note=Sat+pickleball',
+    );
+    expect(cashAppPayUrl('$irvens', 7.2)).toBe('https://cash.app/$irvens/7.20');
+  });
+});
+
+describe('copy and recurring', () => {
+  it('builds a short invite for the group text', () => {
+    const text = inviteText(session());
+    expect(text).toContain("Who's In:");
+    expect(text).toContain('Memorial Park');
+    expect(text).toContain('2 courts, 8 spots');
+    expect(text).toContain('Reply IN, OUT, or MAYBE');
+    expect(text).not.toMatch(/[—–]/);
+  });
+
+  it('builds a lineup and a still-owes reminder', () => {
+    let current = applyRsvp(session(), 'a', 'in');
+    current = applyRsvp(current, 'b', 'in');
+    current.paid = { a: true };
+    expect(lineupText(current, players)).toContain('In (2): Alex, Blair');
+    const owes = stillOwesText(current, players, { venmo: 'irvens', cashapp: 'irvens' });
+    expect(owes).toContain('- Blair');
+    expect(owes).not.toContain('- Alex');
+    expect(owes).toContain('https://venmo.com/irvens');
+  });
+
+  it('repeats last week with date plus 7 days and empty RSVPs', () => {
+    const last = applyRsvp(session({ date: '2026-10-17' }), 'a', 'in');
+    last.paid = { a: true };
+    const next = repeatSession(last, 99);
+    expect(next.date).toBe('2026-10-24');
+    expect(next.rsvps).toEqual({});
+    expect(next.paid).toEqual({});
+    expect(next.id).not.toBe(last.id);
+  });
+
+  it('adds seven days across a month boundary', () => {
+    expect(nextWeeklyDate('2026-10-29')).toBe('2026-11-05');
+  });
+
+  it('picks the next upcoming session, else the latest', () => {
+    const sessions = [
+      session({ id: 'old', date: '2026-10-10' }),
+      session({ id: 'soon', date: '2026-10-25' }),
+      session({ id: 'later', date: '2026-11-01' }),
+    ];
+    expect(upcomingSession(sessions, '2026-10-19')?.id).toBe('soon');
+    expect(upcomingSession(sessions, '2026-12-01')?.id).toBe('later');
+  });
+});
+
+describe('roster export and import', () => {
+  it('round trips a roster file', () => {
+    const payload = exportRosterPayload({
+      players: [{ id: 'p1', name: 'Alex', level: '3.5', venmo: 'alex', cashapp: '' }],
+      settings: { venmo: 'org', cashapp: 'org', defaultVenue: 'Memorial Park', defaultTime: '08:00', defaultCourts: 2 },
+    });
+    const imported = parseRosterImport(JSON.stringify(payload));
+    expect(imported.players[0].name).toBe('Alex');
+    expect(imported.settings?.venmo).toBe('org');
+  });
+
+  it('rejects a file that is not a roster', () => {
+    expect(() => parseRosterImport('{"foo":1}')).toThrow(/roster/i);
+  });
+
+  it('merges imported players by name without wiping the session list', () => {
+    const state = {
+      version: 1 as const,
+      players: [{ id: 'p1', name: 'Alex', level: '', venmo: '', cashapp: '' }],
+      sessions: [session({ id: 'keep' })],
+      settings: { venmo: '', cashapp: '', defaultVenue: '', defaultTime: '08:00', defaultCourts: 2 },
+    };
+    const next = mergeImportedRoster(state, {
+      players: [
+        { id: 'x', name: 'Alex', level: '4.0', venmo: 'alex', cashapp: '' },
+        { id: 'y', name: 'Blair', level: '', venmo: '', cashapp: 'blair' },
+      ],
+      settings: null,
+    });
+    expect(next.sessions).toEqual(state.sessions);
+    expect(next.players).toHaveLength(2);
+    expect(next.players[0].level).toBe('4.0');
+  });
+});
+
+describe('enforceCap helper', () => {
+  it('does not invent RSVPs on an empty session', () => {
+    expect(enforceCap(session()).rsvps).toEqual({});
+  });
+});

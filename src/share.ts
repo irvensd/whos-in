@@ -1,0 +1,57 @@
+import * as Clipboard from 'expo-clipboard';
+import * as DocumentPicker from 'expo-document-picker';
+import { File, Paths } from 'expo-file-system';
+import * as Linking from 'expo-linking';
+import * as Sharing from 'expo-sharing';
+import { Share } from 'react-native';
+
+export async function shareText(message: string): Promise<string> {
+  try {
+    const result = await Share.share({ message });
+    if (result.action === Share.dismissedAction) return '';
+    return 'Shared.';
+  } catch {
+    return copyText(message);
+  }
+}
+
+export async function copyText(message: string): Promise<string> {
+  try {
+    await Clipboard.setStringAsync(message);
+    return 'Copied.';
+  } catch {
+    return 'Copy failed.';
+  }
+}
+
+export async function openLink(url: string): Promise<string> {
+  try {
+    await Linking.openURL(url);
+    return '';
+  } catch {
+    return 'Could not open that link.';
+  }
+}
+
+export async function exportRosterFile(json: string): Promise<string> {
+  const file = new File(Paths.cache, 'whos-in-roster.json');
+  file.write(json);
+  if (await Sharing.isAvailableAsync()) {
+    await Sharing.shareAsync(file.uri, {
+      mimeType: 'application/json',
+      dialogTitle: 'Export roster',
+      UTI: 'public.json',
+    });
+    return 'Roster file ready to share.';
+  }
+  return copyText(json);
+}
+
+export async function pickRosterFile(): Promise<string | null> {
+  const result = await DocumentPicker.getDocumentAsync({
+    type: 'application/json',
+    copyToCacheDirectory: true,
+  });
+  if (result.canceled || !result.assets?.[0]) return null;
+  return new File(result.assets[0].uri).text();
+}
