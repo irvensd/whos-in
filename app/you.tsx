@@ -1,0 +1,64 @@
+import { useRouter } from 'expo-router';
+import { useState } from 'react';
+import { Pressable, ScrollView, Text } from 'react-native';
+import { Field, Flash, Lede, Screen, textStyles } from '../src/components/ui';
+import { useApp } from '../src/context';
+import { colors } from '../src/theme';
+
+export default function YouScreen() {
+  const router = useRouter();
+  const { store, state, flash, setFlash } = useApp();
+  const profile = state.profile;
+  const [name, setName] = useState(profile?.name || '');
+  const [venmo, setVenmo] = useState(profile?.venmo || '');
+  const [cashapp, setCashapp] = useState(profile?.cashapp || '');
+
+  if (!profile) {
+    return (
+      <Screen>
+        <Lede>Sign in on the home screen first.</Lede>
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen>
+      <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 8, paddingBottom: 40, gap: 14 }}>
+        <Lede>{profile.email ? `Signed in as ${profile.email}. This account stays yours when you switch phones.` : 'This name is on this phone. Sign in to keep an account when you switch phones.'}</Lede>
+        <Pressable
+          accessibilityRole="button"
+          onPress={async () => {
+            await store.signOut();
+            setFlash('');
+            router.replace('/');
+          }}
+        >
+          <Text style={{ ...textStyles.strong, color: colors.faint }}>Sign out</Text>
+        </Pressable>
+        <Flash text={flash} />
+        <Field label="Name" value={name} onChangeText={setName} />
+        <Field label="Venmo" value={venmo} onChangeText={setVenmo} placeholder="yourname" />
+        <Field label="Cash App" value={cashapp} onChangeText={setCashapp} placeholder="yourname" />
+        <Pressable
+          accessibilityRole="button"
+          onPress={async () => {
+            const trimmed = name.trim();
+            if (!trimmed) {
+              setFlash('Add your name first.');
+              return;
+            }
+            try {
+              await store.saveProfile({ ...profile, name: trimmed, venmo, cashapp });
+              setFlash('Saved.');
+              router.back();
+            } catch (error) {
+              setFlash(error instanceof Error ? error.message : 'Could not save.');
+            }
+          }}
+        >
+          <Text style={{ ...textStyles.strong, color: colors.faint }}>Save</Text>
+        </Pressable>
+      </ScrollView>
+    </Screen>
+  );
+}

@@ -1,26 +1,49 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
+import { Platform } from 'react-native';
 import { AppProvider } from '../src/context';
 import { colors } from '../src/theme';
+
+function HideScrollbars() {
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return undefined;
+    const style = document.createElement('style');
+    style.textContent = '*{scrollbar-width:none} *::-webkit-scrollbar{width:0;height:0;display:none}';
+    document.head.appendChild(style);
+    return () => style.remove();
+  }, []);
+  return null;
+}
 
 export default function RootLayout() {
   return (
     <AppProvider>
-      <StatusBar style="light" />
+      <HideScrollbars />
+      <StatusBar style="dark" />
       <Stack
         screenOptions={{
-          headerStyle: { backgroundColor: colors.court },
-          headerTintColor: colors.ball,
-          headerTitleStyle: { fontWeight: '800' },
-          contentStyle: { backgroundColor: colors.paper },
+          headerStyle: { backgroundColor: colors.canvas },
+          headerTintColor: colors.ink,
+          headerTitleStyle: { fontWeight: '600', fontSize: 17 },
+          headerShadowVisible: false,
+          headerBackButtonDisplayMode: 'minimal',
+          contentStyle: { backgroundColor: colors.canvas },
         }}
       >
-        <Stack.Screen name="index" options={{ title: "Who's In" }} />
-        <Stack.Screen name="new" options={{ title: 'New session' }} />
-        <Stack.Screen name="roster" options={{ title: 'Roster' }} />
-        <Stack.Screen name="session/[id]/index" options={{ title: 'Tally' }} />
-        <Stack.Screen name="session/[id]/edit" options={{ title: 'Edit session' }} />
-        <Stack.Screen name="session/[id]/money" options={{ title: 'Money' }} />
+        <Stack.Screen name="index" options={{ headerShown: false, title: 'Home', headerBackTitle: 'Home' }} />
+        <Stack.Screen name="you" options={{ title: 'You' }} />
+        <Stack.Screen name="new-group" options={{ title: 'New group' }} />
+        <Stack.Screen name="search" options={{ title: 'Search groups' }} />
+        <Stack.Screen name="join/index" options={{ title: 'Join a group' }} />
+        <Stack.Screen name="join/[code]" options={{ title: 'Join a group' }} />
+        <Stack.Screen name="group/[id]/index" options={{ title: 'Group' }} />
+        <Stack.Screen name="group/[id]/settings" options={{ title: 'Group settings' }} />
+        <Stack.Screen name="group/[id]/new" options={{ title: 'New session' }} />
+        <Stack.Screen name="group/[id]/session/[sessionId]/index" options={{ title: 'Tally' }} />
+        <Stack.Screen name="group/[id]/session/[sessionId]/edit" options={{ title: 'Edit session' }} />
+        <Stack.Screen name="group/[id]/session/[sessionId]/money" options={{ title: 'Money' }} />
+        <Stack.Screen name="pay-return" options={{ headerShown: false, title: 'Card' }} />
       </Stack>
     </AppProvider>
   );

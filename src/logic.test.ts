@@ -12,6 +12,7 @@ import {
   nextWeeklyDate,
   parseRosterImport,
   perPlayerFee,
+  playerCharge,
   repeatSession,
   sessionStats,
   stillOwesText,
@@ -141,6 +142,14 @@ describe('fees and pay links', () => {
 
   it('returns 0 for an even split with nobody In', () => {
     expect(perPlayerFee(session({ totalCost: 40 }))).toBe(0);
+  });
+
+  it('prices a $4 court share so the fee kept is 50 cents', () => {
+    const charge = playerCharge(4);
+    expect(charge.courtCents).toBe(400);
+    expect(charge.feeCents).toBeGreaterThanOrEqual(50);
+    expect(charge.courtCents + charge.cardCents + charge.feeCents).toBe(charge.totalCents);
+    expect(charge.totalCents).toBe(494);
   });
 
   it('builds Venmo and Cash App links with amount and note', () => {

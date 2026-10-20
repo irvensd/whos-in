@@ -1,0 +1,129 @@
+import { ensureDemoGroups, demoGroups } from './demo';
+import { applyGroupAction, createGroup, joinGroup, joinOpenGroup, leaveGroup, searchGroups, viewGroup } from './groups';
+import { sessionStats } from './logic';
+import type { Profile } from './types';
+
+const alex: Profile = { id: 'u_alex', name: 'Alex', venmo: '', cashapp: '' };
+const blair: Profile = { id: 'u_blair', name: 'Blair', venmo: '', cashapp: '' };
+
+function draft() {
+  return {
+    date: '2026-10-24',
+    time: '08:00',
+    venue: 'Memorial Park',
+    courts: 1,
+    cap: 2,
+    totalCost: 16,
+    splitMode: 'even' as const,
+    fixedPerPlayer: '',
+  };
+}
+
+describe('demo groups', () => {
+  it('adds the public and private samples once', () => {
+    const samples = demoGroups();
+    expect(samples.map((group) => group.visibility).sort()).toEqual(['private', 'public', 'public']);
+    expect(samples.find((group) => group.name === 'City league')?.members).toHaveLength(51);
+    expect(samples.every((group) => group.members.some((member) => member.id === 'demo_robin'))).toBe(true);
+    const once = ensureDemoGroups([]);
+    expect(ensureDemoGroups(once)).toBe(once);
+    expect(once.find((group) => group.visibility === 'private')?.createdBy).toBe('demo_maya');
+  });
+});
+
+describe('groups', () => {
+  it('hides a private group from search and from people without the code', () => {
+    const crew = createGroup({ name: 'Tuesday night', venue: 'Memorial Park', owner: alex, visibility: 'private' });
+    const park = createGroup({ name: 'Park open play', venue: 'Memorial Park', owner: alex, visibility: 'public' });
+    expect(searchGroups([crew, park], 'park', blair.id).map((group) => group.name)).toEqual(['Park open play']);
+    expect(searchGroups([crew, park], 'tuesday', alex.id).map((group) => group.name)).toEqual(['Tuesday night']);
+    expect(() => viewGroup(crew, blair.id)).toThrow(/private/);
+    expect(viewGroup(park, blair.id).code).toBe('');
+    expect(viewGroup(park, blair.id).sessions).toEqual([]);
+    expect(() => joinOpenGroup(crew, blair)).toThrow(/private/);
+    const member = joinOpenGroup(park, blair);
+    expect(() => applyGroupAction(member, { type: 'set-visibility', actorId: blair.id, visibility: 'private' })).toThrow(/created/);
+    const opened = applyGroupAction(park, { type: 'set-visibility', actorId: alex.id, visibility: 'private' });
+    expect(opened.visibility).toBe('private');
+    expect(opened.createdBy).toBe(alex.id);
+    const joined = joinOpenGroup(park, blair);
+    expect(joined.members.some((member) => member.id === blair.id)).toBe(true);
+  });
+
+  it('lets a member reply for themselves and keeps strangers out', () => {
+    const created = createGroup({ name: 'Tuesday night', venue: 'Memorial Park', owner: alex });
+    const joined = joinGroup(created, blair);
+    const session = applyGroupAction(joined, { type: 'create-session', actorId: alex.id, draft: draft() }).sessions[0];
+    const replied = applyGroupAction(
+      { ...joined, sessions: [session] },
+      { type: 'rsvp', actorId: blair.id, sessionId: session.id, memberId: blair.id, status: 'in' },
+    );
+    expect(replied.sessions[0].rsvps[blair.id]).toBe('in');
+    expect(() =>
+      applyGroupAction(replied, { type: 'rsvp', actorId: blair.id, sessionId: session.id, memberId: alex.id, status: 'out' }),
+    ).toThrow(/your own reply/);
+    const hostEdit = applyGroupAction(replied, {
+      type: 'rsvp',
+      actorId: alex.id,
+      sessionId: session.id,
+      memberId: blair.id,
+      status: 'out',
+    });
+    expect(hostEdit.sessions[0].rsvps[blair.id]).toBe('out');
+    expect(() => applyGroupAction(replied, { type: 'delete-session', actorId: blair.id, sessionId: session.id })).toThrow(/host/);
+    const left = leaveGroup(replied, blair.id);
+    expect(left.members.some((member) => member.id === blair.id)).toBe(false);
+    expect(left.sessions[0].rsvps[blair.id]).toBeUndefined();
+    expect(() => leaveGroup(replied, alex.id)).toThrow(/created/);
+  });
+
+  it('claims a guest when that person joins, and the organizer can mark people who text', () => {
+    let group = createGroup({ name: 'Tuesday night', venue: 'Memorial Park', owner: alex });
+    group = applyGroupAction(group, { type: 'add-guest', actorId: alex.id, name: 'Blair' });
+    const guestId = group.members.find((member) => member.guest)?.id || '';
+    group = applyGroupAction(group, { type: 'create-session', actorId: alex.id, draft: draft() });
+    const sessionId = group.sessions[0].id;
+    group = applyGroupAction(group, { type: 'rsvp', actorId: alex.id, sessionId, memberId: guestId, status: 'in' });
+    group = joinGroup(group, blair);
+    expect(group.members.find((member) => member.id === blair.id)?.guest).toBe(false);
+    expect(group.sessions[0].rsvps[blair.id]).toBe('in');
+    expect(group.members.some((member) => member.id === guestId)).toBe(false);
+  });
+
+  it('waitlists the third player when the cap is full', () => {
+    let group = createGroup({ name: 'Tuesday night', owner: alex });
+    group = joinGroup(group, blair);
+    group = applyGroupAction(group, { type: 'add-guest', actorId: alex.id, name: 'Casey' });
+    const casey = group.members.find((member) => member.name === 'Casey');
+    group = applyGroupAction(group, { type: 'create-session', actorId: alex.id, draft: draft() });
+    const sessionId = group.sessions[0].id;
+    group = applyGroupAction(group, { type: 'rsvp', actorId: alex.id, sessionId, memberId: alex.id, status: 'in' });
+    group = applyGroupAction(group, { type: 'rsvp', actorId: blair.id, sessionId, memberId: blair.id, status: 'in' });
+    group = applyGroupAction(group, { type: 'rsvp', actorId: alex.id, sessionId, memberId: casey?.id || '', status: 'in' });
+    expect(sessionStats(group.sessions[0]).in).toBe(2);
+    expect(group.sessions[0].rsvps[casey?.id || '']).toBe('waitlist');
+  });
+
+  it('lets the host hand courts and payment to someone for this week', () => {
+    let group = createGroup({ name: 'Tuesday night', owner: alex });
+    group = joinGroup(group, blair);
+    expect(() => applyGroupAction(group, { type: 'create-session', actorId: blair.id, draft: draft() })).toThrow(/host/);
+    group = applyGroupAction(group, { type: 'set-delegate', actorId: alex.id, memberId: blair.id });
+    expect(group.settings.delegateId).toBe(blair.id);
+    group = applyGroupAction(group, { type: 'create-session', actorId: blair.id, draft: draft() });
+    expect(group.sessions).toHaveLength(1);
+    expect(() => applyGroupAction(group, { type: 'set-delegate', actorId: blair.id, memberId: alex.id })).toThrow(/created/);
+  });
+
+  it('marks a guest paid by hand and waits for a card from someone in the app', () => {
+    let group = createGroup({ name: 'Tuesday night', owner: alex });
+    group = joinGroup(group, blair);
+    group = applyGroupAction(group, { type: 'add-guest', actorId: alex.id, name: 'Riley' });
+    group = applyGroupAction(group, { type: 'create-session', actorId: alex.id, draft: draft() });
+    const sessionId = group.sessions[0].id;
+    const riley = group.members.find((member) => member.guest);
+    group = applyGroupAction(group, { type: 'toggle-paid', actorId: alex.id, sessionId, memberId: riley?.id || '' });
+    expect(group.sessions[0].paid[riley?.id || '']).toBe(true);
+    expect(() => applyGroupAction(group, { type: 'toggle-paid', actorId: alex.id, sessionId, memberId: blair.id })).toThrow(/card/);
+  });
+});

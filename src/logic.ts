@@ -42,6 +42,24 @@ export function formatMoney(n: number): string {
   return roundMoney(n).toFixed(2);
 }
 
+export type PlayerCharge = {
+  courtCents: number;
+  cardCents: number;
+  feeCents: number;
+  totalCents: number;
+};
+
+/** Card price that leaves 50¢ after the usual 2.9% + 30¢ card cost. */
+export function playerCharge(courtDollars: number): PlayerCharge {
+  const courtCents = Math.max(0, Math.round(roundMoney(courtDollars) * 100));
+  if (courtCents === 0) return { courtCents: 0, cardCents: 0, feeCents: 0, totalCents: 0 };
+  const cardCost = (totalCents: number) => Math.round((totalCents * 290) / 10000) + 30;
+  let totalCents = Math.floor((courtCents + 50 + 30) / 0.971);
+  while (totalCents - cardCost(totalCents) - courtCents < 50) totalCents += 1;
+  const cardCents = cardCost(totalCents);
+  return { courtCents, cardCents, feeCents: totalCents - cardCents - courtCents, totalCents };
+}
+
 export function countByStatus(session: Session, status: string): number {
   return Object.values(session.rsvps || {}).filter((value) => value === status).length;
 }
@@ -336,7 +354,7 @@ export function payLinksMessage(session: Session, settings: Partial<Settings> = 
   const lines = [`Court fee is $${formatMoney(fee)} each for ${when} at ${venue}`];
   if (venmo) lines.push(`Venmo: ${venmo}`);
   if (cash) lines.push(`Cash App: ${cash}`);
-  if (!venmo && !cash) lines.push('Add your Venmo or Cash App handle in Roster.');
+  if (!venmo && !cash) lines.push('The organizer can add Venmo or Cash App on the money screen.');
   return lines.join('\n');
 }
 

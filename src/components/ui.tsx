@@ -12,10 +12,16 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { formatTimeValue, formatTimeShort, formatWeekday, parseISODate, parseTime } from '../logic';
-import { colors, tap } from '../theme';
+import { colors, font, tap } from '../theme';
+
+const type = Platform.OS === 'web' ? { fontFamily: font } : null;
 
 export function Screen({ children }: { children: ReactNode }) {
   return <View style={styles.screen}>{children}</View>;
+}
+
+export function Eyebrow({ children }: { children: string }) {
+  return <Text style={styles.eyebrow}>{children}</Text>;
 }
 
 export function Title({ children }: { children: string }) {
@@ -30,8 +36,42 @@ export function Hint({ children }: { children: ReactNode }) {
   return <Text style={styles.hint}>{children}</Text>;
 }
 
+export function SectionLabel({ children }: { children: string }) {
+  return <Text style={styles.section}>{children}</Text>;
+}
+
 export function Card({ children }: { children: ReactNode }) {
   return <View style={styles.card}>{children}</View>;
+}
+
+export function Hero({
+  kicker,
+  title,
+  subtitle,
+  children,
+}: {
+  kicker: string;
+  title: string;
+  subtitle?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <View style={styles.hero}>
+      <Text style={styles.heroKicker}>{kicker}</Text>
+      <Text style={styles.heroTitle}>{title}</Text>
+      {subtitle ? <Text style={styles.heroSub}>{subtitle}</Text> : null}
+      {children}
+    </View>
+  );
+}
+
+export function Avatar({ name }: { name: string }) {
+  const letter = name.trim().charAt(0).toUpperCase() || '?';
+  return (
+    <View style={styles.avatar}>
+      <Text style={styles.avatarText}>{letter}</Text>
+    </View>
+  );
 }
 
 export function Flash({ text }: { text: string }) {
@@ -52,7 +92,7 @@ export function Button({
 }: {
   label: string;
   onPress: () => void;
-  variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
+  variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'accent';
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
@@ -67,6 +107,7 @@ export function Button({
         variant === 'secondary' && styles.btnSecondary,
         variant === 'ghost' && styles.btnGhost,
         variant === 'danger' && styles.btnDanger,
+        variant === 'accent' && styles.btnAccent,
         disabled && styles.btnDisabled,
         pressed && !disabled && styles.btnPressed,
         style,
@@ -77,7 +118,9 @@ export function Button({
           styles.btnLabel,
           variant === 'primary' && styles.btnPrimaryLabel,
           variant === 'secondary' && styles.btnSecondaryLabel,
+          variant === 'ghost' && styles.btnGhostLabel,
           variant === 'danger' && styles.btnDangerLabel,
+          variant === 'accent' && styles.btnAccentLabel,
         ]}
       >
         {label}
@@ -92,12 +135,16 @@ export function Field({
   onChangeText,
   placeholder,
   keyboardType,
+  secureTextEntry,
+  autoCapitalize,
 }: {
   label: string;
   value: string;
   onChangeText: (value: string) => void;
   placeholder?: string;
-  keyboardType?: 'default' | 'numeric' | 'decimal-pad';
+  keyboardType?: 'default' | 'numeric' | 'decimal-pad' | 'email-address';
+  secureTextEntry?: boolean;
+  autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
 }) {
   return (
     <View style={styles.field}>
@@ -106,8 +153,11 @@ export function Field({
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor={colors.muted}
+        placeholderTextColor={colors.faint}
         keyboardType={keyboardType}
+        secureTextEntry={secureTextEntry}
+        autoCapitalize={autoCapitalize}
+        autoCorrect={autoCapitalize === 'none' ? false : undefined}
         style={styles.input}
       />
     </View>
@@ -187,26 +237,33 @@ export function TimeField({
 
 export function Scoreboard({
   stats,
+  tone = 'light',
 }: {
   stats: { in: number; open: number; courtsNeeded: number; waitlist: number };
+  tone?: 'light' | 'dark';
 }) {
+  const dark = tone === 'dark';
   return (
     <View style={styles.scoreboard}>
-      <Stat value={stats.in} label="In" />
-      <Stat value={stats.open} label="Open" />
-      <Stat value={stats.courtsNeeded} label="Courts" />
-      <Stat value={stats.waitlist} label="Wait" />
+      <Stat value={stats.in} label="In" dark={dark} />
+      <Stat value={stats.open} label="Open" dark={dark} />
+      <Stat value={stats.courtsNeeded} label="Courts" dark={dark} />
+      <Stat value={stats.waitlist} label="Wait" dark={dark} />
     </View>
   );
 }
 
-function Stat({ value, label }: { value: number; label: string }) {
+function Stat({ value, label, dark }: { value: number; label: string; dark?: boolean }) {
   return (
-    <View style={styles.stat}>
-      <Text style={styles.statValue}>{value}</Text>
-      <Text style={styles.statLabel}>{label}</Text>
+    <View style={[styles.stat, dark && styles.statDark]}>
+      <Text style={[styles.statValue, dark && styles.statValueDark]}>{value}</Text>
+      <Text style={[styles.statLabel, dark && styles.statLabelDark]}>{label}</Text>
     </View>
   );
+}
+
+export function Segment({ children }: { children: ReactNode }) {
+  return <View style={styles.segment}>{children}</View>;
 }
 
 export function Chip({
@@ -214,16 +271,24 @@ export function Chip({
   on,
   tone,
   onPress,
+  disabled,
 }: {
   label: string;
   on: boolean;
   tone: 'in' | 'out' | 'maybe' | 'wait';
   onPress: () => void;
+  disabled?: boolean;
 }) {
   const onStyle =
     tone === 'in' ? styles.chipInOn : tone === 'out' ? styles.chipOutOn : tone === 'maybe' ? styles.chipMaybeOn : styles.chipWaitOn;
   return (
-    <Pressable onPress={onPress} style={[styles.chip, on && onStyle]}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: on, disabled: Boolean(disabled) }}
+      disabled={disabled}
+      onPress={onPress}
+      style={[styles.chip, on && onStyle, disabled && styles.chipDisabled]}
+    >
       <Text style={[styles.chipLabel, on && styles.chipLabelOn]}>{label}</Text>
     </Pressable>
   );
@@ -232,9 +297,17 @@ export function Chip({
 export function Badge({ label, tone }: { label: string; tone: 'in' | 'out' | 'maybe' | 'wait' }) {
   const toneStyle =
     tone === 'in' ? styles.badgeIn : tone === 'out' ? styles.badgeOut : tone === 'maybe' ? styles.badgeMaybe : styles.badgeWait;
+  const labelStyle =
+    tone === 'in'
+      ? styles.badgeInLabel
+      : tone === 'out'
+        ? styles.badgeOutLabel
+        : tone === 'maybe'
+          ? styles.badgeMaybeLabel
+          : styles.badgeWaitLabel;
   return (
     <View style={[styles.badge, toneStyle]}>
-      <Text style={styles.badgeLabel}>{label}</Text>
+      <Text style={[styles.badgeLabel, labelStyle]}>{label}</Text>
     </View>
   );
 }
@@ -246,97 +319,215 @@ export function Row({ children, style }: { children: ReactNode; style?: StylePro
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: colors.paper,
-    paddingHorizontal: 16,
-    paddingBottom: 28,
+    backgroundColor: colors.canvas,
+    paddingHorizontal: 20,
+    paddingBottom: 24,
+  },
+  eyebrow: {
+    ...type,
+    fontSize: 13,
+    fontWeight: '600',
+    letterSpacing: 0.4,
+    color: colors.grass,
+    marginBottom: 6,
   },
   title: {
-    fontSize: 26,
-    fontWeight: '800',
+    ...type,
+    fontSize: 40,
+    lineHeight: 44,
+    fontWeight: '700',
     color: colors.ink,
-    letterSpacing: -0.4,
+    letterSpacing: -1.4,
   },
   lede: {
-    marginTop: 8,
+    ...type,
+    marginTop: 10,
     fontSize: 16,
+    lineHeight: 23,
     color: colors.muted,
-    lineHeight: 22,
+    letterSpacing: -0.2,
   },
   hint: {
-    fontSize: 13,
+    ...type,
+    fontSize: 14,
+    lineHeight: 20,
     color: colors.muted,
-    lineHeight: 18,
+  },
+  section: {
+    ...type,
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.faint,
+    letterSpacing: 0.2,
+    marginTop: 4,
   },
   card: {
     backgroundColor: colors.card,
     borderColor: colors.line,
-    borderWidth: 1,
-    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 22,
     padding: 16,
-    gap: 10,
+    gap: 12,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#121614',
+        shadowOpacity: 0.05,
+        shadowRadius: 16,
+        shadowOffset: { width: 0, height: 8 },
+      },
+      android: { elevation: 1 },
+      default: {},
+    }),
+  },
+  hero: {
+    backgroundColor: colors.court,
+    borderRadius: 28,
+    padding: 20,
+    gap: 14,
+  },
+  heroKicker: {
+    ...type,
+    color: colors.lime,
+    fontSize: 13,
+    fontWeight: '600',
+    letterSpacing: 0.3,
+  },
+  heroTitle: {
+    ...type,
+    color: colors.white,
+    fontSize: 30,
+    lineHeight: 34,
+    fontWeight: '700',
+    letterSpacing: -0.8,
+    marginTop: -6,
+  },
+  heroSub: {
+    ...type,
+    color: 'rgba(255,255,255,0.72)',
+    fontSize: 15,
+    lineHeight: 21,
+    marginTop: -6,
+  },
+  avatar: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: colors.wash,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    ...type,
+    fontSize: 16,
+    fontWeight: '700',
+    color: colors.court,
+    letterSpacing: -0.3,
   },
   flash: {
-    backgroundColor: colors.ball,
-    borderRadius: 14,
-    padding: 12,
+    backgroundColor: colors.lime,
+    borderRadius: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
   },
   flashText: {
-    color: colors.ballInk,
-    fontWeight: '700',
+    ...type,
+    color: colors.limeInk,
+    fontWeight: '600',
+    fontSize: 14,
+    lineHeight: 20,
   },
   btn: {
     minHeight: tap,
-    borderRadius: 14,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     flex: 1,
   },
   btnPrimary: { backgroundColor: colors.court },
-  btnSecondary: { backgroundColor: colors.ball },
-  btnGhost: { backgroundColor: '#eef3ec' },
+  btnSecondary: {
+    backgroundColor: colors.white,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.line,
+  },
+  btnGhost: {
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.line,
+  },
   btnDanger: { backgroundColor: colors.outSoft },
-  btnDisabled: { opacity: 0.45 },
-  btnPressed: { opacity: 0.85 },
-  btnLabel: { fontWeight: '800', fontSize: 16, color: colors.ink },
-  btnPrimaryLabel: { color: colors.ball },
-  btnSecondaryLabel: { color: colors.ballInk },
+  btnAccent: { backgroundColor: colors.lime },
+  btnDisabled: { opacity: 0.4 },
+  btnPressed: { opacity: 0.82 },
+  btnLabel: {
+    ...type,
+    fontWeight: '600',
+    fontSize: 16,
+    letterSpacing: -0.2,
+    color: colors.ink,
+  },
+  btnPrimaryLabel: { color: colors.lime },
+  btnSecondaryLabel: { color: colors.ink },
+  btnGhostLabel: { color: colors.ink },
   btnDangerLabel: { color: colors.danger },
-  field: { gap: 6 },
+  btnAccentLabel: { color: colors.limeInk },
+  field: { gap: 8 },
   fieldLabel: {
-    fontSize: 12,
-    fontWeight: '700',
+    ...type,
+    fontSize: 13,
+    fontWeight: '600',
     color: colors.muted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.6,
+    letterSpacing: -0.1,
   },
   input: {
-    minHeight: tap,
-    borderWidth: 1.5,
+    ...type,
+    minHeight: 52,
+    borderWidth: 1,
     borderColor: colors.line,
-    backgroundColor: colors.white,
-    borderRadius: 14,
-    paddingHorizontal: 12,
+    backgroundColor: colors.wash,
+    borderRadius: 16,
+    paddingHorizontal: 14,
     justifyContent: 'center',
     color: colors.ink,
     fontSize: 16,
   },
-  inputText: { color: colors.ink, fontSize: 16 },
+  inputText: { ...type, color: colors.ink, fontSize: 16 },
   scoreboard: { flexDirection: 'row', gap: 8 },
   stat: {
     flex: 1,
-    backgroundColor: '#f4f7f2',
-    borderRadius: 14,
-    paddingVertical: 10,
+    backgroundColor: colors.wash,
+    borderRadius: 16,
+    paddingVertical: 12,
     alignItems: 'center',
+    gap: 2,
   },
-  statValue: { fontSize: 22, fontWeight: '800', color: colors.ink },
-  statLabel: { fontSize: 11, color: colors.muted, textTransform: 'uppercase', letterSpacing: 0.5 },
+  statDark: { backgroundColor: 'rgba(255,255,255,0.08)' },
+  statValue: {
+    ...type,
+    fontSize: 22,
+    fontWeight: '700',
+    color: colors.ink,
+    letterSpacing: -0.6,
+  },
+  statValueDark: { color: colors.white },
+  statLabel: {
+    ...type,
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.muted,
+  },
+  statLabelDark: { color: 'rgba(255,255,255,0.62)' },
+  segment: {
+    flexDirection: 'row',
+    backgroundColor: colors.wash,
+    borderRadius: 14,
+    padding: 4,
+    gap: 4,
+  },
   chip: {
     flex: 1,
-    minHeight: 44,
-    borderRadius: 12,
-    backgroundColor: '#eef3ec',
+    minHeight: 36,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -344,18 +535,35 @@ const styles = StyleSheet.create({
   chipOutOn: { backgroundColor: colors.out },
   chipMaybeOn: { backgroundColor: colors.maybe },
   chipWaitOn: { backgroundColor: colors.wait },
-  chipLabel: { fontWeight: '800', color: colors.ink },
+  chipLabel: { ...type, fontWeight: '600', fontSize: 14, color: colors.muted },
   chipLabelOn: { color: colors.white },
-  badge: { borderRadius: 999, paddingHorizontal: 8, minHeight: 24, justifyContent: 'center' },
+  chipDisabled: { opacity: 0.4 },
+  badge: { borderRadius: 999, paddingHorizontal: 10, minHeight: 26, justifyContent: 'center' },
   badgeIn: { backgroundColor: colors.inSoft },
   badgeOut: { backgroundColor: colors.outSoft },
   badgeMaybe: { backgroundColor: colors.maybeSoft },
   badgeWait: { backgroundColor: colors.waitSoft },
-  badgeLabel: { fontSize: 11, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.4, color: colors.ink },
-  row: { flexDirection: 'row', gap: 8 },
+  badgeLabel: { ...type, fontSize: 12, fontWeight: '600' },
+  badgeInLabel: { color: colors.inInk },
+  badgeOutLabel: { color: colors.outInk },
+  badgeMaybeLabel: { color: colors.maybeInk },
+  badgeWaitLabel: { color: colors.waitInk },
+  row: { flexDirection: 'row', gap: 10 },
 });
 
 export const textStyles: Record<string, TextStyle> = {
-  cardTitle: { fontSize: 20, fontWeight: '800', color: colors.ink },
-  strong: { fontSize: 17, fontWeight: '800', color: colors.ink },
+  cardTitle: {
+    ...type,
+    fontSize: 18,
+    fontWeight: '700',
+    color: colors.ink,
+    letterSpacing: -0.4,
+  },
+  strong: {
+    ...type,
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.ink,
+    letterSpacing: -0.3,
+  },
 };

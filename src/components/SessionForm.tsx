@@ -1,9 +1,8 @@
 import { useState } from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
 import type { SessionDraft } from '../types';
 import { defaultCap } from '../logic';
-import { Button, DateField, Field, TimeField } from './ui';
-import { colors } from '../theme';
+import { Button, DateField, Field, Hint, TimeField } from './ui';
 
 export function SessionForm({
   initial,
@@ -51,7 +50,7 @@ export function SessionForm({
           />
         </View>
       </View>
-      <Text style={{ color: colors.muted, fontSize: 13 }}>Cap starts at 4 per court. Overflow goes to the waitlist.</Text>
+      <Hint>Cap starts at 4 per court. Overflow goes to the waitlist.</Hint>
       <Field
         label="Total court cost"
         value={String(draft.totalCost)}

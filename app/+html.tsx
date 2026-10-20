@@ -29,10 +29,13 @@ export default function Root({ children }: { children: React.ReactNode }) {
 
 const responsiveBackground = `
 body {
-  background-color: #fff;
+  background-color: #F4F5F2;
 }
-@media (prefers-color-scheme: dark) {
-  body {
-    background-color: #000;
-  }
+* {
+  scrollbar-width: none;
+}
+*::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
 }`;

@@ -1,0 +1,126 @@
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useState } from 'react';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Avatar, Button, Card, Field, Flash, Hint, Lede, Row, Screen, textStyles } from '../../../src/components/ui';
+import { useApp } from '../../../src/context';
+import { isCreator, weekDelegate } from '../../../src/groups';
+
+export default function GroupSettingsScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
+  const { store, state, flash, setFlash } = useApp();
+  const [picking, setPicking] = useState(false);
+  const [query, setQuery] = useState('');
+  const group = state.groups.find((item) => item.id === id);
+  const profile = state.profile;
+
+  if (!group || !profile) {
+    return (
+      <Screen>
+        <Lede>That group isn't on this phone yet.</Lede>
+        <Button label="Home" onPress={() => router.replace('/')} />
+      </Screen>
+    );
+  }
+
+  if (!isCreator(group, profile.id)) {
+    return (
+      <Screen>
+        <Lede>Only the person who created this group can open settings.</Lede>
+        <Button label="Back" onPress={() => router.back()} />
+      </Screen>
+    );
+  }
+
+  const delegate = weekDelegate(group);
+  const needle = query.trim().toLowerCase();
+  const matches = needle
+    ? group.members
+        .filter((person) => !person.guest && person.id !== profile.id && person.name.toLowerCase().includes(needle))
+        .slice(0, 6)
+    : [];
+
+  const saveVisibility = async (visibility: 'public' | 'private') => {
+    try {
+      await store.setVisibility(group.id, visibility);
+      setFlash(visibility === 'public' ? 'Anyone who searches can join.' : 'People need the code.');
+    } catch (error) {
+      setFlash(error instanceof Error ? error.message : 'Could not update the group.');
+    }
+  };
+
+  const saveDelegate = async (memberId: string) => {
+    try {
+      await store.setDelegate(group.id, memberId);
+      setPicking(false);
+      setQuery('');
+      setFlash(memberId ? 'Open the app as them to see this week.' : 'You are handling this week.');
+    } catch (error) {
+      setFlash(error instanceof Error ? error.message : 'Could not update this week.');
+    }
+  };
+
+  return (
+    <Screen>
+      <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 8, paddingBottom: 40, gap: 14 }}>
+        <Lede>You own {group.name}.</Lede>
+        <Flash text={flash} />
+
+        <Card>
+          <Text style={textStyles.cardTitle}>{group.visibility === 'public' ? 'Public' : 'Private'}</Text>
+          <Hint>
+            {group.visibility === 'public'
+              ? 'Anyone who searches can open the days and join.'
+              : 'People need the code before the days open.'}
+          </Hint>
+          <Row>
+            <Button label="Private" variant={group.visibility === 'private' ? 'primary' : 'ghost'} onPress={() => saveVisibility('private')} />
+            <Button label="Public" variant={group.visibility === 'public' ? 'primary' : 'ghost'} onPress={() => saveVisibility('public')} />
+          </Row>
+        </Card>
+
+        <Card>
+          <Text style={textStyles.cardTitle}>{delegate ? delegate.name : 'You'}</Text>
+          <Hint>{delegate ? 'Has this week, until Sunday.' : 'You have this week.'}</Hint>
+          <View style={{ gap: 6 }}>
+            <Text style={textStyles.strong}>{delegate ? `What ${delegate.name} can do` : 'What you can do'}</Text>
+            <Hint>Start a day, and repeat last week.</Hint>
+            <Hint>Set the courts, the time, and the fee.</Hint>
+            <Hint>Open Money and mark who has paid.</Hint>
+          </View>
+          <Hint>You can still do those too. They cannot change public or private, and they cannot hand the week to anyone else.</Hint>
+          <Row>
+            {delegate ? <Button label="I'll handle it" variant="secondary" onPress={() => saveDelegate('')} /> : null}
+            <Button label={picking ? 'Close' : 'Choose someone'} variant={delegate ? 'ghost' : 'primary'} onPress={() => setPicking((open) => !open)} />
+          </Row>
+        </Card>
+
+        {picking ? (
+          <>
+            <Field label="Their name" value={query} onChangeText={setQuery} placeholder="Robin" />
+            {!needle ? <Hint>Type a name. People stay hidden until you do. Try Robin.</Hint> : null}
+            {matches.map((person) => (
+              <Pressable
+                key={person.id}
+                accessibilityRole="button"
+                accessibilityLabel={person.name}
+                onPress={() => saveDelegate(person.id)}
+              >
+                <Card>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                    <Avatar name={person.name} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={textStyles.strong}>{person.name}</Text>
+                      <Hint>Hand them this week</Hint>
+                    </View>
+                  </View>
+                </Card>
+              </Pressable>
+            ))}
+            {needle && !matches.length ? <Hint>No one in the app by that name. Someone without the app can't take this week.</Hint> : null}
+          </>
+        ) : null}
+      </ScrollView>
+    </Screen>
+  );
+}

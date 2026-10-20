@@ -32,6 +32,8 @@ export type Settings = {
   defaultCourts: number;
   venmo: string;
   cashapp: string;
+  delegateId?: string;
+  delegateWeek?: string;
 };
 
 export type AppState = {
@@ -39,6 +41,52 @@ export type AppState = {
   players: Player[];
   sessions: Session[];
   settings: Settings;
+};
+
+export type MemberRole = 'organizer' | 'player';
+
+export type Member = Player & {
+  role: MemberRole;
+  guest: boolean;
+};
+
+export type Profile = {
+  id: string;
+  name: string;
+  venmo: string;
+  cashapp: string;
+  email?: string;
+};
+
+export type GroupVisibility = 'public' | 'private';
+
+export type Group = {
+  id: string;
+  code: string;
+  name: string;
+  venue: string;
+  visibility: GroupVisibility;
+  createdBy?: string;
+  members: Member[];
+  sessions: Session[];
+  settings: Settings;
+};
+
+export type GroupSummary = {
+  id: string;
+  name: string;
+  venue: string;
+  visibility: GroupVisibility;
+  memberCount: number;
+  nextWhen: string;
+};
+
+export type LocalState = {
+  version: 2;
+  profile: Profile | null;
+  groups: Group[];
+  legacy: AppState | null;
+  migrated: boolean;
 };
 
 export type SessionDraft = {

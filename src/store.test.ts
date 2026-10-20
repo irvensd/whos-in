@@ -1,6 +1,6 @@
 import { createStore } from './store';
-import { sessionStats } from './logic';
-import type { KeyValueStorage } from './types';
+import { memorySync } from './sync-client';
+import type { KeyValueStorage, Profile } from './types';
 
 function memoryStorage(): KeyValueStorage {
   const data = new Map<string, string>();
@@ -14,47 +14,63 @@ function memoryStorage(): KeyValueStorage {
   };
 }
 
-describe('store', () => {
-  it('persists a session, RSVPs, paid flags, and a repeat', async () => {
-    const store = createStore(memoryStorage());
-    store.addPlayer({ name: 'Alex' });
-    store.addPlayer({ name: 'Blair' });
-    store.addPlayer({ name: 'Casey' });
-    const [alex, blair, casey] = store.getState().players;
+const alex: Profile = { id: 'u_alex', name: 'Alex', venmo: 'alex', cashapp: '' };
+const blair: Profile = { id: 'u_blair', name: 'Blair', venmo: '', cashapp: '' };
 
-    const created = store.createSession({
+describe('shared groups', () => {
+  it('shows the same session to both people', async () => {
+    const sync = memorySync();
+    const organizer = createStore(memoryStorage(), sync);
+    const player = createStore(memoryStorage(), sync);
+    await organizer.setProfile(alex);
+    await player.setProfile(blair);
+
+    const group = await organizer.createGroup({ name: 'Tuesday night', venue: 'Memorial Park', visibility: 'private' });
+    await player.join(group.code);
+    const session = await organizer.createSession(group.id, {
       date: '2026-10-24',
       time: '08:00',
       venue: 'Memorial Park',
-      courts: 1,
-      cap: 2,
-      totalCost: 16,
+      courts: 2,
+      cap: 8,
+      totalCost: 32,
       splitMode: 'even',
       fixedPerPlayer: '',
     });
+    await player.setRsvp(group.id, session.id, blair.id, 'in');
+    await organizer.refresh();
 
-    store.setRsvp(created.id, alex.id, 'in');
-    store.setRsvp(created.id, blair.id, 'in');
-    store.setRsvp(created.id, casey.id, 'in');
-    store.togglePaid(created.id, alex.id);
-
-    const live = store.getState().sessions[0];
-    expect(sessionStats(live).in).toBe(2);
-    expect(live.rsvps[casey.id]).toBe('waitlist');
-    expect(live.paid[alex.id]).toBe(true);
-
-    const repeated = store.repeatLast();
-    expect(repeated?.date).toBe('2026-10-31');
-    expect(repeated?.rsvps).toEqual({});
-    expect(store.getState().sessions).toHaveLength(2);
+    const shared = organizer.getState().groups[0];
+    expect(shared.members.map((member) => member.name).sort()).toEqual(['Alex', 'Blair']);
+    expect(shared.sessions[0].rsvps[blair.id]).toBe('in');
+    expect(shared.visibility).toBe('private');
   });
 
-  it('reloads from storage', async () => {
-    const storage = memoryStorage();
-    const first = createStore(storage);
-    first.addPlayer({ name: 'Drew' });
-    const second = createStore(storage);
-    await second.hydrate();
-    expect(second.getState().players[0].name).toBe('Drew');
+  it('keeps a new group when an older refresh finishes late', async () => {
+    const sync = memorySync();
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    const client = {
+      ...sync,
+      list: async (memberId: string) => {
+        calls += 1;
+        if (calls === 1) {
+          const snapshot = await sync.list(memberId);
+          await gate;
+          return snapshot;
+        }
+        return sync.list(memberId);
+      },
+    };
+    const store = createStore(memoryStorage(), client);
+    await store.setProfile(alex);
+    const pending = store.refresh();
+    const group = await store.createGroup({ name: 'Tuesday night', venue: 'Memorial Park', visibility: 'private' });
+    release();
+    await pending;
+    expect(store.getState().groups.map((item) => item.id)).toEqual([group.id]);
   });
 });
