@@ -9,19 +9,19 @@ export const DEMO_PASSWORD = 'demo';
 export const demoPeople: { profile: Profile; note: string }[] = [
   {
     profile: { id: 'demo_maya', name: 'Maya', venmo: 'maya', cashapp: 'maya', email: demoEmail('Maya') },
-    note: 'Maya created the groups. Open Group settings, then hand this week to Robin.',
+    note: 'You created these groups. Open one, then Group settings, and hand this week to Robin.',
   },
   {
     profile: { id: 'demo_jordan', name: 'Jordan', venmo: '', cashapp: '', email: demoEmail('Jordan') },
-    note: 'Jordan is in both groups and can join a day. The public and private switch stays with Maya.',
+    note: 'You can join a day. Public and private stays with Maya.',
   },
   {
     profile: { id: 'demo_sam', name: 'Sam', venmo: '', cashapp: '', email: demoEmail('Sam') },
-    note: 'Sam can search and open Riverside open play. Tuesday night crew stays closed.',
+    note: 'You can search and open Riverside open play. Tuesday night crew stays closed.',
   },
   {
     profile: { id: 'demo_robin', name: 'Robin', venmo: '', cashapp: '', email: demoEmail('Robin') },
-    note: 'Robin is in the groups. Hand Robin this week in Group settings, then come back and open the app as Robin.',
+    note: 'When Maya hands you this week, you can start the day, set the courts, and mark who paid.',
   },
 ];
 

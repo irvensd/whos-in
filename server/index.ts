@@ -70,6 +70,11 @@ async function route(
     return;
   }
 
+  if (req.method === 'GET' && url.pathname === '/payments') {
+    send(res, 200, { connected: Boolean(cardCheckout) });
+    return;
+  }
+
   if (req.method === 'GET' && url.pathname === '/groups') {
     const memberId = url.searchParams.get('memberId') || '';
     if (!memberId) throw new GroupError('Add your name first.');

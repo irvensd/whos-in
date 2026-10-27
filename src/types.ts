@@ -23,6 +23,7 @@ export type Session = {
   waitlistOrder: string[];
   inOrder: string[];
   paid: Record<string, boolean>;
+  feeLocked?: number;
   createdAt: number;
 };
 

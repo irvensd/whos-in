@@ -129,6 +129,38 @@ export function Button({
   );
 }
 
+export function Confirm({
+  label,
+  prompt,
+  confirmLabel,
+  cancelLabel,
+  onConfirm,
+}: {
+  label: string;
+  prompt: string;
+  confirmLabel: string;
+  cancelLabel: string;
+  onConfirm: () => void;
+}) {
+  const [asked, setAsked] = useState(false);
+  if (!asked) {
+    return <Button label={label} variant="danger" onPress={() => setAsked(true)} />;
+  }
+  return (
+    <View style={{ gap: 12 }}>
+      <Text style={styles.hint}>{prompt}</Text>
+      <View style={{ flexDirection: 'row', gap: 22, alignItems: 'center' }}>
+        <Pressable accessibilityRole="button" onPress={() => setAsked(false)} hitSlop={8}>
+          <Text style={{ ...textStyles.strong, color: colors.faint }}>{cancelLabel}</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" onPress={onConfirm} hitSlop={8}>
+          <Text style={{ ...textStyles.strong, color: colors.danger }}>{confirmLabel}</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 export function Field({
   label,
   value,

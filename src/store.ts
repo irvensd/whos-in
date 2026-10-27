@@ -205,6 +205,9 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, key = 
       if (!state.profile) throw new Error('Add your name first.');
       return client.startCheckout(groupId, state.profile.id, sessionId, returnUrl);
     },
+    async cardsConnected() {
+      return client.cardsConnected();
+    },
     async finishPay(groupId: string, sessionId: string, checkoutSessionId: string) {
       if (!state.profile) throw new Error('Add your name first.');
       return replaceGroup(await client.confirmCheckout(groupId, state.profile.id, sessionId, checkoutSessionId));

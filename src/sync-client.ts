@@ -26,6 +26,7 @@ export type SyncClient = {
   signUp(input: { name: string; email: string; password: string }): Promise<Profile>;
   signIn(email: string, password: string): Promise<Profile>;
   saveAccount(profile: Profile): Promise<void>;
+  cardsConnected(): Promise<boolean>;
 };
 
 export function memorySync(): SyncClient {
@@ -81,6 +82,9 @@ export function memorySync(): SyncClient {
     },
     async saveAccount() {
       throw new GroupError('Sign in needs the group server.');
+    },
+    async cardsConnected() {
+      return false;
     },
   };
 }
@@ -176,6 +180,10 @@ export function httpSync(baseUrl: string): SyncClient {
     },
     async saveAccount(profile) {
       await request('/accounts/profile', { method: 'POST', body: JSON.stringify({ profile }) });
+    },
+    async cardsConnected() {
+      const body = await request<{ connected?: boolean }>('/payments');
+      return Boolean(body.connected);
     },
   };
 }

@@ -5,9 +5,10 @@ import {
   createId,
   draftToSessionFields,
   formatSessionWhen,
-  inviteText,
+  lockShare,
   normalizeHandle,
   repeatSession,
+  sessionStats,
   upcomingSession,
 } from './logic';
 
@@ -237,7 +238,7 @@ export function applyGroupAction(group: Group, action: GroupAction): Group {
     case 'repeat-session': {
       requireWeekRunner(group, action.actorId);
       const source = group.sessions.find((session) => session.id === action.sessionId);
-      if (!source) throw new GroupError('That session is gone.');
+      if (!source) throw new GroupError('That day is gone.');
       return { ...group, sessions: [...group.sessions, repeatSession(source)] };
     }
     case 'rsvp':
@@ -301,20 +302,28 @@ export function groupFromLegacy(profile: Profile, legacy: AppState): { profile: 
   return { profile: owner, group };
 }
 
-export function groupShareText(group: Group, link?: string): string {
+export function groupShareText(group: Group): string {
   return [
-    `Join ${group.name} on Who's In.`,
-    group.venue ? `Home court: ${group.venue}.` : '',
-    group.visibility === 'public' ? 'Public group. Anyone can search for it.' : `Private group code: ${group.code}`,
-    link ? `Or open ${link}` : '',
+    group.name,
+    group.venue ? `Home court: ${group.venue}` : '',
+    group.visibility === 'public' ? `Search for ${group.name}.` : `Code ${group.code}`,
   ]
     .filter(Boolean)
     .join('\n');
 }
 
 export function sessionShareText(group: Group, session: Session): string {
-  const access = group.visibility === 'public' ? `Search for "${group.name}" in Who's In.` : `Join the private group "${group.name}" with code ${group.code}.`;
-  return [inviteText(session), access].join('\n');
+  const stats = sessionStats(session);
+  const when = formatSessionWhen(session);
+  return [
+    group.name,
+    when,
+    session.venue?.trim() || '',
+    `${stats.in} of ${stats.cap} in`,
+    group.visibility === 'public' ? `Search for ${group.name}.` : `Code ${group.code}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 function toSummary(group: Group): GroupSummary {
@@ -405,12 +414,13 @@ export function markCardPaid(group: Group, memberId: string, sessionId: string):
   const member = group.members.find((person) => person.id === memberId);
   if (!member || member.guest) throw new GroupError('Card pay is for someone in the app.');
   const session = group.sessions.find((item) => item.id === sessionId);
-  if (!session) throw new GroupError('That session is gone.');
+  if (!session) throw new GroupError('That day is gone.');
   if (session.paid?.[memberId]) return group;
+  const locked = lockShare(session);
   return {
     ...group,
     sessions: group.sessions.map((item) =>
-      item.id === sessionId ? { ...item, paid: { ...(item.paid || {}), [memberId]: true } } : item,
+      item.id === sessionId ? { ...locked, paid: { ...(locked.paid || {}), [memberId]: true } } : item,
     ),
   };
 }
@@ -426,7 +436,9 @@ function toggleGuestPaid(group: Group, sessionId: string, memberId: string): Gro
       const paid = { ...(session.paid || {}) };
       if (paid[memberId]) delete paid[memberId];
       else paid[memberId] = true;
-      return { ...session, paid };
+      let next: Session = paid[memberId] ? lockShare(session) : { ...session };
+      if (!Object.values(paid).some(Boolean)) delete next.feeLocked;
+      return { ...next, paid };
     }),
   };
 }

@@ -122,7 +122,7 @@ function setStatus(next: Session, playerId: string, status: string) {
     delete next.rsvps[playerId];
     next.inOrder = next.inOrder.filter((id) => id !== playerId);
     next.waitlistOrder = next.waitlistOrder.filter((id) => id !== playerId);
-    delete next.paid[playerId];
+    clearPaid(next, playerId);
     return;
   }
 
@@ -133,12 +133,17 @@ function setStatus(next: Session, playerId: string, status: string) {
   } else if (status === 'waitlist') {
     next.inOrder = next.inOrder.filter((id) => id !== playerId);
     if (!next.waitlistOrder.includes(playerId)) next.waitlistOrder.push(playerId);
-    delete next.paid[playerId];
+    clearPaid(next, playerId);
   } else {
     next.inOrder = next.inOrder.filter((id) => id !== playerId);
     next.waitlistOrder = next.waitlistOrder.filter((id) => id !== playerId);
-    delete next.paid[playerId];
+    clearPaid(next, playerId);
   }
+}
+
+function clearPaid(next: Session, playerId: string) {
+  delete next.paid[playerId];
+  if (!Object.values(next.paid).some(Boolean)) delete next.feeLocked;
 }
 
 function promoteWaitlist(next: Session) {
@@ -206,9 +211,20 @@ export function perPlayerFee(session: Session): number {
   if (session.splitMode === 'fixed') {
     return roundMoney(session.fixedPerPlayer);
   }
+  if (session.feeLocked != null && Number.isFinite(session.feeLocked)) {
+    return roundMoney(session.feeLocked);
+  }
   const inn = countByStatus(session, 'in');
   if (inn <= 0) return 0;
   return roundMoney((Number(session.totalCost) || 0) / inn);
+}
+
+/** Freeze the even split at the amount due right now. Later In and Out do not move it. */
+export function lockShare(session: Session): Session {
+  if (session.splitMode === 'fixed' || session.feeLocked != null) return session;
+  const fee = perPlayerFee(session);
+  if (fee <= 0) return session;
+  return { ...session, feeLocked: fee };
 }
 
 export function normalizeHandle(raw: string | undefined | null): string {

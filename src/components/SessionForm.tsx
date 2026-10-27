@@ -50,7 +50,7 @@ export function SessionForm({
           />
         </View>
       </View>
-      <Hint>Cap starts at 4 per court. Overflow goes to the waitlist.</Hint>
+      <Hint>Cap starts at 4 per court. A full day says Day is full.</Hint>
       <Field
         label="Total court cost"
         value={String(draft.totalCost)}

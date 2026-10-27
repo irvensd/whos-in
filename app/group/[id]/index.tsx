@@ -1,8 +1,7 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
-import * as Linking from 'expo-linking';
-import { Avatar, Badge, Button, Card, Field, Flash, Hero, Hint, Lede, Row, Screen, SectionLabel, textStyles, Title } from '../../../src/components/ui';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Button, Confirm, Field, Flash, Hint, Lede, Screen, SectionLabel, textStyles, Title } from '../../../src/components/ui';
 import { useApp } from '../../../src/context';
 import { canRunWeek, creatorId, groupShareText, isCreator, isMember, isOrganizer, sessionsByDay, weekDelegate } from '../../../src/groups';
 import { formatSessionWhen, sessionStats } from '../../../src/logic';
@@ -87,66 +86,53 @@ export default function GroupScreen() {
   const runner = canRunWeek(group, profile.id);
   const delegate = weekDelegate(group);
   const days = sessionsByDay(group.sessions);
+  const shareCode = async () => {
+    setFlash(await shareText(groupShareText(group)));
+  };
 
   return (
     <Screen>
       <Stack.Screen options={{ title: group.name }} />
       <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 8, paddingBottom: 40, gap: 14 }}>
-        <Lede>
-          {group.visibility === 'public'
-            ? 'Public. Anyone who searches can open the days and join.'
-            : 'Private. Only people with the code can open it.'}
-        </Lede>
         <Flash text={flash} />
         {member && group.visibility === 'private' ? (
-          <Hero kicker="Invite code" title={group.code} subtitle={group.venue ? `Home court · ${group.venue}` : 'Share this with the group'}>
-            <Button
-              label="Share code"
-              variant="accent"
-              onPress={async () => {
-                const link = Linking.createURL(`/join/${group.code}`);
-                setFlash(await shareText(groupShareText(group, link)));
-              }}
-            />
-          </Hero>
-        ) : (
-          <Hint>{group.venue ? `Home court · ${group.venue}` : 'Tap a day to join or sit out.'}</Hint>
-        )}
-        <SectionLabel>When they play</SectionLabel>
-        {days.length === 0 ? (
-          <Card>
-            <Text style={textStyles.cardTitle}>No days yet</Text>
-            <Hint>Set a date, the courts, and the cap. The day shows up here.</Hint>
-          </Card>
-        ) : (
-          days.map((session) => {
-            const stats = sessionStats(session);
-            const mine = session.rsvps?.[profile.id] || '';
-            return (
-              <Pressable key={session.id} onPress={() => router.push(`/group/${group.id}/session/${session.id}`)}>
-                <Card>
-                  <Text style={textStyles.cardTitle}>{formatSessionWhen(session)}</Text>
-                  <Hint>
-                    {[
-                      session.venue,
-                      `${stats.in} of ${stats.cap} in`,
-                      mine === 'in' ? "You're in" : mine === 'out' ? 'Not going' : mine === 'waitlist' ? 'On the waitlist' : stats.open === 0 ? 'Day is full' : 'Tap to join or sit out',
-                    ]
-                      .filter(Boolean)
-                      .join('  ·  ')}
-                  </Hint>
-                </Card>
-              </Pressable>
-            );
-          })
-        )}
+          <Pressable accessibilityRole="button" accessibilityLabel={`Share code ${group.code}`} hitSlop={8} onPress={shareCode}>
+            <Text style={textStyles.strong}>{group.code} · Share</Text>
+          </Pressable>
+        ) : null}
+        {group.venue ? <Hint>{`Home court · ${group.venue}`}</Hint> : null}
+        <View style={{ gap: 10 }}>
+          <SectionLabel>Days</SectionLabel>
+          {days.length === 0 ? (
+            <Hint>No days yet.</Hint>
+          ) : (
+            days.map((session) => {
+              const stats = sessionStats(session);
+              const mine = session.rsvps?.[profile.id] || '';
+              const reply =
+                mine === 'in' ? 'In' : mine === 'out' ? 'Out' : mine === 'maybe' ? 'Maybe' : mine === 'waitlist' || stats.open === 0 ? 'Day is full' : 'In or out';
+              return (
+                <Pressable
+                  key={session.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${formatSessionWhen(session)}`}
+                  onPress={() => router.push(`/group/${group.id}/session/${session.id}`)}
+                  style={({ pressed }) => [styles.dayCard, mine === 'in' && styles.playing, pressed && styles.pressed]}
+                >
+                  <View style={styles.cardTop}>
+                    <Text style={[textStyles.cardTitle, { flex: 1 }]}>{formatSessionWhen(session)}</Text>
+                    <Text style={styles.chevron}>›</Text>
+                  </View>
+                  <Hint>{[session.venue, `${stats.in} of ${stats.cap} in`, reply].filter(Boolean).join('  ·  ')}</Hint>
+                </Pressable>
+              );
+            })
+          )}
+        </View>
         {delegate && delegate.id === profile.id ? (
-          <Card>
-            <Text style={textStyles.cardTitle}>Your week</Text>
-            <Hint>You can start the day, set the courts, and mark who paid. The host still owns the group.</Hint>
-          </Card>
+          <Hint>You have this week. You can start the day, set the courts, and mark who paid.</Hint>
         ) : delegate ? (
-          <Hint>{`${delegate.name} can start the day, set the courts, and mark who paid until Sunday.`}</Hint>
+          <Hint>{`${delegate.name} has this week, until Sunday.`}</Hint>
         ) : null}
         {runner ? (
           <View style={{ gap: 14 }}>
@@ -183,34 +169,29 @@ export default function GroupScreen() {
             }}
           />
         ) : null}
-        {member ? (
-          <PeopleList group={group} youId={profile.id} query={peopleQuery} onQuery={setPeopleQuery} />
-        ) : null}
         {creator ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Group settings"
-            onPress={() => router.push(`/group/${group.id}/settings`)}
-          >
-            <Card>
-              <Text style={textStyles.cardTitle}>Group settings</Text>
-              <Hint>Who can find the group, and who runs courts and payment this week.</Hint>
-            </Card>
+          <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push(`/group/${group.id}/settings`)}>
+            <Text style={textStyles.strong}>Group settings</Text>
           </Pressable>
         ) : member ? (
-          <Button
-              label="Leave group"
-              variant="danger"
-              onPress={async () => {
-                try {
-                  await store.leave(group.id);
-                  setFlash('');
-                  router.replace('/');
-                } catch (error) {
-                  setFlash(error instanceof Error ? error.message : 'Could not leave the group.');
-                }
-              }}
-            />
+          <Confirm
+            label="Leave group"
+            prompt={`Leave ${group.name}? Are you sure.`}
+            confirmLabel="Leave"
+            cancelLabel="Stay"
+            onConfirm={async () => {
+              try {
+                await store.leave(group.id);
+                setFlash('');
+                router.replace('/');
+              } catch (error) {
+                setFlash(error instanceof Error ? error.message : 'Could not leave the group.');
+              }
+            }}
+          />
+        ) : null}
+        {member ? (
+          <PeopleList group={group} youId={profile.id} query={peopleQuery} onQuery={setPeopleQuery} />
         ) : null}
         {organizer ? (
           <View style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-end' }}>
@@ -239,6 +220,21 @@ export default function GroupScreen() {
   );
 }
 
+const styles = StyleSheet.create({
+  dayCard: {
+    backgroundColor: colors.card,
+    borderRadius: 20,
+    padding: 16,
+    gap: 4,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.line,
+  },
+  playing: { borderLeftWidth: 4, borderLeftColor: colors.in },
+  cardTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  chevron: { ...textStyles.cardTitle, color: colors.faint },
+  pressed: { opacity: 0.72 },
+});
+
 function PeopleList({
   group,
   youId,
@@ -257,8 +253,7 @@ function PeopleList({
   const sorted = [...matched].sort(
     (a, b) => Number(b.id === youId) - Number(a.id === youId) || a.name.localeCompare(b.name),
   );
-  const preview = !needle && group.members.length > 8 ? sorted.slice(0, 8) : sorted.slice(0, 40);
-  const hidden = matched.length - preview.length;
+  const listed = needle || group.members.length <= 8 ? sorted : [];
 
   return (
     <>
@@ -266,26 +261,20 @@ function PeopleList({
       {group.members.length > 8 ? (
         <Field label="Find someone" value={query} onChangeText={onQuery} placeholder="Name" />
       ) : null}
-      {preview.length === 0 ? <Hint>No one by that name.</Hint> : null}
-      {preview.map((person) => (
-        <Card key={person.id}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <Avatar name={person.name} />
-            <View style={{ flex: 1 }}>
-              <Text style={textStyles.strong}>{person.id === youId ? `${person.name} · You` : person.name}</Text>
-              <Hint>{person.id === creatorId(group) ? 'Created this group' : person.guest ? 'No app yet' : 'In the app'}</Hint>
-            </View>
-            {person.role === 'organizer' ? <Badge label="Host" tone="in" /> : null}
+      {!needle && group.members.length > 8 ? <Hint>Search for a name.</Hint> : null}
+      {needle && listed.length === 0 ? <Hint>No one by that name.</Hint> : null}
+      {listed.map((person) => {
+        const note = person.id === creatorId(group) ? 'Host' : person.guest ? 'No app yet' : '';
+        return (
+          <View
+            key={person.id}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }}
+          >
+            <Text style={[textStyles.strong, { flex: 1 }]}>{person.id === youId ? `${person.name} · You` : person.name}</Text>
+            {note ? <Text style={{ ...textStyles.strong, color: colors.faint }}>{note}</Text> : null}
           </View>
-        </Card>
-      ))}
-      {hidden > 0 ? (
-        <Hint>
-          {needle
-            ? `${hidden} more match. Keep typing.`
-            : `${hidden} more people. Search for a name instead of scrolling the whole group.`}
-        </Hint>
-      ) : null}
+        );
+      })}
     </>
   );
 }

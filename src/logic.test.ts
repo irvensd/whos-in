@@ -136,6 +136,21 @@ describe('fees and pay links', () => {
     expect(perPlayerFee(current)).toBe(12);
   });
 
+  it('keeps the share once it is locked', () => {
+    let current = session({ totalCost: 36, splitMode: 'even' });
+    current = applyRsvp(current, 'a', 'in');
+    current = applyRsvp(current, 'b', 'in');
+    current = applyRsvp(current, 'c', 'in');
+    expect(perPlayerFee(current)).toBe(12);
+    current = { ...current, paid: { a: true }, feeLocked: perPlayerFee(current) };
+    current = applyRsvp(current, 'd', 'in');
+    expect(perPlayerFee(current)).toBe(12);
+    current = applyRsvp(current, 'b', 'out');
+    expect(perPlayerFee(current)).toBe(12);
+    current = applyRsvp(current, 'a', 'out');
+    expect(current.feeLocked).toBeUndefined();
+  });
+
   it('uses a fixed per-player price when selected', () => {
     expect(perPlayerFee(session({ splitMode: 'fixed', fixedPerPlayer: 8.5 }))).toBe(8.5);
   });

@@ -12,7 +12,7 @@ export default function JoinScreen() {
   return (
     <Screen>
       <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 8, paddingBottom: 40, gap: 14 }}>
-        <Lede>Ask the organizer for the private code. You'll see the same sessions they do.</Lede>
+        <Lede>Ask the organizer for the private code. You'll see the same days they do.</Lede>
         <Flash text={flash} />
         <Field label="Group code" value={code} onChangeText={setCode} placeholder="ABC123" />
         <Button

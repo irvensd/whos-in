@@ -1,7 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ScrollView } from 'react-native';
 import { SessionForm } from '../../../../../src/components/SessionForm';
-import { Button, Flash, Lede, Screen } from '../../../../../src/components/ui';
+import { Button, Confirm, Flash, Lede, Screen } from '../../../../../src/components/ui';
 import { useApp } from '../../../../../src/context';
 import { canRunWeek } from '../../../../../src/groups';
 
@@ -16,7 +16,7 @@ export default function EditSessionScreen() {
   if (!group || !session || !profile) {
     return (
       <Screen>
-        <Lede>That session is not in this group.</Lede>
+        <Lede>That day is not in this group.</Lede>
         <Button label="Home" onPress={() => router.replace('/')} />
       </Screen>
     );
@@ -26,7 +26,7 @@ export default function EditSessionScreen() {
     return (
       <Screen>
         <Lede>The host sets the courts, the cap, and the fee.</Lede>
-        <Button label="Back to tally" onPress={() => router.back()} />
+        <Button label="Back to the day" onPress={() => router.back()} />
       </Screen>
     );
   }
@@ -47,27 +47,29 @@ export default function EditSessionScreen() {
             splitMode: session.splitMode,
             fixedPerPlayer: session.fixedPerPlayer,
           }}
-          submitLabel="Save session"
+          submitLabel="Save day"
           onSubmit={async (draft) => {
             try {
               await store.updateSession(group.id, session.id, draft);
-              setFlash('Session saved.');
+              setFlash('Day saved.');
               router.replace(`/group/${group.id}/session/${session.id}`);
             } catch (error) {
-              setFlash(error instanceof Error ? error.message : 'Could not save the session.');
+              setFlash(error instanceof Error ? error.message : 'Could not save the day.');
             }
           }}
         />
-        <Button
-          label="Delete session"
-          variant="danger"
-          onPress={async () => {
+        <Confirm
+          label="Delete day"
+          prompt="Delete this day? Are you sure."
+          confirmLabel="Delete"
+          cancelLabel="Keep it"
+          onConfirm={async () => {
             try {
               await store.deleteSession(group.id, session.id);
-              setFlash('Session deleted.');
+              setFlash('Day deleted.');
               router.replace(`/group/${group.id}`);
             } catch (error) {
-              setFlash(error instanceof Error ? error.message : 'Could not delete the session.');
+              setFlash(error instanceof Error ? error.message : 'Could not delete the day.');
             }
           }}
         />

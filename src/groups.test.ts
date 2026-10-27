@@ -1,6 +1,6 @@
 import { ensureDemoGroups, demoGroups } from './demo';
-import { applyGroupAction, createGroup, joinGroup, joinOpenGroup, leaveGroup, searchGroups, viewGroup } from './groups';
-import { sessionStats } from './logic';
+import { applyGroupAction, createGroup, groupShareText, joinGroup, joinOpenGroup, leaveGroup, searchGroups, sessionShareText, viewGroup } from './groups';
+import { perPlayerFee, sessionStats } from './logic';
 import type { Profile } from './types';
 
 const alex: Profile = { id: 'u_alex', name: 'Alex', venmo: '', cashapp: '' };
@@ -122,8 +122,25 @@ describe('groups', () => {
     group = applyGroupAction(group, { type: 'create-session', actorId: alex.id, draft: draft() });
     const sessionId = group.sessions[0].id;
     const riley = group.members.find((member) => member.guest);
+    group = applyGroupAction(group, { type: 'rsvp', actorId: alex.id, sessionId, memberId: alex.id, status: 'in' });
+    group = applyGroupAction(group, { type: 'rsvp', actorId: alex.id, sessionId, memberId: riley?.id || '', status: 'in' });
     group = applyGroupAction(group, { type: 'toggle-paid', actorId: alex.id, sessionId, memberId: riley?.id || '' });
     expect(group.sessions[0].paid[riley?.id || '']).toBe(true);
+    expect(group.sessions[0].feeLocked).toBe(8);
+    group = applyGroupAction(group, { type: 'rsvp', actorId: blair.id, sessionId, memberId: blair.id, status: 'in' });
+    expect(perPlayerFee(group.sessions[0])).toBe(8);
     expect(() => applyGroupAction(group, { type: 'toggle-paid', actorId: alex.id, sessionId, memberId: blair.id })).toThrow(/card/);
+  });
+
+  it('shares the day in words and leaves out a link', () => {
+    let group = createGroup({ name: 'Tuesday night', venue: 'Eastside Rec', owner: alex, visibility: 'private' });
+    group = applyGroupAction(group, { type: 'create-session', actorId: alex.id, draft: draft() });
+    const text = sessionShareText(group, group.sessions[0]);
+    expect(text).toContain('Tuesday night');
+    expect(text).toContain('Memorial Park');
+    expect(text).toContain(`Code ${group.code}`);
+    expect(text).not.toMatch(/https?:|exp:/);
+    expect(groupShareText(group)).toContain('Eastside Rec');
+    expect(groupShareText(group)).not.toMatch(/https?:|exp:/);
   });
 });

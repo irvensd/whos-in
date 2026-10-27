@@ -38,7 +38,7 @@ export default function NewGroupSessionScreen() {
         <Flash text={flash} />
         <SessionForm
           initial={newSessionDraft({ ...group.settings, defaultVenue: group.venue || group.settings.defaultVenue })}
-          submitLabel="Create session"
+          submitLabel="Create day"
           onSubmit={async (draft) => {
             if (!draft.date || !draft.time) {
               setFlash('Date and time are required.');
@@ -46,10 +46,10 @@ export default function NewGroupSessionScreen() {
             }
             try {
               const created = await store.createSession(group.id, draft);
-              setFlash('Session is live for the group.');
+              setFlash('The day is up.');
               router.replace(`/group/${group.id}/session/${created.id}`);
             } catch (error) {
-              setFlash(error instanceof Error ? error.message : 'Could not create the session.');
+              setFlash(error instanceof Error ? error.message : 'Could not create the day.');
             }
           }}
         />

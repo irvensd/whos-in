@@ -30,8 +30,8 @@ export function quoteCardPay(group: Group, memberId: string, sessionId: string) 
   const member = group.members.find((person) => person.id === memberId);
   if (!member || member.guest) throw new GroupError('Card pay is for someone in the app. Use Venmo if you are not in it.');
   const session = group.sessions.find((item) => item.id === sessionId);
-  if (!session) throw new GroupError('That session is gone.');
-  if (session.rsvps?.[memberId] !== 'in') throw new GroupError('Join the day before you pay.');
+  if (!session) throw new GroupError('That day is gone.');
+  if (session.rsvps?.[memberId] !== 'in') throw new GroupError('Mark in before you pay.');
   if (session.paid?.[memberId]) throw new GroupError("You're already paid.");
   const charge = playerCharge(perPlayerFee(session));
   if (charge.totalCents <= 0) throw new GroupError("There's no court fee on this day.");
@@ -40,7 +40,7 @@ export function quoteCardPay(group: Group, memberId: string, sessionId: string) 
 
 export function applyConfirmedCharge(group: Group, memberId: string, sessionId: string, retrieved: RetrievedCheckout): Group {
   const session = group.sessions.find((item) => item.id === sessionId);
-  if (!session) throw new GroupError('That session is gone.');
+  if (!session) throw new GroupError('That day is gone.');
   if (session.paid?.[memberId]) return group;
   if (retrieved.groupId !== group.id || retrieved.sessionId !== sessionId || retrieved.memberId !== memberId) {
     throw new GroupError('That payment is for a different day.');

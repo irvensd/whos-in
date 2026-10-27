@@ -1,17 +1,33 @@
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
-import { Pressable, ScrollView, Text } from 'react-native';
-import { Field, Flash, Lede, Screen, textStyles } from '../src/components/ui';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, Text } from 'react-native';
+import { Button, Field, Flash, Lede, Screen, textStyles } from '../src/components/ui';
 import { useApp } from '../src/context';
 import { colors } from '../src/theme';
 
 export default function YouScreen() {
   const router = useRouter();
-  const { store, state, flash, setFlash } = useApp();
+  const { store, state, ready, flash, setFlash } = useApp();
   const profile = state.profile;
   const [name, setName] = useState(profile?.name || '');
   const [venmo, setVenmo] = useState(profile?.venmo || '');
   const [cashapp, setCashapp] = useState(profile?.cashapp || '');
+  const edited = useRef(false);
+
+  useEffect(() => {
+    if (!profile || edited.current) return;
+    setName(profile.name || '');
+    setVenmo(profile.venmo || '');
+    setCashapp(profile.cashapp || '');
+  }, [profile]);
+
+  if (!ready) {
+    return (
+      <Screen>
+        <ActivityIndicator color={colors.court} style={{ marginTop: 40 }} />
+      </Screen>
+    );
+  }
 
   if (!profile) {
     return (
@@ -36,11 +52,34 @@ export default function YouScreen() {
           <Text style={{ ...textStyles.strong, color: colors.faint }}>Sign out</Text>
         </Pressable>
         <Flash text={flash} />
-        <Field label="Name" value={name} onChangeText={setName} />
-        <Field label="Venmo" value={venmo} onChangeText={setVenmo} placeholder="yourname" />
-        <Field label="Cash App" value={cashapp} onChangeText={setCashapp} placeholder="yourname" />
-        <Pressable
-          accessibilityRole="button"
+        <Field
+          label="Name"
+          value={name}
+          onChangeText={(value) => {
+            edited.current = true;
+            setName(value);
+          }}
+        />
+        <Field
+          label="Venmo"
+          value={venmo}
+          onChangeText={(value) => {
+            edited.current = true;
+            setVenmo(value);
+          }}
+          placeholder="yourname"
+        />
+        <Field
+          label="Cash App"
+          value={cashapp}
+          onChangeText={(value) => {
+            edited.current = true;
+            setCashapp(value);
+          }}
+          placeholder="yourname"
+        />
+        <Button
+          label="Save"
           onPress={async () => {
             const trimmed = name.trim();
             if (!trimmed) {
@@ -55,9 +94,7 @@ export default function YouScreen() {
               setFlash(error instanceof Error ? error.message : 'Could not save.');
             }
           }}
-        >
-          <Text style={{ ...textStyles.strong, color: colors.faint }}>Save</Text>
-        </Pressable>
+        />
       </ScrollView>
     </Screen>
   );

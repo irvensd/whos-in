@@ -1,11 +1,11 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Button, Card, Eyebrow, Field, Flash, Hero, Hint, Lede, Screen, SectionLabel, textStyles, Title } from '../src/components/ui';
+import { Button, Eyebrow, Field, Flash, Hero, Hint, Lede, Screen, SectionLabel, textStyles, Title } from '../src/components/ui';
 import { useApp } from '../src/context';
 import { DEMO_PASSWORD, demoEmail, demoPeople } from '../src/demo';
-import { formatSessionWhen, sessionStats, todayISO, upcomingSession } from '../src/logic';
+import { formatSessionWhen, formatWeekday, sessionStats, todayISO } from '../src/logic';
 import { colors } from '../src/theme';
 import type { Group, Profile, Session } from '../src/types';
 
@@ -26,7 +26,8 @@ export default function HomeScreen() {
     );
   }
 
-  if (!state.profile) {
+  const profile = state.profile;
+  if (!profile) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: colors.canvas }} edges={['top']}>
         <Screen>
@@ -61,7 +62,7 @@ export default function HomeScreen() {
               onPick={async (profile) => {
                 await store.setProfile(profile);
                 await refresh();
-                setFlash(demoPeople.find((person) => person.profile.id === profile.id)?.note || '');
+                setFlash('');
               }}
             />
             <Flash text={flash} />
@@ -70,6 +71,9 @@ export default function HomeScreen() {
       </SafeAreaView>
     );
   }
+
+  const guide = demoPeople.find((person) => person.profile.id === profile.id)?.note;
+  const days = playingDays(state.groups, profile.id);
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.canvas }} edges={['top']}>
@@ -90,9 +94,12 @@ export default function HomeScreen() {
             />
           }
         >
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Pressable accessibilityRole="button" onPress={() => router.push('/you')}>
-              <Eyebrow>{state.profile.name}</Eyebrow>
+          <View style={styles.nameRow}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`${profile.name}, You`} onPress={() => router.push('/you')} hitSlop={8}>
+              <Text style={styles.name}>
+                {profile.name}
+                <Text style={styles.nameYou}> · You</Text>
+              </Text>
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -104,103 +111,133 @@ export default function HomeScreen() {
               <Text style={{ ...textStyles.strong, color: colors.faint }}>Sign out</Text>
             </Pressable>
           </View>
-          <Title>Up next</Title>
           <Flash text={flash} />
           {!online ? <Hint>Other phones can't see changes until the group server is reachable.</Hint> : null}
-          <UpNext groups={state.groups} youId={state.profile.id} onOpen={(groupId, sessionId) => router.push(`/group/${groupId}/session/${sessionId}`)} />
-          <SectionLabel>Groups</SectionLabel>
-          {state.groups.length === 0 ? (
-            <Card>
-              <Text style={textStyles.cardTitle}>No groups yet</Text>
+          <View style={{ gap: 10 }}>
+            <SectionLabel>Playing</SectionLabel>
+            {days.length === 0 ? (
+              <Hint>You're not in on a day yet.</Hint>
+            ) : (
+              days.map(({ group, session }, index) => (
+                <DayCard
+                  key={session.id}
+                  group={group}
+                  session={session}
+                  lead={index === 0}
+                  onOpen={() => router.push(`/group/${group.id}/session/${session.id}`)}
+                />
+              ))
+            )}
+          </View>
+          <View style={{ gap: 10 }}>
+            <SectionLabel>Groups</SectionLabel>
+            {state.groups.length === 0 ? (
               <Hint>Start one, or join with a code.</Hint>
-            </Card>
-          ) : (
-            state.groups.map((group) => {
-              const next = upcomingSession(group.sessions);
-              return (
-                <Pressable key={group.id} onPress={() => router.push(`/group/${group.id}`)}>
-                  <Card>
-                    <Text style={textStyles.cardTitle}>{group.name}</Text>
-                    <Hint>
-                      {next ? formatSessionWhen(next) : 'No day yet'}
-                      {` · ${group.members.length} ${group.members.length === 1 ? 'person' : 'people'}`}
-                    </Hint>
-                  </Card>
-                </Pressable>
-              );
-            })
-          )}
+            ) : (
+              state.groups.map((group) => {
+                const next = nextSession(group.sessions);
+                return (
+                  <Pressable
+                    key={group.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open ${group.name}`}
+                    onPress={() => router.push(`/group/${group.id}`)}
+                    style={({ pressed }) => [styles.groupCard, pressed && styles.pressed]}
+                  >
+                    <View style={styles.cardTop}>
+                      <Text style={[textStyles.cardTitle, { flex: 1 }]}>{group.name}</Text>
+                      <Text style={styles.chevron}>›</Text>
+                    </View>
+                    <Text style={styles.cardMeta}>{next ? formatWeekday(next.date) : 'No day yet'}</Text>
+                    {group.venue ? <Text style={styles.cardMeta}>{group.venue}</Text> : null}
+                  </Pressable>
+                );
+              })
+            )}
+          </View>
           <View style={{ flexDirection: 'row', gap: 22 }}>
-            <Pressable onPress={() => router.push('/new-group')}>
+            <Pressable accessibilityRole="button" onPress={() => router.push('/new-group')}>
               <Text style={textStyles.strong}>New group</Text>
             </Pressable>
-            <Pressable onPress={() => router.push('/join')}>
+            <Pressable accessibilityRole="button" onPress={() => router.push('/join')}>
               <Text style={textStyles.strong}>Join</Text>
             </Pressable>
-            <Pressable onPress={() => router.push('/search')}>
+            <Pressable accessibilityRole="button" onPress={() => router.push('/search')}>
               <Text style={textStyles.strong}>Search</Text>
             </Pressable>
           </View>
           <DemoPeople
             compact
-            currentId={state.profile.id}
+            currentId={profile.id}
             onPick={async (profile) => {
               await store.setProfile(profile);
               await refresh();
               setFlash('');
             }}
           />
+          {guide ? <Hint>{guide}</Hint> : null}
         </ScrollView>
       </Screen>
     </SafeAreaView>
   );
 }
 
-function replyLabel(status: string) {
-  if (status === 'in') return "You're in";
-  if (status === 'out') return 'Not going';
-  if (status === 'maybe') return 'Maybe';
-  if (status === 'waitlist') return 'On the waitlist';
-  return 'No reply yet';
+function byWhen(a: Session, b: Session) {
+  return `${a.date}T${a.time || ''}`.localeCompare(`${b.date}T${b.time || ''}`);
 }
 
-function comingUp(groups: Group[]) {
+function nextSession(sessions: Session[]): Session | null {
   const today = todayISO();
-  const rows = groups.flatMap((group) => group.sessions.map((session) => ({ group, session })));
-  const byWhen = (a: { session: Session }, b: { session: Session }) =>
-    `${a.session.date}T${a.session.time || ''}`.localeCompare(`${b.session.date}T${b.session.time || ''}`);
-  const future = rows.filter((row) => (row.session.date || '') >= today).sort(byWhen);
-  return future.length ? future : [...rows].sort(byWhen).slice(-1);
+  const future = sessions.filter((session) => (session.date || '') >= today).sort(byWhen);
+  return future[0] || null;
 }
 
-function UpNext({
-  groups,
-  youId,
+function playingDays(groups: Group[], youId: string) {
+  const today = todayISO();
+  return groups
+    .flatMap((group) =>
+      group.sessions
+        .filter((session) => (session.date || '') >= today && session.rsvps?.[youId] === 'in')
+        .map((session) => ({ group, session })),
+    )
+    .sort((a, b) => byWhen(a.session, b.session));
+}
+
+function DayCard({
+  group,
+  session,
+  lead,
   onOpen,
 }: {
-  groups: Group[];
-  youId: string;
-  onOpen: (groupId: string, sessionId: string) => void;
+  group: Group;
+  session: Session;
+  lead: boolean;
+  onOpen: () => void;
 }) {
-  const plan = comingUp(groups);
-  const next = plan[0];
-  if (!next) {
-    return (
-      <Card>
-        <Text style={textStyles.cardTitle}>Nothing coming up</Text>
-        <Hint>When a group sets a day, it shows here before the group list.</Hint>
-      </Card>
-    );
-  }
-  const stats = sessionStats(next.session);
-  const mine = next.session.rsvps?.[youId] || '';
+  const stats = sessionStats(session);
+  const when = formatSessionWhen(session);
+  const detail = [session.venue, `${stats.in} of ${stats.cap} in`].filter(Boolean).join('  ·  ');
   return (
-    <Pressable onPress={() => onOpen(next.group.id, next.session.id)}>
-      <Hero
-        kicker={next.group.name}
-        title={formatSessionWhen(next.session)}
-        subtitle={[next.session.venue, `${stats.in} of ${stats.cap} in`, replyLabel(mine)].filter(Boolean).join('  ·  ')}
-      />
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Open ${when}, ${group.name}`}
+      onPress={onOpen}
+      style={({ pressed }) => [lead ? null : styles.dayCard, pressed && styles.pressed]}
+    >
+      {lead ? (
+        <Hero kicker={group.name} title={when} subtitle={detail}>
+          <Text style={styles.open}>Open ›</Text>
+        </Hero>
+      ) : (
+        <>
+          <View style={styles.cardTop}>
+            <Text style={[textStyles.cardTitle, { flex: 1 }]}>{group.name}</Text>
+            <Text style={styles.chevron}>›</Text>
+          </View>
+          <Text style={styles.when}>{when}</Text>
+          {detail ? <Text style={styles.cardMeta}>{detail}</Text> : null}
+        </>
+      )}
     </Pressable>
   );
 }
@@ -245,3 +282,31 @@ function DemoPeople({
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  nameRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  name: { ...textStyles.strong, fontSize: 22, letterSpacing: -0.5 },
+  nameYou: { ...textStyles.strong, fontSize: 22, letterSpacing: -0.5, color: colors.faint },
+  dayCard: {
+    backgroundColor: colors.card,
+    borderRadius: 20,
+    padding: 16,
+    gap: 4,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.line,
+  },
+  when: { ...textStyles.strong, fontSize: 16 },
+  groupCard: {
+    backgroundColor: colors.card,
+    borderRadius: 20,
+    padding: 16,
+    gap: 4,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.line,
+  },
+  cardTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  cardMeta: { ...textStyles.strong, color: colors.muted, fontWeight: '500' },
+  chevron: { ...textStyles.cardTitle, color: colors.faint },
+  open: { ...textStyles.strong, color: colors.lime },
+  pressed: { opacity: 0.72 },
+});

@@ -39,9 +39,9 @@ export default function RootLayout() {
         <Stack.Screen name="join/[code]" options={{ title: 'Join a group' }} />
         <Stack.Screen name="group/[id]/index" options={{ title: 'Group' }} />
         <Stack.Screen name="group/[id]/settings" options={{ title: 'Group settings' }} />
-        <Stack.Screen name="group/[id]/new" options={{ title: 'New session' }} />
-        <Stack.Screen name="group/[id]/session/[sessionId]/index" options={{ title: 'Tally' }} />
-        <Stack.Screen name="group/[id]/session/[sessionId]/edit" options={{ title: 'Edit session' }} />
+        <Stack.Screen name="group/[id]/new" options={{ title: 'New day' }} />
+        <Stack.Screen name="group/[id]/session/[sessionId]/index" options={{ title: 'Day' }} />
+        <Stack.Screen name="group/[id]/session/[sessionId]/edit" options={{ title: 'Edit day' }} />
         <Stack.Screen name="group/[id]/session/[sessionId]/money" options={{ title: 'Money' }} />
         <Stack.Screen name="pay-return" options={{ headerShown: false, title: 'Card' }} />
       </Stack>
