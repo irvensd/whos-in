@@ -40,10 +40,6 @@ export default function NewGroupSessionScreen() {
           initial={newSessionDraft({ ...group.settings, defaultVenue: group.venue || group.settings.defaultVenue })}
           submitLabel="Create day"
           onSubmit={async (draft) => {
-            if (!draft.date || !draft.time) {
-              setFlash('Date and time are required.');
-              return;
-            }
             try {
               const created = await store.createSession(group.id, draft);
               setFlash('The day is up.');

@@ -32,6 +32,18 @@ describe('demo groups', () => {
 });
 
 describe('groups', () => {
+  it('allows fixing an older invalid day before using it as a repeat template', () => {
+    let group = createGroup({ name: 'Tuesday night', owner: alex });
+    group = applyGroupAction(group, { type: 'create-session', actorId: alex.id, draft: draft() });
+    const original = { ...group.sessions[0], cap: 0, courts: 0, totalCost: -12 };
+    group.sessions = [original];
+    const repeat = { type: 'repeat-session', actorId: alex.id, sessionId: original.id } as const;
+    expect(() => applyGroupAction(group, repeat)).toThrow(/fix the original day/i);
+    group = applyGroupAction(group, { type: 'update-session', actorId: alex.id, sessionId: original.id, draft: draft() });
+    group = applyGroupAction(group, repeat);
+    expect(group.sessions[1]).toMatchObject({ date: '2026-10-31', courts: 1, cap: 2, totalCost: 16 });
+  });
+
   it('hides a private group from search and from people without the code', () => {
     const crew = createGroup({ name: 'Tuesday night', venue: 'Memorial Park', owner: alex, visibility: 'private' });
     const park = createGroup({ name: 'Park open play', venue: 'Memorial Park', owner: alex, visibility: 'public' });

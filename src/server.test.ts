@@ -37,6 +37,34 @@ async function fixture(run: (sync: SyncClient, file: string) => Promise<void>, o
 }
 
 describe('group server', () => {
+  it('rejects invalid schedule or fee inputs on create and edit without changing stored games', async () => {
+    await fixture(async (sync) => {
+      const host = await sync.signUp(alex);
+      const group = await sync.createGroup({ name: 'Tuesday night', venue: 'Memorial Park', visibility: 'private' }, host.token);
+      const invalidDrafts: Partial<SessionDraft>[] = [
+        { courts: 0 }, { cap: 0 }, { totalCost: -12 }, { date: '2026-04-31' }, { time: '09:60' },
+        { splitMode: 'fixed', fixedPerPlayer: -1 },
+      ];
+      for (const invalid of invalidDrafts) {
+        await expect(sync.act(group.id, { type: 'create-session', draft: { ...draft, ...invalid } }, host.token))
+          .rejects.toMatchObject({ status: 400 });
+      }
+      expect((await sync.open(group.id, host.token)).sessions).toEqual([]);
+      const { sessions: [game] } = await sync.act(group.id, { type: 'create-session', draft: { ...draft, totalCost: '' } }, host.token);
+      expect(game).toMatchObject({ courts: 1, cap: 4, totalCost: 0 });
+      for (const invalid of invalidDrafts) {
+        await expect(sync.act(group.id, { type: 'update-session', sessionId: game.id, draft: { ...draft, ...invalid } }, host.token))
+          .rejects.toMatchObject({ status: 400 });
+      }
+      expect((await sync.open(group.id, host.token)).sessions).toEqual([game]);
+      const edited = await sync.act(group.id, {
+        type: 'update-session', sessionId: game.id,
+        draft: { ...draft, date: '2026-12-05', time: '18:45', courts: 2, cap: 6, totalCost: '0' },
+      }, host.token);
+      expect(edited.sessions[0]).toMatchObject({ id: game.id, date: '2026-12-05', time: '18:45', courts: 2, cap: 6, totalCost: 0 });
+    });
+  });
+
   it('verifies sign-in, issues separate sessions, and revokes only the session that signed out', async () => {
     await fixture(async (sync, file) => {
       await expect(sync.list('')).rejects.toMatchObject({ status: 401 });

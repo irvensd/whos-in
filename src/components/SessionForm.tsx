@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { View } from 'react-native';
 import type { SessionDraft } from '../types';
-import { defaultCap } from '../logic';
-import { Button, DateField, Field, Hint, TimeField } from './ui';
+import { defaultCap, isPositiveInteger, validateSessionDraft } from '../logic';
+import { Button, DateTimeField, Field, Hint } from './ui';
 
 export function SessionForm({
   initial,
@@ -11,16 +11,22 @@ export function SessionForm({
 }: {
   initial: SessionDraft;
   submitLabel: string;
-  onSubmit: (draft: SessionDraft) => void;
+  onSubmit: (draft: SessionDraft) => Promise<void>;
 }) {
   const [draft, setDraft] = useState(initial);
   const [courtsAtCapLink, setCourtsAtCapLink] = useState(Number(initial.cap) === defaultCap(Number(initial.courts)));
+  const [attempted, setAttempted] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const validation = validateSessionDraft(draft);
+  const errors = attempted ? validation.errors : {};
 
   function set<K extends keyof SessionDraft>(key: K, value: SessionDraft[K]) {
     setDraft((current) => {
       const next = { ...current, [key]: value };
       if (key === 'courts' && courtsAtCapLink) {
-        next.cap = defaultCap(Number(value) || 0);
+        const courts = Number(value);
+        const cap = defaultCap(courts);
+        next.cap = isPositiveInteger(courts) && isPositiveInteger(cap) ? cap : '';
       }
       return next;
     });
@@ -29,13 +35,14 @@ export function SessionForm({
 
   return (
     <View style={{ gap: 12 }}>
-      <DateField label="Date" value={String(draft.date)} onChange={(value) => set('date', value)} />
-      <TimeField label="Time" value={String(draft.time)} onChange={(value) => set('time', value)} />
+      <DateTimeField label="Date" mode="date" value={draft.date} error={errors.date} onChange={(value) => set('date', value)} />
+      <DateTimeField label="Time" mode="time" value={draft.time} error={errors.time} onChange={(value) => set('time', value)} />
       <Field label="Venue" value={String(draft.venue)} onChangeText={(value) => set('venue', value)} placeholder="Memorial Park" />
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <View style={{ flex: 1 }}>
           <Field
             label="Courts"
+            error={errors.courts}
             value={String(draft.courts)}
             onChangeText={(value) => set('courts', value)}
             keyboardType="numeric"
@@ -44,15 +51,17 @@ export function SessionForm({
         <View style={{ flex: 1 }}>
           <Field
             label="Cap"
+            error={errors.cap}
             value={String(draft.cap)}
             onChangeText={(value) => set('cap', value)}
             keyboardType="numeric"
           />
         </View>
       </View>
-      <Hint>Cap starts at 4 per court. A full day says Day is full.</Hint>
+      <Hint>Cap starts at four spots per court.</Hint>
       <Field
         label="Total court cost"
+        error={errors.totalCost}
         value={String(draft.totalCost)}
         onChangeText={(value) => set('totalCost', value)}
         keyboardType="decimal-pad"
@@ -72,12 +81,26 @@ export function SessionForm({
       {draft.splitMode === 'fixed' ? (
         <Field
           label="Fixed amount each"
+          error={errors.fixedPerPlayer}
           value={String(draft.fixedPerPlayer)}
           onChangeText={(value) => set('fixedPerPlayer', value)}
           keyboardType="decimal-pad"
         />
       ) : null}
-      <Button label={submitLabel} onPress={() => onSubmit(draft)} />
+      <Button
+        label={saving ? 'Saving…' : submitLabel}
+        disabled={saving}
+        onPress={async () => {
+          setAttempted(true);
+          if (!validation.fields || saving) return;
+          setSaving(true);
+          try {
+            await onSubmit(validation.fields);
+          } finally {
+            setSaving(false);
+          }
+        }}
+      />
     </View>
   );
 }

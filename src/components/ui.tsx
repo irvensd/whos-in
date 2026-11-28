@@ -1,5 +1,5 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import {
   Platform,
   Pressable,
@@ -11,7 +11,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
-import { formatTimeValue, formatTimeShort, formatWeekday, parseISODate, parseTime } from '../logic';
+import { formatISODate, formatTimeValue, formatTimeShort, formatWeekday, parseISODate, parseTime } from '../logic';
 import { colors, font, tap } from '../theme';
 
 const type = Platform.OS === 'web' ? { fontFamily: font } : null;
@@ -169,6 +169,7 @@ export function Field({
   keyboardType,
   secureTextEntry,
   autoCapitalize,
+  error,
 }: {
   label: string;
   value: string;
@@ -177,12 +178,14 @@ export function Field({
   keyboardType?: 'default' | 'numeric' | 'decimal-pad' | 'email-address';
   secureTextEntry?: boolean;
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
+  error?: string;
 }) {
   return (
     <View style={styles.field}>
       <Text style={styles.fieldLabel}>{label}</Text>
       <TextInput
         accessibilityLabel={label}
+        accessibilityHint={error}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
@@ -191,79 +194,73 @@ export function Field({
         secureTextEntry={secureTextEntry}
         autoCapitalize={autoCapitalize}
         autoCorrect={autoCapitalize === 'none' ? false : undefined}
-        style={styles.input}
+        style={[styles.input, error && styles.inputError]}
       />
+      {error ? <Text accessibilityRole="alert" style={styles.fieldError}>{error}</Text> : null}
     </View>
   );
 }
 
-export function DateField({
+export function DateTimeField({
   label,
+  mode,
   value,
   onChange,
+  error,
 }: {
   label: string;
+  mode: 'date' | 'time';
   value: string;
   onChange: (value: string) => void;
+  error?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const errorId = useId();
+  const isDate = mode === 'date';
   return (
     <View style={styles.field}>
       <Text style={styles.fieldLabel}>{label}</Text>
-      <Pressable style={styles.input} onPress={() => setOpen(true)}>
-        <Text style={styles.inputText}>{formatWeekday(value) || 'Pick a date'}</Text>
-      </Pressable>
-      {open ? (
-        <DateTimePicker
-          value={parseISODate(value)}
-          mode="date"
-          onChange={(_, selected) => {
-            if (Platform.OS !== 'ios') setOpen(false);
-            if (selected) {
-              const year = selected.getFullYear();
-              const month = String(selected.getMonth() + 1).padStart(2, '0');
-              const day = String(selected.getDate()).padStart(2, '0');
-              onChange(`${year}-${month}-${day}`);
+      {Platform.OS === 'web' ? (
+        <input
+          aria-label={label}
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? errorId : undefined}
+          type={mode}
+          value={value}
+          required
+          onInput={(event) => onChange(event.currentTarget.value)}
+          onClick={(event) => {
+            try {
+              event.currentTarget.showPicker?.();
+            } catch {
+              // Some embedded browsers limit programmatic opening. The input stays interactive.
             }
           }}
-        />
-      ) : null}
-      {open && Platform.OS === 'ios' ? (
-        <Button label="Done" variant="ghost" onPress={() => setOpen(false)} />
-      ) : null}
-    </View>
-  );
-}
-
-export function TimeField({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <View style={styles.field}>
-      <Text style={styles.fieldLabel}>{label}</Text>
-      <Pressable style={styles.input} onPress={() => setOpen(true)}>
-        <Text style={styles.inputText}>{formatTimeShort(value) || 'Pick a time'}</Text>
-      </Pressable>
-      {open ? (
-        <DateTimePicker
-          value={parseTime(value)}
-          mode="time"
-          onChange={(_, selected) => {
-            if (Platform.OS !== 'ios') setOpen(false);
-            if (selected) onChange(formatTimeValue(selected));
+          style={{
+            boxSizing: 'border-box', width: '100%', minWidth: 0, minHeight: tap,
+            border: `1px solid ${error ? colors.danger : colors.line}`, borderRadius: 16,
+            padding: '8px 14px', backgroundColor: colors.wash, color: colors.ink, font: `16px ${font}`,
           }}
         />
-      ) : null}
-      {open && Platform.OS === 'ios' ? (
-        <Button label="Done" variant="ghost" onPress={() => setOpen(false)} />
-      ) : null}
+      ) : (
+        <>
+          <Pressable accessibilityRole="button" accessibilityHint={error} style={[styles.input, error && styles.inputError]} onPress={() => setOpen(true)}>
+            <Text style={styles.inputText}>{(isDate ? formatWeekday(value) : formatTimeShort(value)) || `Pick a ${mode}`}</Text>
+          </Pressable>
+          {open ? (
+            <DateTimePicker
+              value={isDate ? parseISODate(value) : parseTime(value)}
+              mode={mode}
+              onChange={(_, selected) => {
+                if (Platform.OS !== 'ios') setOpen(false);
+                if (selected) onChange(isDate ? formatISODate(selected) : formatTimeValue(selected));
+              }}
+            />
+          ) : null}
+          {open && Platform.OS === 'ios' ? <Button label="Done" variant="ghost" onPress={() => setOpen(false)} /> : null}
+        </>
+      )}
+      {error ? <Text nativeID={errorId} accessibilityRole="alert" style={styles.fieldError}>{error}</Text> : null}
     </View>
   );
 }
@@ -525,6 +522,8 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   inputText: { ...type, color: colors.ink, fontSize: 16 },
+  inputError: { borderColor: colors.danger },
+  fieldError: { ...type, fontSize: 13, color: colors.danger },
   scoreboard: { flexDirection: 'row', gap: 8 },
   stat: {
     flex: 1,

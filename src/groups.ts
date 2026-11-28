@@ -12,6 +12,7 @@ import {
   repeatSession,
   sessionStats,
   upcomingSession,
+  validateSessionDraft,
 } from './logic';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -241,14 +242,16 @@ export function applyGroupAction(group: Group, action: GroupAction): Group {
   switch (action.type) {
     case 'create-session':
       return createSession(group, action.actorId, action.draft);
-    case 'update-session':
+    case 'update-session': {
       requireWeekRunner(group, action.actorId);
+      const fields = requireValidSessionDraft(action.draft);
       return {
         ...group,
         sessions: group.sessions.map((session) =>
-          session.id === action.sessionId ? applySessionPatch(session, draftToSessionFields(action.draft)) : session,
+          session.id === action.sessionId ? applySessionPatch(session, fields) : session,
         ),
       };
+    }
     case 'delete-session':
       requireWeekRunner(group, action.actorId);
       return { ...group, sessions: group.sessions.filter((session) => session.id !== action.sessionId) };
@@ -256,7 +259,10 @@ export function applyGroupAction(group: Group, action: GroupAction): Group {
       requireWeekRunner(group, action.actorId);
       const source = group.sessions.find((session) => session.id === action.sessionId);
       if (!source) throw new GroupError('That day is gone.');
-      return { ...group, sessions: [...group.sessions, repeatSession(source)] };
+      const { fields } = validateSessionDraft(source);
+      if (!fields) throw new GroupError('Fix the original day before repeating it.');
+      const repeated = repeatSession({ ...source, ...fields });
+      return { ...group, sessions: [...group.sessions, { ...repeated, ...requireValidSessionDraft(repeated) }] };
     }
     case 'rsvp':
       return setRsvp(group, action);
@@ -400,10 +406,15 @@ function toSummary(group: Group): GroupSummary {
   };
 }
 
+function requireValidSessionDraft(draft: SessionDraft) {
+  const { fields, errors } = validateSessionDraft(draft);
+  if (!fields) throw new GroupError(Object.values(errors)[0] ?? 'Check the day details.');
+  return fields;
+}
+
 function createSession(group: Group, actorId: string, draft: SessionDraft): Group {
   requireWeekRunner(group, actorId);
-  if (!draft.date || !draft.time) throw new GroupError('Date and time are required.');
-  const fields = draftToSessionFields(draft);
+  const fields = requireValidSessionDraft(draft);
   const session: Session = {
     id: createId('s'),
     ...fields,

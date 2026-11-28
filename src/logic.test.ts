@@ -9,6 +9,7 @@ import {
   inviteText,
   lineupText,
   mergeImportedRoster,
+  newSessionDraft,
   nextWeeklyDate,
   parseRosterImport,
   perPlayerFee,
@@ -17,6 +18,7 @@ import {
   sessionStats,
   stillOwesText,
   upcomingSession,
+  validateSessionDraft,
   venmoPayUrl,
 } from './logic';
 import type { Player, Session } from './types';
@@ -49,6 +51,31 @@ const players: Player[] = [
   { id: 'd', name: 'Drew', level: '', venmo: '', cashapp: '' },
   { id: 'e', name: 'Eden', level: '', venmo: '', cashapp: '' },
 ];
+
+describe('scheduling validation', () => {
+  const base = newSessionDraft({}, new Date(2028, 1, 29));
+
+  it('rejects invalid calendar days, times, capacity, and costs together', () => {
+    const result = validateSessionDraft({
+      ...base,
+      date: '2026-02-29', time: '24:00', courts: '1.5', cap: '', totalCost: -1,
+      splitMode: 'fixed', fixedPerPlayer: '-0.25',
+    });
+    expect(result.fields).toBeNull();
+    expect(Object.keys(result.errors)).toEqual(['date', 'time', 'courts', 'cap', 'totalCost', 'fixedPerPlayer']);
+  });
+
+  it('accepts valid leap days, custom caps, and free games', () => {
+    expect(validateSessionDraft({ ...base, time: '00:00', courts: '1', cap: '3', totalCost: '' }).fields)
+      .toMatchObject({ date: '2028-02-29', time: '00:00', courts: 1, cap: 3, totalCost: 0 });
+    expect(validateSessionDraft({ ...base, totalCost: '12,50', splitMode: 'fixed', fixedPerPlayer: '0' }).fields)
+      .toMatchObject({ totalCost: 12.5, fixedPerPlayer: 0 });
+  });
+
+  it('uses valid scheduling defaults when earlier group settings contain invalid values', () => {
+    expect(newSessionDraft({ defaultCourts: -1, defaultTime: '25:00' })).toMatchObject({ courts: 2, cap: 8, time: '08:00' });
+  });
+});
 
 describe('courts and cap', () => {
   it('defaults cap to 4 per court', () => {

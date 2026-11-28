@@ -242,7 +242,7 @@ export function cashAppPayUrl(handle: string | undefined, amount?: number | stri
 }
 
 export function formatISODate(date: Date): string {
-  const year = date.getFullYear();
+  const year = String(date.getFullYear()).padStart(4, '0');
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
@@ -253,8 +253,7 @@ export function todayISO(now = new Date()): string {
 }
 
 export function nextWeeklyDate(dateStr: string): string {
-  const [year, month, day] = String(dateStr).split('-').map(Number);
-  const date = new Date(year, month - 1, day);
+  const date = parseISODate(dateStr);
   date.setDate(date.getDate() + 7);
   return formatISODate(date);
 }
@@ -262,7 +261,10 @@ export function nextWeeklyDate(dateStr: string): string {
 export function parseISODate(dateStr: string): Date {
   const [year, month, day] = String(dateStr).split('-').map(Number);
   if (!year || !month || !day) return new Date();
-  return new Date(year, month - 1, day);
+  const date = new Date(0);
+  date.setFullYear(year, month - 1, day);
+  date.setHours(0, 0, 0, 0);
+  return date;
 }
 
 export function parseTime(hhmm: string): Date {
@@ -402,10 +404,11 @@ export function repeatSession(last: Session, now = Date.now()): Session {
 }
 
 export function newSessionDraft(settings: Partial<Settings> = {}, now = new Date()): SessionDraft {
-  const courts = Number(settings.defaultCourts) || 2;
+  const savedCourts = Number(settings.defaultCourts);
+  const courts = isPositiveInteger(savedCourts) && Number.isSafeInteger(defaultCap(savedCourts)) ? savedCourts : 2;
   return {
     date: todayISO(now),
-    time: settings.defaultTime || '08:00',
+    time: isSessionTime(settings.defaultTime) ? settings.defaultTime : '08:00',
     venue: settings.defaultVenue || '',
     courts,
     cap: defaultCap(courts),
@@ -494,5 +497,61 @@ export function draftToSessionFields(draft: SessionDraft) {
     totalCost: parseNumber(draft.totalCost),
     splitMode: (draft.splitMode === 'fixed' ? 'fixed' : 'even') as SplitMode,
     fixedPerPlayer: parseNumber(draft.fixedPerPlayer),
+  };
+}
+
+type SessionDraftErrors = Partial<Record<keyof SessionDraft, string>>;
+
+export function isPositiveInteger(value: number): boolean {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
+function isSessionTime(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
+function isSessionDate(value: string): boolean {
+  if (!/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function draftNumber(value: unknown, blank = NaN): number {
+  if (typeof value === 'number') return value;
+  if (value === undefined) return blank;
+  if (typeof value !== 'string') return NaN;
+  const text = value.trim();
+  if (!text) return blank;
+  return /^(?:\d+(?:[.,]\d{0,2})?|[.,]\d{1,2})$/.test(text) ? Number(text.replace(',', '.')) : NaN;
+}
+
+function isSessionCost(value: number): boolean {
+  return value >= 0 && Number.isSafeInteger(Math.round(value * 100));
+}
+
+export function validateSessionDraft(draft: Partial<SessionDraft> | null | undefined): {
+  fields: ReturnType<typeof draftToSessionFields> | null;
+  errors: SessionDraftErrors;
+} {
+  const date = typeof draft?.date === 'string' ? draft.date.trim() : '';
+  const time = typeof draft?.time === 'string' ? draft.time.trim() : '';
+  const venue = typeof draft?.venue === 'string' ? draft.venue.trim() : '';
+  const courts = draftNumber(draft?.courts);
+  const cap = draftNumber(draft?.cap);
+  const totalCost = draftNumber(draft?.totalCost, 0);
+  const fixedPerPlayer = draftNumber(draft?.fixedPerPlayer, 0);
+  const splitMode = draft?.splitMode === 'fixed' ? 'fixed' : 'even';
+  const errors: SessionDraftErrors = {};
+  if (!isSessionDate(date)) errors.date = 'Choose a valid date.';
+  if (!isSessionTime(time)) errors.time = 'Choose a valid time.';
+  if (!isPositiveInteger(courts)) errors.courts = 'Enter a whole number of courts, at least 1.';
+  if (!isPositiveInteger(cap)) errors.cap = 'Enter a whole number of spots, at least 1.';
+  if (!isSessionCost(totalCost)) errors.totalCost = 'Enter zero or a positive amount.';
+  if (splitMode === 'fixed' && !isSessionCost(fixedPerPlayer)) errors.fixedPerPlayer = 'Enter zero or a positive amount.';
+
+  if (Object.keys(errors).length) return { errors, fields: null };
+  return {
+    errors,
+    fields: { date, time, venue, courts, cap, totalCost, splitMode, fixedPerPlayer: isSessionCost(fixedPerPlayer) ? fixedPerPlayer : 0 },
   };
 }
