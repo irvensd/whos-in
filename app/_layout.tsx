@@ -5,6 +5,8 @@ import { Platform } from 'react-native';
 import { AppProvider } from '../src/context';
 import { colors } from '../src/theme';
 
+export const unstable_settings = { anchor: 'index' };
+
 function HideScrollbars() {
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return undefined;
@@ -35,6 +37,7 @@ export default function RootLayout() {
         <Stack.Screen name="you" options={{ title: 'You' }} />
         <Stack.Screen name="new-group" options={{ title: 'New group' }} />
         <Stack.Screen name="search" options={{ title: 'Search groups' }} />
+        <Stack.Screen name="invite" options={{ title: 'Invite' }} />
         <Stack.Screen name="join/index" options={{ title: 'Join a group' }} />
         <Stack.Screen name="join/[code]" options={{ title: 'Join a group' }} />
         <Stack.Screen name="group/[id]/index" options={{ title: 'Group' }} />

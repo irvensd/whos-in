@@ -4,6 +4,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ensureDemoGroups, isDemoProfile } from '../src/demo';
 import { applyGroupAction, createGroup, createGroupCode, creatorId, findByCode, groupFromLegacy, isMember, joinGroup, joinOpenGroup, searchGroups, viewGroup, GroupError, type GroupCommand } from '../src/groups';
+import { missingInviteGameMessage } from '../src/invites';
 import type { AccountSession, AppState, Group, Profile } from '../src/types';
 import { migrateGroupPayments } from '../src/payments';
 import { allowedReturnUrl, applyConfirmedCharge, quoteCardPay, stripeCheckout, type CardCheckout } from './checkout';
@@ -230,10 +231,12 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
     const group = await enqueue(async () => {
       const profile = toProfile(requireSession().account);
       const groupId = string(body.groupId);
-      const next = groupId
-        ? joinOpenGroup(getGroup(groupId), profile)
-        : joinGroup(findByCode(db.groups.filter(groupAvailable), string(body.code)), profile);
-      return saveGroup(next);
+      if (groupId) return saveGroup(joinOpenGroup(getGroup(groupId), profile));
+      const invited = findByCode(db.groups.filter(groupAvailable), string(body.code));
+      if (body.sessionId !== undefined && !invited.sessions.some((session) => session.id === body.sessionId)) {
+        throw new GroupError(missingInviteGameMessage, 404);
+      }
+      return saveGroup(joinGroup(invited, profile));
     });
     send(res, 200, { group });
     return;

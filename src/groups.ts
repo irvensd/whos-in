@@ -381,7 +381,7 @@ export function groupShareText(group: Group): string {
     .join('\n');
 }
 
-export function sessionShareText(group: Group, session: Session): string {
+export function sessionShareText(group: Group, session: Session, inviteLink: string): string {
   const stats = sessionStats(session);
   const when = formatSessionWhen(session);
   return [
@@ -389,6 +389,7 @@ export function sessionShareText(group: Group, session: Session): string {
     when,
     session.venue?.trim() || '',
     `${stats.in} of ${stats.cap} in`,
+    inviteLink,
     group.visibility === 'public' ? `Search for ${group.name}.` : `Code ${group.code}`,
   ]
     .filter(Boolean)

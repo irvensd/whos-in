@@ -184,6 +184,29 @@ describe('group server', () => {
     });
   });
 
+  it('accepts a private game invite only with a verified account and a game in that group', async () => {
+    await fixture(async (sync) => {
+      const host = await sync.signUp(alex);
+      const player = await sync.signUp(blair);
+      const group = await sync.createGroup({ name: 'Private league', venue: draft.venue, visibility: 'private' }, host.token);
+      const other = await sync.createGroup({ name: 'Another game', venue: draft.venue, visibility: 'private' }, host.token);
+      const { sessions: [game] } = await sync.act(group.id, { type: 'create-session', draft }, host.token);
+      const { sessions: [otherGame] } = await sync.act(other.id, { type: 'create-session', draft }, host.token);
+
+      await expect(sync.join(group.code, '', game.id)).rejects.toMatchObject({ status: 401 });
+      await expect(sync.open(group.id, player.token)).rejects.toMatchObject({ status: 403 });
+      await expect(sync.join(group.code, player.token, otherGame.id)).rejects.toMatchObject({ status: 404 });
+      await expect(sync.join(group.code, player.token, 'removed-game')).rejects.toMatchObject({ status: 404 });
+      await expect(sync.list(player.token)).resolves.toEqual([]);
+
+      const joined = await sync.join(group.code, player.token, game.id);
+      expect(joined.id).toBe(group.id);
+      expect(joined.sessions).toContainEqual(expect.objectContaining({ id: game.id }));
+      const reopened = await sync.join(group.code, player.token, game.id);
+      expect(reopened.members.filter((member) => member.id === player.profile.id)).toHaveLength(1);
+    });
+  });
+
   it('joins a full game once, advances in order, and syncs the spot confirmation', async () => {
     await fixture(async (sync) => {
       const host = await sync.signUp(alex);

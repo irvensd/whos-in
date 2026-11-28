@@ -2,38 +2,18 @@ import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Button, Eyebrow, Field, Flash, Hero, Hint, Lede, Screen, SectionLabel, textStyles, Title } from '../src/components/ui';
+import { DemoAccountSwitcher, SignInForm } from '../src/components/SignInForm';
+import { Flash, Hero, Hint, Screen, SectionLabel, textStyles } from '../src/components/ui';
 import { useApp } from '../src/context';
-import { DEMO_PASSWORD, demoEmail, demoPeople } from '../src/demo';
+import { demoPeople } from '../src/demo';
 import { formatSessionWhen, formatWeekday, sessionStats, todayISO, waitlistPosition } from '../src/logic';
 import { colors } from '../src/theme';
-import type { Group, Profile, Session } from '../src/types';
+import type { Group, Session } from '../src/types';
 
 export default function HomeScreen() {
   const router = useRouter();
   const { store, state, ready, online, demoMode, flash, setFlash, refresh } = useApp();
-  const [mode, setMode] = useState<'in' | 'up'>('in');
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [refreshing, setRefreshing] = useState(false);
-  const [signingIn, setSigningIn] = useState(false);
-
-  async function authenticate(request: () => Promise<Profile>) {
-    setSigningIn(true);
-    try {
-      await request();
-      setPassword('');
-      await refresh();
-      setFlash('');
-    } catch (error) {
-      setFlash(error instanceof Error ? error.message : 'Could not sign in.');
-    } finally {
-      setSigningIn(false);
-    }
-  }
-
-  const signInAsDemo = (profile: Profile) => authenticate(() => store.signIn(demoEmail(profile.name), DEMO_PASSWORD));
 
   if (!ready) {
     return (
@@ -48,25 +28,8 @@ export default function HomeScreen() {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: colors.canvas }} edges={['top']}>
         <Screen>
-          <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 28, gap: 18 }}>
-            <View>
-              <Eyebrow>Pickleball</Eyebrow>
-              <Title>Who's in.</Title>
-              <Lede>Sign in and this account is yours on the next phone.</Lede>
-            </View>
-            {mode === 'up' ? <Field label="Your name" value={name} onChangeText={setName} placeholder="Alex" /> : null}
-            <Field label="Email" value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" />
-            <Field label="Password" value={password} onChangeText={setPassword} placeholder={mode === 'up' ? 'At least 6 characters' : 'Password'} secureTextEntry autoCapitalize="none" />
-            <Button
-              label={mode === 'up' ? 'Create account' : 'Sign in'}
-              disabled={signingIn}
-              onPress={() => authenticate(() => mode === 'up' ? store.signUp({ name, email, password }) : store.signIn(email, password))}
-            />
-            <Pressable onPress={() => { setMode(mode === 'up' ? 'in' : 'up'); setFlash(''); }}>
-              <Text style={textStyles.strong}>{mode === 'up' ? 'I already have an account' : 'Create an account'}</Text>
-            </Pressable>
-            {demoMode ? <DemoPeople currentId="" disabled={signingIn} onPick={signInAsDemo} /> : null}
-            <Flash text={flash} />
+          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 28, gap: 18 }}>
+            <SignInForm />
           </ScrollView>
         </Screen>
       </SafeAreaView>
@@ -188,7 +151,7 @@ export default function HomeScreen() {
               <Text style={textStyles.strong}>Search</Text>
             </Pressable>
           </View>
-          {demoMode ? <DemoPeople compact currentId={profile.id} disabled={signingIn} onPick={signInAsDemo} /> : null}
+          {demoMode ? <DemoAccountSwitcher currentId={profile.id} /> : null}
           {guide ? <Hint>{guide}</Hint> : null}
         </ScrollView>
       </Screen>
@@ -255,50 +218,6 @@ function DayCard({
         </>
       )}
     </Pressable>
-  );
-}
-
-function DemoPeople({
-  currentId,
-  compact,
-  disabled,
-  onPick,
-}: {
-  currentId: string;
-  compact?: boolean;
-  disabled: boolean;
-  onPick: (profile: Profile) => void;
-}) {
-  if (compact) {
-    return (
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
-        <Hint>Try as</Hint>
-        {demoPeople.map((person) => {
-          const current = person.profile.id === currentId;
-          return (
-            <Pressable key={person.profile.id} disabled={disabled || current} onPress={() => onPick(person.profile)}>
-              <Text style={current ? textStyles.strong : { ...textStyles.strong, color: colors.faint }}>{person.profile.name}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-    );
-  }
-
-  return (
-    <View style={{ gap: 10 }}>
-      <SectionLabel>Demo people</SectionLabel>
-      <Hint>{`Tap a name, or sign in as ${demoEmail('Maya')} with password ${DEMO_PASSWORD}.`}</Hint>
-      {demoPeople.map((person) => (
-        <Button
-          key={person.profile.id}
-          label={person.profile.name}
-          variant="secondary"
-          disabled={disabled}
-          onPress={() => onPick(person.profile)}
-        />
-      ))}
-    </View>
   );
 }
 

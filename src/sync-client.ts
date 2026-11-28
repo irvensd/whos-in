@@ -14,7 +14,7 @@ export type SyncClient = {
   open(groupId: string, token: string): Promise<Group>;
   createGroup(input: { name: string; venue: string; visibility: GroupVisibility }, token: string): Promise<Group>;
   importLegacy(legacy: AppState, token: string): Promise<Group>;
-  join(code: string, token: string): Promise<Group>;
+  join(code: string, token: string, sessionId?: string): Promise<Group>;
   joinOpen(groupId: string, token: string): Promise<Group>;
   leave(groupId: string, token: string): Promise<void>;
   act(groupId: string, action: Exclude<GroupCommand, { type: 'leave' }>, token: string): Promise<Group>;
@@ -79,10 +79,10 @@ export function httpSync(baseUrl: string): SyncClient {
       const body = await request<{ group: Group }>('/groups/import', token, { method: 'POST', body: JSON.stringify(legacy) });
       return body.group;
     },
-    async join(code, token) {
+    async join(code, token, sessionId) {
       const body = await request<{ group: Group }>('/groups/join', token, {
         method: 'POST',
-        body: JSON.stringify({ code }),
+        body: JSON.stringify({ code, sessionId }),
       });
       return body.group;
     },

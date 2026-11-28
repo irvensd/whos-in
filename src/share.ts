@@ -4,6 +4,12 @@ import { File, Paths } from 'expo-file-system';
 import * as Linking from 'expo-linking';
 import * as Sharing from 'expo-sharing';
 import { Share } from 'react-native';
+import { webInviteUrl, type InviteTarget } from './invites';
+
+export function inviteHref(target: InviteTarget): string {
+  const baseUrl = process.env.EXPO_PUBLIC_INVITE_WEB_URL?.trim();
+  return (baseUrl && webInviteUrl(baseUrl, target)) || Linking.createURL('invite', { queryParams: target });
+}
 
 export async function shareText(message: string): Promise<string> {
   try {
@@ -17,8 +23,7 @@ export async function shareText(message: string): Promise<string> {
 
 export async function copyText(message: string): Promise<string> {
   try {
-    await Clipboard.setStringAsync(message);
-    return 'Copied.';
+    return await Clipboard.setStringAsync(message) ? 'Copied.' : 'Copy failed.';
   } catch {
     return 'Copy failed.';
   }

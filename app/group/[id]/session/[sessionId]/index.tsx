@@ -1,11 +1,12 @@
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Link, Redirect, Stack, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 import { Button, Chip, Field, Flash, Hint, Lede, Row, Screen, SectionLabel, Segment, textStyles, Title } from '../../../../../src/components/ui';
 import { useApp } from '../../../../../src/context';
 import { canRunWeek, isMember, isOrganizer, sessionShareText } from '../../../../../src/groups';
+import { gameInviteTarget } from '../../../../../src/invites';
 import { formatSessionWhen, sessionStats, waitlistIds } from '../../../../../src/logic';
-import { shareText } from '../../../../../src/share';
+import { copyText, inviteHref, shareText } from '../../../../../src/share';
 import { colors } from '../../../../../src/theme';
 import type { Group, Member, RsvpReply } from '../../../../../src/types';
 
@@ -26,13 +27,14 @@ function replyWord(status: RsvpReply, position?: number) {
 export default function TallyScreen() {
   const { id, sessionId } = useLocalSearchParams<{ id: string; sessionId: string }>();
   const router = useRouter();
-  const { store, state, flash, setFlash } = useApp();
+  const { store, state, ready, flash, setFlash } = useApp();
   const [query, setQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [remote, setRemote] = useState<Group | null>(null);
   const [blocked, setBlocked] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [showInvite, setShowInvite] = useState(false);
   const profile = state.profile;
   const profileId = profile?.id;
   const cached = state.groups.find((item) => item.id === id) || null;
@@ -61,10 +63,10 @@ export default function TallyScreen() {
   }, [id, profileId, store]);
 
   if (!profile) {
+    if (ready) return <Redirect href={{ pathname: '/invite', params: { groupId: id, sessionId } }} />;
     return (
       <Screen>
-        <Lede>Add your name on the home screen first.</Lede>
-        <Button label="Home" onPress={() => router.replace('/')} />
+        <ActivityIndicator color={colors.court} style={{ marginTop: 40 }} />
       </Screen>
     );
   }
@@ -108,6 +110,7 @@ export default function TallyScreen() {
   const promoted = mine === 'in' && session.waitlistPromotions?.[profile.id];
   const waitlistAction = mine === 'waitlist' || (dayFull && mine !== 'in');
   const attendanceMessage = promoted ? 'A spot opened. You’re in!' : myPosition ? `You’re #${myPosition} on the waitlist.` : '';
+  const inviteLink = showInvite ? inviteHref(gameInviteTarget(group, session)) : '';
   const needle = query.trim().toLowerCase();
   const roster = group.members
     .filter((person) => !needle || person.name.toLowerCase().includes(needle));
@@ -196,8 +199,21 @@ export default function TallyScreen() {
             {dayFull && !attendanceMessage ? <Hint>This day is full.</Hint> : null}
             <Flash text={flash} />
             <View style={{ flexDirection: 'row', gap: 22 }}>
-              <Pressable accessibilityRole="button" hitSlop={8} onPress={async () => setFlash(await shareText(sessionShareText(group, session)))}>
-                <Text style={textStyles.strong}>Share</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={Platform.OS === 'web' ? { expanded: showInvite } : undefined}
+                hitSlop={8}
+                onPress={async () => {
+                  if (Platform.OS === 'web') {
+                    setShowInvite((visible) => !visible);
+                    setFlash('');
+                    return;
+                  }
+                  const link = inviteHref(gameInviteTarget(group, session));
+                  setFlash(await shareText(sessionShareText(group, session, link)));
+                }}
+              >
+                <Text style={textStyles.strong}>Share invite</Text>
               </Pressable>
               {member ? (
                 <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push(`/group/${group.id}/session/${session.id}/money`)}>
@@ -210,6 +226,14 @@ export default function TallyScreen() {
                 </Pressable>
               ) : null}
             </View>
+            {inviteLink ? (
+              <View style={styles.invitePanel}>
+                <Link href={inviteLink as Href} target="_blank" rel="noopener noreferrer" style={styles.inviteLink}>
+                  {inviteLink}
+                </Link>
+                <Button label="Copy invite" variant="secondary" onPress={async () => setFlash(await copyText(sessionShareText(group, session, inviteLink)))} />
+              </View>
+            ) : null}
             {group.members.length > 8 ? <Field label="Find someone" value={query} onChangeText={setQuery} placeholder="Name" /> : null}
             {organizer ? <Hint>Tap a name to set their reply.</Hint> : null}
           </View>
@@ -273,4 +297,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.waitSoft,
   },
   confirmedNotice: { backgroundColor: colors.inSoft },
+  invitePanel: { padding: 12, gap: 10, borderRadius: 14, backgroundColor: colors.card },
+  inviteLink: { ...textStyles.strong, color: colors.inInk, textDecorationLine: 'underline' },
 });

@@ -10,7 +10,7 @@ This project uses Expo SDK 58.
 
 1. Save a roster (name, optional level, optional pay handles).
 2. Create a session: date, time, venue, courts, cap, court cost.
-3. Share a short invite for the group chat.
+3. Share a game link in the group chat. Players go straight to the game after signing in or creating an account.
 4. Tap RSVPs. Overflow past the cap goes to the waitlist in tap order. A free spot promotes the first waitlisted player.
 5. Split the fee evenly, or set a fixed amount each. Share Venmo and Cash App links with the amount filled in.
 6. Record cash and external payments in Money and see payment history even after someone changes their RSVP.
@@ -33,6 +33,8 @@ npx expo start
 ```
 
 The group server listens on port 8787. For a deployed app, point `EXPO_PUBLIC_SYNC_URL` to the HTTPS address of the group server and keep `server/data.json` on a persistent volume. Deploy the updated client and server together. Users upgrading from a build that stored only a profile will sign in again with their existing accounts.
+
+Set `EXPO_PUBLIC_INVITE_WEB_URL` to the deployed Expo web app's HTTPS base URL when building a native app for sharing invites in text messages. The web app uses its own address by default. Local development can use the Expo deep link.
 
 For local demo testing, add `WHOS_IN_DEMO_MODE=1` to `.env.local` before starting the group server. The app then shows the sample accounts. Each demo button signs in through the same session flow as a regular account.
 

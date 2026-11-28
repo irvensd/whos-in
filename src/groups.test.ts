@@ -1,5 +1,6 @@
 import { ensureDemoGroups, demoGroups } from './demo';
 import { applyGroupAction, createGroup, groupShareText, joinGroup, joinOpenGroup, leaveGroup, searchGroups, sessionShareText, viewGroup } from './groups';
+import { gameInviteTarget, readInvite, webInviteUrl } from './invites';
 import { perPlayerFee, sessionStats } from './logic';
 import type { Profile } from './types';
 
@@ -157,15 +158,34 @@ describe('groups', () => {
     expect(group.sessions[0].feeLocked).toBe(8);
   });
 
-  it('shares the day in words and leaves out a link', () => {
+  it('shares the exact game link and keeps the private code available for manual entry', () => {
     let group = createGroup({ name: 'Tuesday night', venue: 'Eastside Rec', owner: alex, visibility: 'private' });
     group = applyGroupAction(group, { type: 'create-session', actorId: alex.id, draft: draft() });
-    const text = sessionShareText(group, group.sessions[0]);
+    const game = group.sessions[0];
+    const target = gameInviteTarget(group, game);
+    const link = webInviteUrl('https://games.example.com/', target)!;
+    const text = sessionShareText(group, game, link);
     expect(text).toContain('Tuesday night');
     expect(text).toContain('Memorial Park');
     expect(text).toContain(`Code ${group.code}`);
-    expect(text).not.toMatch(/https?:|exp:/);
+    expect(text.split('\n')).toContain(`https://games.example.com/invite?code=${group.code}&sessionId=${game.id}`);
+    expect(readInvite(Object.fromEntries(new URL(link).searchParams))).toEqual({ code: group.code, sessionId: game.id });
+
+    const publicTarget = gameInviteTarget({ ...group, visibility: 'public' }, game);
+    const publicLink = webInviteUrl('https://games.example.com/pickleball', publicTarget)!;
+    expect(publicLink).toBe(`https://games.example.com/pickleball/invite?groupId=${group.id}&sessionId=${game.id}`);
+    expect(readInvite(Object.fromEntries(new URL(publicLink).searchParams))).toEqual({ groupId: group.id, sessionId: game.id });
     expect(groupShareText(group)).toContain('Eastside Rec');
     expect(groupShareText(group)).not.toMatch(/https?:|exp:/);
+  });
+
+  it('accepts legacy group codes and rejects incomplete or ambiguous game invite targets', () => {
+    expect(readInvite({ code: 'cre-w27' })).toEqual({ code: 'CREW27' });
+    expect(readInvite({ groupId: 'g_1' })).toBeNull();
+    expect(readInvite({ code: 'CREW27', sessionId: '' })).toBeNull();
+    expect(readInvite({ code: 'CREW27', sessionId: ['s_one', 's_two'] })).toBeNull();
+    expect(readInvite({ code: 'CREW27', groupId: 'g_1', sessionId: 's_1' })).toBeNull();
+    expect(readInvite({ groupId: 'g_1', sessionId: '../s_1' })).toBeNull();
+    expect(webInviteUrl('whosin://app', { code: 'CREW27' })).toBeNull();
   });
 });

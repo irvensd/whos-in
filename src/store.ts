@@ -217,8 +217,8 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
         throw error;
       }
     },
-    async join(code: string) {
-      return replaceGroup(await withSession((token) => client.join(code, token)));
+    async join(code: string, sessionId?: string) {
+      return replaceGroup(await withSession((token) => client.join(code, token, sessionId)));
     },
     async joinOpen(groupId: string) {
       return replaceGroup(await withSession((token) => client.joinOpen(groupId, token)));
