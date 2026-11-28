@@ -8,6 +8,10 @@ export class SyncError extends Error {
   }
 }
 
+export function isSyncUnavailable(error: unknown): boolean {
+  return error instanceof SyncError && (error.status === undefined || error.status >= 500);
+}
+
 export type SyncClient = {
   list(token: string): Promise<Group[]>;
   search(query: string, token: string): Promise<GroupSummary[]>;

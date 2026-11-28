@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index';
 import { createStore, LOCAL_KEY, type SessionStorage } from './store';
-import { httpSync, type SyncClient } from './sync-client';
+import { httpSync, SyncError, type SyncClient } from './sync-client';
 import type { KeyValueStorage } from './types';
 
 function memoryStorage(): KeyValueStorage {
@@ -91,6 +91,48 @@ describe('shared groups', () => {
       await expect(restored.refresh()).rejects.toMatchObject({ status: 401 });
       expect(restored.getState()).toMatchObject({ profile: null, groups: [] });
       await expect(credentials.read()).resolves.toBeNull();
+    });
+  });
+
+  it('keeps the signed-in group cache during an outage and evicts it after a confirmed access denial', async () => {
+    await fixture(async (sync) => {
+      const organizer = createStore(memoryStorage(), sync, memoryCredentials());
+      await organizer.signUp(alex);
+      const group = await organizer.createGroup(groupInput);
+      const storage = memoryStorage();
+      const credentials = memoryCredentials();
+      let outage: SyncError | undefined;
+      const client: SyncClient = {
+        ...sync,
+        async open(id, token) {
+          if (outage) throw outage;
+          return sync.open(id, token);
+        },
+        async sessionProfile(token) {
+          if (outage) throw outage;
+          return sync.sessionProfile(token);
+        },
+      };
+      const player = createStore(storage, client, credentials);
+      const profile = await player.signUp(blair);
+      const joined = await player.join(group.code);
+      outage = new SyncError('Group server is unreachable.');
+      await expect(player.openGroup(group.id)).rejects.toBe(outage);
+      expect(player.getState().groups).toEqual([joined]);
+
+      outage = new SyncError('Group server is unavailable.', 503);
+      const restarted = createStore(storage, client, credentials);
+      await expect(restarted.hydrate()).resolves.toMatchObject({ profile, groups: [joined] });
+      await expect(restarted.openGroup(group.id)).rejects.toBe(outage);
+      expect(restarted.getState().groups).toEqual([joined]);
+
+      outage = undefined;
+      await organizer.addGuest(group.id, 'Casey');
+      await expect(restarted.openGroup(group.id)).resolves.toMatchObject({ members: expect.arrayContaining([expect.objectContaining({ name: 'Casey' })]) });
+      const { token } = JSON.parse((await credentials.read())!) as { token: string };
+      await sync.leave(group.id, token);
+      await expect(restarted.openGroup(group.id)).rejects.toMatchObject({ status: 403 });
+      expect(restarted.getState().groups).toEqual([]);
     });
   });
 

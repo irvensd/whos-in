@@ -1,6 +1,7 @@
 import { Link, Redirect, Stack, useLocalSearchParams, useRouter, type Href } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Platform, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
+import { GroupLoadNotice, GroupLoadScreen } from '../../../../../src/components/GroupLoadNotice';
 import { Button, Chip, Field, Flash, Hint, Lede, Row, Screen, SectionLabel, Segment, textStyles, Title } from '../../../../../src/components/ui';
 import { useApp } from '../../../../../src/context';
 import { canRunWeek, isMember, isOrganizer, sessionShareText } from '../../../../../src/groups';
@@ -8,7 +9,8 @@ import { gameInviteTarget } from '../../../../../src/invites';
 import { formatSessionWhen, sessionStats, waitlistIds } from '../../../../../src/logic';
 import { copyText, inviteHref, shareText } from '../../../../../src/share';
 import { colors } from '../../../../../src/theme';
-import type { Group, Member, RsvpReply } from '../../../../../src/types';
+import type { Member, RsvpReply } from '../../../../../src/types';
+import { useGroupView } from '../../../../../src/use-group-view';
 
 const choices = [
   { value: 'in', label: 'In', tone: 'in' },
@@ -30,66 +32,21 @@ export default function TallyScreen() {
   const { store, state, ready, flash, setFlash } = useApp();
   const [query, setQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [remote, setRemote] = useState<Group | null>(null);
-  const [blocked, setBlocked] = useState(false);
-  const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
+  const { group, issue, checked, retrying, retry } = useGroupView(id);
   const profile = state.profile;
-  const profileId = profile?.id;
-  const cached = state.groups.find((item) => item.id === id) || null;
-  const group = cached || remote;
   const session = group?.sessions.find((item) => item.id === sessionId);
 
-  useEffect(() => {
-    if (!profileId || !id) return undefined;
-    let cancel = false;
-    store
-      .openGroup(String(id))
-      .then((next) => {
-        if (cancel) return;
-        setRemote(isMember(next, profileId) ? null : next);
-        setBlocked(false);
-        setLoaded(true);
-      })
-      .catch(() => {
-        if (cancel) return;
-        setBlocked(true);
-        setLoaded(true);
-      });
-    return () => {
-      cancel = true;
-    };
-  }, [id, profileId, store]);
-
-  if (!profile) {
-    if (ready) return <Redirect href={{ pathname: '/invite', params: { groupId: id, sessionId } }} />;
-    return (
-      <Screen>
-        <ActivityIndicator color={colors.court} style={{ marginTop: 40 }} />
-      </Screen>
-    );
+  if (ready && !profile) {
+    return <Redirect href={{ pathname: '/invite', params: { groupId: id, sessionId } }} />;
   }
 
-  if (!loaded && !group) {
-    return (
-      <Screen>
-        <ActivityIndicator color={colors.court} style={{ marginTop: 40 }} />
-      </Screen>
-    );
+  if (!profile || !group || (!session && (!checked || issue))) {
+    return <GroupLoadScreen issue={issue} retrying={retrying} retry={retry} />;
   }
 
-  if (blocked) {
-    return (
-      <Screen>
-        <Title>Private group</Title>
-        <Lede>You don't have access, so this day stays closed.</Lede>
-        <Button label="Enter a code" onPress={() => router.push('/join')} />
-      </Screen>
-    );
-  }
-
-  if (!group || !session) {
+  if (!session) {
     return (
       <Screen>
         <Title>Day gone</Title>
@@ -159,6 +116,7 @@ export default function TallyScreen() {
   return (
     <Screen>
       <Stack.Screen options={{ title: session.venue || group.name }} />
+      <GroupLoadNotice issue={issue} retrying={retrying} retry={retry} cached />
       <SectionList<Member, { title: string }>
         style={{ flex: 1 }}
         sections={sections}

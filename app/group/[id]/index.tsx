@@ -1,85 +1,36 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Button, Confirm, Field, Flash, Hint, Lede, Screen, SectionLabel, textStyles, Title } from '../../../src/components/ui';
+import { useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { GroupLoadNotice, GroupLoadScreen } from '../../../src/components/GroupLoadNotice';
+import { Button, Confirm, Field, Flash, Hint, Lede, Screen, SectionLabel, textStyles } from '../../../src/components/ui';
 import { useApp } from '../../../src/context';
 import { canRunWeek, creatorId, groupShareText, isCreator, isMember, isOrganizer, sessionsByDay, weekDelegate } from '../../../src/groups';
 import { formatSessionWhen, sessionStats, waitlistPosition } from '../../../src/logic';
 import { shareText } from '../../../src/share';
 import { colors } from '../../../src/theme';
 import type { Group } from '../../../src/types';
+import { useGroupView } from '../../../src/use-group-view';
 
 export default function GroupScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const { store, state, flash, setFlash } = useApp();
+  const { store, state, ready, flash, setFlash } = useApp();
   const [guest, setGuest] = useState('');
   const [peopleQuery, setPeopleQuery] = useState('');
-  const [remote, setRemote] = useState<Group | null>(null);
-  const [blocked, setBlocked] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  const { group, issue, retrying, retry } = useGroupView(id);
   const profile = state.profile;
-  const profileId = profile?.id;
-  const cached = state.groups.find((item) => item.id === id) || null;
-  const group = cached || remote;
 
-  useEffect(() => {
-    if (!profileId || !id) return undefined;
-    const viewerId = profileId;
-    let cancel = false;
-    async function pull() {
-      try {
-        const next = await store.openGroup(String(id));
-        if (cancel) return;
-        setRemote(isMember(next, viewerId) ? null : next);
-        setBlocked(false);
-      } catch {
-        if (cancel) return;
-        setRemote(null);
-        setBlocked(true);
-      } finally {
-        if (!cancel) setLoaded(true);
-      }
-    }
-    void pull();
-    const timer = setInterval(() => {
-      void pull();
-    }, 4000);
-    return () => {
-      cancel = true;
-      clearInterval(timer);
-    };
-  }, [id, profileId, store]);
-
-  if (!profile) {
+  if (ready && !profile) {
     return (
       <Screen>
-        <Lede>Add your name on the home screen first.</Lede>
+        <Lede>Sign in to open this group.</Lede>
         <Button label="Home" onPress={() => router.replace('/')} />
       </Screen>
     );
   }
 
-  if (!loaded && !group) {
-    return (
-      <Screen>
-        <ActivityIndicator color={colors.court} style={{ marginTop: 40 }} />
-      </Screen>
-    );
-  }
-
-  if (blocked || !group) {
-    return (
-      <Screen>
-        <Stack.Screen options={{ title: 'Private' }} />
-        <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 28, gap: 16 }}>
-          <Title>Private group</Title>
-          <Lede>You don't have access, so this group stays closed. Ask the organizer for the code.</Lede>
-          <Button label="Enter a code" onPress={() => router.push('/join')} />
-          <Button label="Home" variant="ghost" onPress={() => router.replace('/')} />
-        </ScrollView>
-      </Screen>
-    );
+  if (!profile || !group) {
+    return <GroupLoadScreen issue={issue} retrying={retrying} retry={retry} />;
   }
 
   const member = isMember(group, profile.id);
@@ -95,6 +46,7 @@ export default function GroupScreen() {
   return (
     <Screen>
       <Stack.Screen options={{ title: group.name }} />
+      <GroupLoadNotice issue={issue} retrying={retrying} retry={retry} cached />
       <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 8, paddingBottom: 40, gap: 14 }}>
         <Flash text={flash} />
         {member && group.visibility === 'private' ? (

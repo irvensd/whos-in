@@ -2,7 +2,7 @@ import { isDemoProfile } from './demo';
 import { applyGroupAction, emptyLocal, isMember, type GroupCommand, type GroupDefaults } from './groups';
 import { STORAGE_KEY, emptyState } from './logic';
 import { migrateGroupPayments } from './payments';
-import { SyncError, type SyncClient } from './sync-client';
+import { isSyncUnavailable, SyncError, type SyncClient } from './sync-client';
 import type { AccountSession, AppState, Group, GroupVisibility, KeyValueStorage, LocalState, ManualPaymentMethod, Profile, ProfileUpdate, RsvpReply, Session, SessionDraft } from './types';
 
 export const LOCAL_KEY = 'whosin.local.v2';
@@ -167,7 +167,7 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
           try {
             profile = await client.sessionProfile(saved.token);
           } catch (error) {
-            if (error instanceof SyncError && (error.status === undefined || error.status >= 500)) profile = local.profile;
+            if (isSyncUnavailable(error)) profile = local.profile;
           }
         }
         session = profile && saved?.accountId === profile.id ? saved : null;
