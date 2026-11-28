@@ -59,7 +59,7 @@ function day(input: { id: string; date: string; time: string; venue: string; rsv
     rsvps: input.rsvps,
     waitlistOrder: [],
     inOrder: Object.keys(input.rsvps).filter((id) => input.rsvps[id] === 'in'),
-    paid: {},
+    payments: [],
     createdAt: 1,
   };
 }
@@ -173,7 +173,7 @@ function cityLeague(host: Profile, player: Profile): Group {
         rsvps,
         waitlistOrder,
         inOrder,
-        paid: {},
+        payments: [],
         createdAt: 1,
       },
     ],

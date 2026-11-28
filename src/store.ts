@@ -1,8 +1,9 @@
 import { isDemoProfile } from './demo';
 import { applyGroupAction, emptyLocal, isMember, type GroupCommand, type GroupDefaults } from './groups';
 import { STORAGE_KEY, emptyState } from './logic';
+import { migrateGroupPayments } from './payments';
 import { SyncError, type SyncClient } from './sync-client';
-import type { AccountSession, AppState, Group, GroupVisibility, KeyValueStorage, LocalState, Profile, ProfileUpdate, Session, SessionDraft } from './types';
+import type { AccountSession, AppState, Group, GroupVisibility, KeyValueStorage, LocalState, ManualPaymentMethod, Profile, ProfileUpdate, Session, SessionDraft } from './types';
 
 export const LOCAL_KEY = 'whosin.local.v2';
 
@@ -30,7 +31,7 @@ function hydrateLocal(parsed: LocalState | null, legacy: AppState | null): Local
     ...emptyLocal(),
     ...parsed,
     profile: parsed.profile || null,
-    groups: Array.isArray(parsed.groups) ? parsed.groups : [],
+    groups: Array.isArray(parsed.groups) ? parsed.groups.map(migrateGroupPayments) : [],
     legacy: parsed.migrated ? null : parsed.legacy || legacy,
     migrated: Boolean(parsed.migrated),
   };
@@ -262,8 +263,11 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     async finishPay(groupId: string, sessionId: string, checkoutSessionId: string) {
       return replaceGroup(await withSession((token) => client.confirmCheckout(groupId, sessionId, checkoutSessionId, token)));
     },
-    async togglePaid(groupId: string, sessionId: string, memberId: string) {
-      return act(groupId, { type: 'toggle-paid', sessionId, memberId });
+    async recordPayment(groupId: string, sessionId: string, memberId: string, method: ManualPaymentMethod, amountCents: number) {
+      return act(groupId, { type: 'record-payment', sessionId, memberId, method, amountCents });
+    },
+    async voidPayment(groupId: string, sessionId: string, paymentId: string) {
+      return act(groupId, { type: 'void-payment', sessionId, paymentId });
     },
     async addGuest(groupId: string, name: string) {
       return act(groupId, { type: 'add-guest', name });

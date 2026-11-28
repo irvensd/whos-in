@@ -5,6 +5,7 @@ import path from 'node:path';
 import { ensureDemoGroups, isDemoProfile } from '../src/demo';
 import { applyGroupAction, createGroup, createGroupCode, creatorId, findByCode, groupFromLegacy, isMember, joinGroup, joinOpenGroup, searchGroups, viewGroup, GroupError, type GroupCommand } from '../src/groups';
 import type { AccountSession, AppState, Group, Profile } from '../src/types';
+import { migrateGroupPayments } from '../src/payments';
 import { allowedReturnUrl, applyConfirmedCharge, quoteCardPay, stripeCheckout, type CardCheckout } from './checkout';
 import { ensureDemoAccounts, loginAccount, registerAccount, toProfile, updateAccount, type Account } from './accounts';
 import { findSession, issueSession, type StoredAccountSession } from './sessions';
@@ -252,6 +253,7 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
       const quote = quoteCardPay(group, actorId, sessionId);
       const started = await cardCheckout.create({
         amountCents: quote.charge.totalCents,
+        courtCents: quote.charge.courtCents,
         groupId,
         sessionId,
         memberId: actorId,
@@ -343,8 +345,9 @@ async function load(file: string, demoMode: boolean): Promise<Db> {
   const groups = Array.isArray(parsed.groups) ? parsed.groups : [];
   const accounts = Array.isArray(parsed.accounts) ? parsed.accounts : [];
   const authSessions = Array.isArray(parsed.authSessions) ? parsed.authSessions : [];
-  const db = { groups: demoMode ? ensureDemoGroups(groups) : groups, accounts: demoMode ? ensureDemoAccounts(accounts) : accounts, authSessions };
-  if (db.groups !== groups || db.accounts !== accounts) await persist(file, db);
+  const migratedGroups = groups.map(migrateGroupPayments);
+  const db = { groups: demoMode ? ensureDemoGroups(migratedGroups) : migratedGroups, accounts: demoMode ? ensureDemoAccounts(accounts) : accounts, authSessions };
+  if (db.groups !== migratedGroups || migratedGroups.some((group, index) => group !== groups[index]) || db.accounts !== accounts) await persist(file, db);
   return db;
 }
 

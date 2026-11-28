@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { CardCheckout } from '../server/checkout';
 import { startServer } from '../server/index';
+import { applyGroupAction, createGroup } from './groups';
 import { emptyState, sessionStats } from './logic';
 import { httpSync, type SyncClient } from './sync-client';
 import type { AppState, SessionDraft } from './types';
@@ -137,13 +138,14 @@ describe('group server', () => {
       const group = await sync.createGroup({ name: 'Park open play', venue: 'Memorial Park', visibility: 'public' }, host.token);
       const { sessions: [game] } = await sync.act(group.id, { type: 'create-session', draft }, host.token);
       await sync.act(group.id, { type: 'rsvp', sessionId: game.id, memberId: host.profile.id, status: 'in' }, host.token);
+      await sync.act(group.id, { type: 'record-payment', sessionId: game.id, memberId: host.profile.id, method: 'cash', amountCents: 800 }, host.token);
 
       const found = await sync.search('park', player.token);
       expect(found.map((item) => item.id)).toContain(group.id);
       const preview = await sync.open(group.id, player.token);
       expect(preview).toMatchObject({ code: '', members: [], settings: { venmo: '', cashapp: '' } });
       expect(preview.createdBy).toBeUndefined();
-      expect(preview.sessions[0]).toMatchObject({ id: game.id, rsvps: {}, paid: {}, totalCost: 0 });
+      expect(preview.sessions[0]).toMatchObject({ id: game.id, rsvps: {}, payments: [], totalCost: 0 });
       expect(sessionStats(preview.sessions[0])).toMatchObject({ in: 1, open: 3 });
       await expect(sync.act(group.id, { type: 'rsvp', sessionId: game.id, memberId: player.profile.id, status: 'in' }, player.token))
         .rejects.toMatchObject({ status: 403 });
@@ -176,25 +178,70 @@ describe('group server', () => {
       expect(imported.sessions[0]).toMatchObject({
         rsvps: { [host.profile.id]: 'in', [guest!.id]: 'maybe' },
         inOrder: [host.profile.id],
-        paid: { [host.profile.id]: true },
+        payments: [{ memberId: host.profile.id, memberName: 'Alex', method: 'legacy', amountCents: null }],
       });
       expect((await sync.importLegacy(legacy, host.token)).id).toBe(imported.id);
       expect(await sync.list(host.token)).toHaveLength(1);
     });
   });
 
-  it('checks group membership for checkout and marks a player paid after their card charge', async () => {
-    const charges = new Map<string, { paymentStatus: string; amountCents: number; groupId: string; sessionId: string; memberId: string }>();
+  it('migrates stored paid marks to history without making up receipt details', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'whosin-payments-'));
+    const file = path.join(dir, 'data.json');
+    const owner = { id: 'u_legacy', name: 'Alex', venmo: '', cashapp: '' };
+    const group = applyGroupAction(createGroup({ owner, name: 'Old games' }), { type: 'create-session', actorId: owner.id, draft });
+    group.sessions[0].payments = undefined;
+    group.sessions[0].paid = { [owner.id]: true };
+    group.sessions[0].feeLocked = 8;
+    let server: Awaited<ReturnType<typeof startServer>> | undefined;
+    try {
+      await writeFile(file, JSON.stringify({ groups: [group] }));
+      server = await startServer({ port: 0, file, demoMode: false, cardCheckout: null });
+      const saved = JSON.parse(await readFile(file, 'utf8')) as { groups: (typeof group)[] };
+      expect(saved.groups[0].sessions[0]).toMatchObject({
+        feeLocked: 8,
+        payments: [{ memberId: owner.id, memberName: 'Alex', method: 'legacy', amountCents: null, recordedAt: null }],
+      });
+      expect(saved.groups[0].sessions[0].paid).toBeUndefined();
+    } finally {
+      await server?.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('only allows an authorized host to record or correct a manual payment', async () => {
+    await fixture(async (sync) => {
+      const host = await sync.signUp(alex);
+      const player = await sync.signUp(blair);
+      const group = await sync.createGroup({ name: 'Tuesday night', venue: 'Memorial Park', visibility: 'private' }, host.token);
+      await sync.join(group.code, player.token);
+      const { sessions: [game] } = await sync.act(group.id, { type: 'create-session', draft }, host.token);
+      const record = { type: 'record-payment', sessionId: game.id, memberId: player.profile.id, method: 'cashapp', amountCents: 800 } as const;
+      await expect(sync.act(group.id, record, player.token)).rejects.toMatchObject({ status: 403 });
+      await expect(sync.act(group.id, { ...record, amountCents: 0 }, host.token)).rejects.toMatchObject({ status: 400 });
+      const recorded = await sync.act(group.id, record, host.token);
+      expect(recorded.sessions[0].rsvps).toEqual({});
+      const [entry] = recorded.sessions[0].payments!;
+      expect(entry).toMatchObject({ method: 'cashapp', amountCents: 800, recordedBy: host.profile.id });
+      const correction = { type: 'void-payment', sessionId: game.id, paymentId: entry.id } as const;
+      await expect(sync.act(group.id, correction, player.token)).rejects.toMatchObject({ status: 403 });
+      const corrected = await sync.act(group.id, correction, host.token);
+      expect(corrected.sessions[0].payments).toMatchObject([{ id: entry.id, voidedAt: expect.any(Number) }]);
+    });
+  });
+
+  it('checks membership and records a verified card charge once even when the RSVP changes during checkout', async () => {
+    const charges = new Map<string, { paymentStatus: string; amountCents: number; courtCents: number; groupId: string; sessionId: string; memberId: string }>();
     const cardCheckout: CardCheckout = {
       async create(input) {
         const id = 'cs_test_' + (charges.size + 1);
-        charges.set(id, { paymentStatus: 'unpaid', amountCents: input.amountCents, groupId: input.groupId, sessionId: input.sessionId, memberId: input.memberId });
+        charges.set(id, { paymentStatus: 'unpaid', amountCents: input.amountCents, courtCents: input.courtCents, groupId: input.groupId, sessionId: input.sessionId, memberId: input.memberId });
         return { id, url: 'https://checkout.stripe.test/' + id };
       },
       async retrieve(id) {
         const row = charges.get(id);
         if (!row) throw new Error('That payment is gone.');
-        return { id, paymentStatus: row.paymentStatus, amountTotal: row.amountCents, groupId: row.groupId, sessionId: row.sessionId, memberId: row.memberId };
+        return { id, paymentStatus: row.paymentStatus, amountTotal: row.amountCents, courtCents: row.courtCents, groupId: row.groupId, sessionId: row.sessionId, memberId: row.memberId };
       },
     };
     await fixture(async (sync) => {
@@ -212,12 +259,19 @@ describe('group server', () => {
       const started = await sync.startCheckout(group.id, sessionId, returnUrl, player.token);
       expect(started.totalCents).toBe(494);
       await expect(sync.confirmCheckout(group.id, sessionId, started.checkoutSessionId, player.token)).rejects.toThrow(/not gone through/);
-      expect((await sync.open(group.id, host.token)).sessions[0].paid[player.profile.id]).toBeUndefined();
+      expect((await sync.open(group.id, host.token)).sessions[0].payments).toEqual([]);
+      await sync.act(group.id, { type: 'rsvp', sessionId, memberId: player.profile.id, status: 'out' }, player.token);
       charges.get(started.checkoutSessionId)!.paymentStatus = 'paid';
       await expect(sync.confirmCheckout(group.id, sessionId, started.checkoutSessionId, host.token)).rejects.toThrow(/different day/);
       const paid = await sync.confirmCheckout(group.id, sessionId, started.checkoutSessionId, player.token);
-      expect(paid.sessions[0].paid[player.profile.id]).toBe(true);
-      await expect(sync.act(group.id, { type: 'toggle-paid', sessionId, memberId: player.profile.id }, host.token)).rejects.toThrow(/card/);
+      expect(paid.sessions[0]).toMatchObject({
+        rsvps: { [player.profile.id]: 'out' }, feeLocked: 4,
+        payments: [{ memberId: player.profile.id, method: 'card', amountCents: 494 }],
+      });
+      const [entry] = paid.sessions[0].payments!;
+      const retry = await sync.confirmCheckout(group.id, sessionId, started.checkoutSessionId, player.token);
+      expect(retry.sessions[0].payments).toEqual([entry]);
+      await expect(sync.act(group.id, { type: 'void-payment', sessionId, paymentId: entry.id }, host.token)).rejects.toThrow(/manual/);
     }, { cardCheckout });
   });
 });

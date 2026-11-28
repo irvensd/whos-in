@@ -1,3 +1,4 @@
+import { playerPayment } from './payments';
 import type {
   AppState,
   Player,
@@ -113,7 +114,6 @@ function cloneSession(session: Session): Session {
     rsvps: { ...(session.rsvps || {}) },
     waitlistOrder: [...(session.waitlistOrder || [])],
     inOrder: [...(session.inOrder || [])],
-    paid: { ...(session.paid || {}) },
   };
 }
 
@@ -122,7 +122,6 @@ function setStatus(next: Session, playerId: string, status: string) {
     delete next.rsvps[playerId];
     next.inOrder = next.inOrder.filter((id) => id !== playerId);
     next.waitlistOrder = next.waitlistOrder.filter((id) => id !== playerId);
-    clearPaid(next, playerId);
     return;
   }
 
@@ -133,17 +132,10 @@ function setStatus(next: Session, playerId: string, status: string) {
   } else if (status === 'waitlist') {
     next.inOrder = next.inOrder.filter((id) => id !== playerId);
     if (!next.waitlistOrder.includes(playerId)) next.waitlistOrder.push(playerId);
-    clearPaid(next, playerId);
   } else {
     next.inOrder = next.inOrder.filter((id) => id !== playerId);
     next.waitlistOrder = next.waitlistOrder.filter((id) => id !== playerId);
-    clearPaid(next, playerId);
   }
-}
-
-function clearPaid(next: Session, playerId: string) {
-  delete next.paid[playerId];
-  if (!Object.values(next.paid).some(Boolean)) delete next.feeLocked;
 }
 
 function promoteWaitlist(next: Session) {
@@ -164,7 +156,6 @@ function overflowIn(next: Session) {
     next.rsvps[last] = 'waitlist';
     next.inOrder = next.inOrder.filter((id) => id !== last);
     next.waitlistOrder = [last, ...next.waitlistOrder.filter((id) => id !== last)];
-    delete next.paid[last];
   }
 }
 
@@ -202,9 +193,8 @@ export function applyRsvp(session: Session, playerId: string, requestedStatus: s
   return next;
 }
 
-export function applySessionPatch(session: Session, patch: Partial<Session>): Session {
-  const next = cloneSession({ ...session, ...patch });
-  return enforceCap(next, { promote: true });
+export function applySessionPatch(session: Session, patch: Partial<ReturnType<typeof draftToSessionFields>>): Session {
+  return enforceCap({ ...session, ...patch });
 }
 
 export function perPlayerFee(session: Session): number {
@@ -220,9 +210,8 @@ export function perPlayerFee(session: Session): number {
 }
 
 /** Freeze the even split at the amount due right now. Later In and Out do not move it. */
-export function lockShare(session: Session): Session {
+export function lockShare(session: Session, fee = perPlayerFee(session)): Session {
   if (session.splitMode === 'fixed' || session.feeLocked != null) return session;
-  const fee = perPlayerFee(session);
   if (fee <= 0) return session;
   return { ...session, feeLocked: fee };
 }
@@ -234,9 +223,9 @@ export function normalizeHandle(raw: string | undefined | null): string {
     .replace(/^\$/, '');
 }
 
-export function venmoPayUrl(handle: string | undefined, amount?: number | string, note?: string): string {
+export function venmoPayUrl(handle: string | undefined, amount?: number | string, note?: string): `https://venmo.com/${string}` | '' {
   const user = normalizeHandle(handle);
-  if (!user) return '';
+  if (!/^[a-zA-Z0-9_-]+$/.test(user)) return '';
   const params = new URLSearchParams();
   params.set('txn', 'pay');
   if (amount != null && amount !== '') params.set('amount', formatMoney(Number(amount)));
@@ -244,10 +233,10 @@ export function venmoPayUrl(handle: string | undefined, amount?: number | string
   return `https://venmo.com/${encodeURIComponent(user)}?${params.toString()}`;
 }
 
-export function cashAppPayUrl(handle: string | undefined, amount?: number | string): string {
+export function cashAppPayUrl(handle: string | undefined, amount?: number | string): `https://cash.app/${string}` | '' {
   const user = normalizeHandle(handle);
-  if (!user) return '';
-  const base = `https://cash.app/$${encodeURIComponent(user)}`;
+  if (!/^[a-zA-Z0-9]+$/.test(user)) return '';
+  const base = `https://cash.app/$${encodeURIComponent(user)}` as const;
   if (amount == null || amount === '' || Number(amount) <= 0) return base;
   return `${base}/${formatMoney(Number(amount))}`;
 }
@@ -342,7 +331,8 @@ export function lineupText(session: Session, players: Player[]): string {
 }
 
 export function stillOwesIds(session: Session): string[] {
-  return inOrderIds(session).filter((id) => !session.paid?.[id]);
+  if (perPlayerFee(session) <= 0) return [];
+  return inOrderIds(session).filter((id) => !playerPayment(session, id));
 }
 
 export function stillOwesText(session: Session, players: Player[], settings: Partial<Settings> = {}): string {
@@ -370,7 +360,7 @@ export function payLinksMessage(session: Session, settings: Partial<Settings> = 
   const lines = [`Court fee is $${formatMoney(fee)} each for ${when} at ${venue}`];
   if (venmo) lines.push(`Venmo: ${venmo}`);
   if (cash) lines.push(`Cash App: ${cash}`);
-  if (!venmo && !cash) lines.push('The organizer can add Venmo or Cash App on the money screen.');
+  if (!venmo && !cash) lines.push('The organizer can add Venmo or Cash App in Group settings.');
   return lines.join('\n');
 }
 
@@ -406,7 +396,7 @@ export function repeatSession(last: Session, now = Date.now()): Session {
     rsvps: {},
     waitlistOrder: [],
     inOrder: [],
-    paid: {},
+    payments: [],
     createdAt: now,
   };
 }
@@ -480,12 +470,12 @@ export function mergeImportedRoster(state: AppState, imported: RosterImport): Ap
   };
 }
 
-export function playerById(players: Player[], id: string): Player | null {
+export function playerById<T extends Player>(players: T[], id: string): T | null {
   return players.find((player) => player.id === id) || null;
 }
 
 export function paidCount(session: Session): number {
-  return inOrderIds(session).filter((id) => session.paid?.[id]).length;
+  return inOrderIds(session).filter((id) => playerPayment(session, id)).length;
 }
 
 export function parseNumber(value: number | string | undefined, fallback = 0): number {

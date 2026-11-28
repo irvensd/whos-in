@@ -1,4 +1,5 @@
-import type { AppState, Group, GroupSummary, GroupVisibility, LocalState, Member, Profile, RsvpStatus, Session, SessionDraft, Settings } from './types';
+import type { AppState, Group, GroupSummary, GroupVisibility, LocalState, ManualPaymentMethod, Member, PaymentRecord, Player, Profile, RsvpStatus, Session, SessionDraft, Settings } from './types';
+import { isManualPaymentMethod, legacyPayments, paymentRecords, playerPayment } from './payments';
 import {
   applyRsvp,
   applySessionPatch,
@@ -30,7 +31,8 @@ export type GroupCommand =
   | { type: 'delete-session'; sessionId: string }
   | { type: 'repeat-session'; sessionId: string }
   | { type: 'rsvp'; sessionId: string; memberId: string; status: string }
-  | { type: 'toggle-paid'; sessionId: string; memberId: string }
+  | { type: 'record-payment'; sessionId: string; memberId: string; method: ManualPaymentMethod; amountCents: number }
+  | { type: 'void-payment'; sessionId: string; paymentId: string }
   | { type: 'add-guest'; name: string }
   | { type: 'update-settings'; settings: Partial<GroupDefaults> }
   | { type: 'update-self'; name: string; venmo?: string; cashapp?: string }
@@ -154,7 +156,7 @@ export function viewGroup(group: Group, memberId: string): Group {
       fixedPerPlayer: 0,
       createdAt: session.createdAt,
       rsvps: {},
-      paid: {},
+      payments: [],
       inOrder: [],
       waitlistOrder: [],
       confirmedCount: countByStatus(session, 'in'),
@@ -258,9 +260,12 @@ export function applyGroupAction(group: Group, action: GroupAction): Group {
     }
     case 'rsvp':
       return setRsvp(group, action);
-    case 'toggle-paid':
+    case 'record-payment':
       requireWeekRunner(group, action.actorId);
-      return toggleGuestPaid(group, action.sessionId, action.memberId);
+      return recordManualPayment(group, action);
+    case 'void-payment':
+      requireWeekRunner(group, action.actorId);
+      return voidManualPayment(group, action.sessionId, action.paymentId);
     case 'add-guest':
       return addGuest(group, action.actorId, action.name);
     case 'update-settings': {
@@ -313,7 +318,7 @@ export function groupFromLegacy(profile: Profile, legacy: AppState): Group {
     name: 'Regular game',
     venue: defaults.defaultVenue,
     owner,
-    sessions: legacy.sessions.filter((session) => typeof session?.date === 'string' && typeof session.time === 'string').map((session) => importSession(session, memberIds)),
+    sessions: legacy.sessions.filter((session) => typeof session?.date === 'string' && typeof session.time === 'string').map((session) => importSession(session, memberIds, players)),
     guests,
   });
   group.settings = applyGroupDefaults(group.settings, defaults);
@@ -333,15 +338,17 @@ function applyGroupDefaults(current: Settings, change: Partial<GroupDefaults>): 
   };
 }
 
-function importSession(session: Session, memberIds: Map<string, string>): Session {
+function importSession(session: Session, memberIds: Map<string, string>, players: Player[]): Session {
   const rsvps: Record<string, RsvpStatus> = {};
-  const paid: Record<string, boolean> = {};
   const statuses = new Set(['in', 'out', 'maybe', 'waitlist']);
   for (const [previous, memberId] of memberIds) {
     const status = session.rsvps?.[previous];
     if (statuses.has(status)) rsvps[memberId] = status;
-    if (session.paid?.[previous] === true) paid[memberId] = true;
   }
+  const payments = legacyPayments(session.paid, players).flatMap((payment) => {
+    const memberId = memberIds.get(payment.memberId);
+    return memberId ? [{ ...payment, id: `legacy_${memberId}`, memberId }] : [];
+  });
   const remapOrder = (order: string[]) => Array.isArray(order)
     ? order.map((id) => memberIds.get(id)).filter((id): id is string => Boolean(id))
     : [];
@@ -349,7 +356,7 @@ function importSession(session: Session, memberIds: Map<string, string>): Sessio
     id: createId('s'),
     ...draftToSessionFields(session),
     rsvps,
-    paid,
+    payments,
     inOrder: remapOrder(session.inOrder),
     waitlistOrder: remapOrder(session.waitlistOrder),
     feeLocked: Number.isFinite(session.feeLocked) ? session.feeLocked : undefined,
@@ -403,7 +410,7 @@ function createSession(group: Group, actorId: string, draft: SessionDraft): Grou
     rsvps: {},
     waitlistOrder: [],
     inOrder: [],
-    paid: {},
+    payments: [],
     createdAt: Date.now(),
   };
   return {
@@ -465,37 +472,59 @@ function setDelegate(group: Group, actorId: string, memberId: string): Group {
   };
 }
 
-export function markCardPaid(group: Group, memberId: string, sessionId: string): Group {
+export function recordCardPayment(group: Group, memberId: string, sessionId: string, receipt: { id: string; amountCents: number; courtShare?: number }): Group {
   const member = group.members.find((person) => person.id === memberId);
   if (!member || member.guest) throw new GroupError('Card pay is for someone in the app.');
-  const session = group.sessions.find((item) => item.id === sessionId);
-  if (!session) throw new GroupError('That day is gone.');
-  if (session.paid?.[memberId]) return group;
-  const locked = lockShare(session);
-  return {
-    ...group,
-    sessions: group.sessions.map((item) =>
-      item.id === sessionId ? { ...locked, paid: { ...(locked.paid || {}), [memberId]: true } } : item,
-    ),
-  };
+  return updatePaymentSession(group, sessionId, (session) => {
+    const records = paymentRecords(session);
+    if (records.some((payment) => payment.id === receipt.id)) return session;
+    const payment: PaymentRecord = {
+      id: receipt.id,
+      memberId,
+      memberName: member.name,
+      method: 'card',
+      amountCents: receipt.amountCents,
+      recordedAt: Date.now(),
+    };
+    return { ...lockShare(session, receipt.courtShare), payments: [...records, payment] };
+  });
 }
 
-function toggleGuestPaid(group: Group, sessionId: string, memberId: string): Group {
-  const person = group.members.find((member) => member.id === memberId);
-  if (!person) throw new GroupError('That person is not in this group.');
-  if (!person.guest) throw new GroupError('They pay by card. Paid shows up after the charge goes through.');
-  return {
-    ...group,
-    sessions: group.sessions.map((session) => {
-      if (session.id !== sessionId) return session;
-      const paid = { ...(session.paid || {}) };
-      if (paid[memberId]) delete paid[memberId];
-      else paid[memberId] = true;
-      let next: Session = paid[memberId] ? lockShare(session) : { ...session };
-      if (!Object.values(paid).some(Boolean)) delete next.feeLocked;
-      return { ...next, paid };
-    }),
-  };
+function recordManualPayment(group: Group, action: Extract<GroupAction, { type: 'record-payment' }>): Group {
+  const { actorId, sessionId, memberId, method, amountCents } = action;
+  const member = group.members.find((person) => person.id === memberId);
+  if (!member) throw new GroupError('Choose someone in this group.');
+  if (!isManualPaymentMethod(method)) throw new GroupError('Choose a payment method.');
+  if (!Number.isSafeInteger(amountCents) || amountCents <= 0) throw new GroupError('Enter a positive payment amount.');
+  return updatePaymentSession(group, sessionId, (session) => {
+    const existing = playerPayment(session, memberId);
+    if (existing?.method === method && existing.amountCents === amountCents) return session;
+    if (existing) throw new GroupError('A payment is already recorded for this player.', 409);
+    const payment: PaymentRecord = {
+      id: createId('payment'), memberId, memberName: member.name, method, amountCents, recordedAt: Date.now(), recordedBy: actorId,
+    };
+    return { ...lockShare(session), payments: [...paymentRecords(session), payment] };
+  });
+}
+
+function voidManualPayment(group: Group, sessionId: string, paymentId: string): Group {
+  return updatePaymentSession(group, sessionId, (session) => {
+    const records = paymentRecords(session);
+    const payment = records.find((record) => record.id === paymentId);
+    if (!payment || !isManualPaymentMethod(payment.method)) throw new GroupError('Only a manual entry can be voided.');
+    if (payment.voidedAt != null) return session;
+    const payments = records.map((record) => record.id === paymentId ? { ...record, voidedAt: Date.now() } : record);
+    const next = { ...session, payments };
+    if (payments.every((record) => record.voidedAt != null)) delete next.feeLocked;
+    return next;
+  });
+}
+
+function updatePaymentSession(group: Group, sessionId: string, update: (session: Session) => Session): Group {
+  const session = group.sessions.find((game) => game.id === sessionId);
+  if (!session) throw new GroupError('That day is gone.', 404);
+  const next = update(session);
+  return next === session ? group : { ...group, sessions: group.sessions.map((game) => game === session ? next : game) };
 }
 
 function requireWeekRunner(group: Group, actorId: string): Member {
@@ -534,7 +563,7 @@ function movePlayerId(session: Session, from: string, to: string): Session {
     rsvps: { ...(session.rsvps || {}) },
     waitlistOrder: [...(session.waitlistOrder || [])],
     inOrder: [...(session.inOrder || [])],
-    paid: { ...(session.paid || {}) },
+    payments: paymentRecords(session).map((payment) => payment.memberId === from ? { ...payment, memberId: to } : payment),
   };
   if (next.rsvps[from]) {
     next.rsvps[to] = next.rsvps[from];
@@ -542,9 +571,5 @@ function movePlayerId(session: Session, from: string, to: string): Session {
   }
   next.waitlistOrder = next.waitlistOrder.map((id) => (id === from ? to : id));
   next.inOrder = next.inOrder.map((id) => (id === from ? to : id));
-  if (next.paid[from]) {
-    next.paid[to] = true;
-    delete next.paid[from];
-  }
   return next;
 }

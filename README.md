@@ -13,7 +13,7 @@ This project uses Expo SDK 58.
 3. Share a short invite for the group chat.
 4. Tap RSVPs. Overflow past the cap goes to the waitlist in tap order. A free spot promotes the first waitlisted player.
 5. Split the fee evenly, or set a fixed amount each. Share Venmo and Cash App links with the amount filled in.
-6. Mark who paid and share a "still owes" reminder.
+6. Record cash and external payments in Money and see payment history even after someone changes their RSVP.
 7. Repeat last week's session in one tap (same place and fee, date plus 7 days, empty RSVPs).
 8. Export or import the roster as a JSON file.
 
@@ -72,7 +72,7 @@ Venmo: `https://venmo.com/{username}?txn=pay&amount=7.20&note=Sat+pickleball`
 
 Cash App: `https://cash.app/$cashtag/7.20`
 
-Those apps open on the player's phone. This app does not take a cut, confirm a payment, or move money.
+Set the group’s Venmo username and Cash App $cashtag in Group settings. Players with a court fee can open those links from Money. After receiving cash or an external payment, the host can select the player, method, and amount under Record payment. Card checkout records the verified charge when it returns.
 
 ## Limits
 

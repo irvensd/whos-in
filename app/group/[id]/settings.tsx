@@ -4,6 +4,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Avatar, Button, Card, Field, Flash, Hint, Lede, Row, Screen, textStyles } from '../../../src/components/ui';
 import { useApp } from '../../../src/context';
 import { isCreator, weekDelegate } from '../../../src/groups';
+import { cashAppPayUrl, venmoPayUrl } from '../../../src/logic';
 
 export default function GroupSettingsScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -11,6 +12,8 @@ export default function GroupSettingsScreen() {
   const { store, state, flash, setFlash } = useApp();
   const [picking, setPicking] = useState(false);
   const [query, setQuery] = useState('');
+  const [paymentLinks, setPaymentLinks] = useState<{ venmo: string; cashapp: string } | null>(null);
+  const [savingLinks, setSavingLinks] = useState(false);
   const group = state.groups.find((item) => item.id === id);
   const profile = state.profile;
 
@@ -33,6 +36,7 @@ export default function GroupSettingsScreen() {
   }
 
   const delegate = weekDelegate(group);
+  const { venmo, cashapp } = paymentLinks ?? group.settings;
   const needle = query.trim().toLowerCase();
   const matches = needle
     ? group.members
@@ -60,6 +64,27 @@ export default function GroupSettingsScreen() {
     }
   };
 
+  const savePaymentLinks = async () => {
+    if (venmo.trim() && !venmoPayUrl(venmo)) {
+      setFlash('Enter a Venmo username.');
+      return;
+    }
+    if (cashapp.trim() && !cashAppPayUrl(cashapp)) {
+      setFlash('Enter a Cash App $cashtag.');
+      return;
+    }
+    setSavingLinks(true);
+    try {
+      await store.updateSettings(group.id, { venmo, cashapp });
+      setPaymentLinks(null);
+      setFlash('Payment links updated.');
+    } catch (error) {
+      setFlash(error instanceof Error ? error.message : 'Could not save payment links.');
+    } finally {
+      setSavingLinks(false);
+    }
+  };
+
   return (
     <Screen>
       <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 8, paddingBottom: 40, gap: 14 }}>
@@ -77,6 +102,14 @@ export default function GroupSettingsScreen() {
             <Button label="Private" variant={group.visibility === 'private' ? 'primary' : 'ghost'} onPress={() => saveVisibility('private')} />
             <Button label="Public" variant={group.visibility === 'public' ? 'primary' : 'ghost'} onPress={() => saveVisibility('public')} />
           </Row>
+        </Card>
+
+        <Card>
+          <Text style={textStyles.cardTitle}>Group payment links</Text>
+          <Hint>Players can use these links from the Money screen.</Hint>
+          <Field label="Venmo username" value={venmo} onChangeText={(value) => setPaymentLinks({ venmo: value, cashapp })} autoCapitalize="none" placeholder="@username" />
+          <Field label="Cash App $cashtag" value={cashapp} onChangeText={(value) => setPaymentLinks({ venmo, cashapp: value })} autoCapitalize="none" placeholder="$cashtag" />
+          <Button label={savingLinks ? 'Saving…' : 'Save payment links'} disabled={!paymentLinks || savingLinks} onPress={savePaymentLinks} />
         </Card>
 
         <Card>

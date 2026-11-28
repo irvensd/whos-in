@@ -115,7 +115,7 @@ describe('groups', () => {
     expect(() => applyGroupAction(group, { type: 'set-delegate', actorId: blair.id, memberId: alex.id })).toThrow(/created/);
   });
 
-  it('marks a guest paid by hand and waits for a card from someone in the app', () => {
+  it('records manual payments for guests and members without changing either RSVP', () => {
     let group = createGroup({ name: 'Tuesday night', owner: alex });
     group = joinGroup(group, blair);
     group = applyGroupAction(group, { type: 'add-guest', actorId: alex.id, name: 'Riley' });
@@ -124,12 +124,25 @@ describe('groups', () => {
     const riley = group.members.find((member) => member.guest);
     group = applyGroupAction(group, { type: 'rsvp', actorId: alex.id, sessionId, memberId: alex.id, status: 'in' });
     group = applyGroupAction(group, { type: 'rsvp', actorId: alex.id, sessionId, memberId: riley?.id || '', status: 'in' });
-    group = applyGroupAction(group, { type: 'toggle-paid', actorId: alex.id, sessionId, memberId: riley?.id || '' });
-    expect(group.sessions[0].paid[riley?.id || '']).toBe(true);
+    const cash = { type: 'record-payment', actorId: alex.id, sessionId, memberId: riley!.id, method: 'cash', amountCents: 800 } as const;
+    group = applyGroupAction(group, cash);
+    expect(applyGroupAction(group, cash)).toBe(group);
+    expect(group.sessions[0].payments).toMatchObject([{ memberId: riley!.id, memberName: 'Riley', method: 'cash', amountCents: 800 }]);
     expect(group.sessions[0].feeLocked).toBe(8);
     group = applyGroupAction(group, { type: 'rsvp', actorId: blair.id, sessionId, memberId: blair.id, status: 'in' });
     expect(perPlayerFee(group.sessions[0])).toBe(8);
-    expect(() => applyGroupAction(group, { type: 'toggle-paid', actorId: alex.id, sessionId, memberId: blair.id })).toThrow(/card/);
+    group = applyGroupAction(group, { type: 'rsvp', actorId: blair.id, sessionId, memberId: blair.id, status: 'out' });
+    group = applyGroupAction(group, { type: 'record-payment', actorId: alex.id, sessionId, memberId: blair.id, method: 'venmo', amountCents: 800 });
+    expect(group.sessions[0].rsvps[blair.id]).toBe('out');
+    expect(group.sessions[0].payments).toHaveLength(2);
+
+    group = joinGroup(group, { id: 'u_riley', name: 'Riley', venmo: '', cashapp: '' });
+    const rileyPayment = group.sessions[0].payments![0];
+    expect(rileyPayment.memberId).toBe('u_riley');
+    group = applyGroupAction(group, { type: 'void-payment', actorId: alex.id, sessionId, paymentId: rileyPayment.id });
+    expect(group.sessions[0].payments).toHaveLength(2);
+    expect(group.sessions[0].payments![0].voidedAt).toEqual(expect.any(Number));
+    expect(group.sessions[0].feeLocked).toBe(8);
   });
 
   it('shares the day in words and leaves out a link', () => {

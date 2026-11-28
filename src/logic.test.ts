@@ -20,6 +20,7 @@ import {
   venmoPayUrl,
 } from './logic';
 import type { Player, Session } from './types';
+import { legacyPayments, parsePaymentAmount, playerPayment } from './payments';
 
 function session(partial: Partial<Session> = {}): Session {
   return {
@@ -35,7 +36,7 @@ function session(partial: Partial<Session> = {}): Session {
     rsvps: {},
     waitlistOrder: [],
     inOrder: [],
-    paid: {},
+    payments: [],
     createdAt: 1,
     ...partial,
   };
@@ -142,13 +143,20 @@ describe('fees and pay links', () => {
     current = applyRsvp(current, 'b', 'in');
     current = applyRsvp(current, 'c', 'in');
     expect(perPlayerFee(current)).toBe(12);
-    current = { ...current, paid: { a: true }, feeLocked: perPlayerFee(current) };
+    current = { ...current, payments: legacyPayments({ a: true }, players), feeLocked: perPlayerFee(current) };
+    const cleared = applyRsvp(current, 'a', 'in');
+    expect(cleared.rsvps.a).toBeUndefined();
+    expect(playerPayment(cleared, 'a')).toEqual(current.payments?.[0]);
     current = applyRsvp(current, 'd', 'in');
     expect(perPlayerFee(current)).toBe(12);
     current = applyRsvp(current, 'b', 'out');
     expect(perPlayerFee(current)).toBe(12);
     current = applyRsvp(current, 'a', 'out');
-    expect(current.feeLocked).toBeUndefined();
+    expect(current.feeLocked).toBe(12);
+    expect(playerPayment(current, 'a')?.memberName).toBe('Alex');
+    current = applySessionPatch(applyRsvp(current, 'a', 'in'), { cap: 2 });
+    expect(current.rsvps.a).toBe('waitlist');
+    expect(playerPayment(current, 'a')?.memberName).toBe('Alex');
   });
 
   it('uses a fixed per-player price when selected', () => {
@@ -172,6 +180,17 @@ describe('fees and pay links', () => {
       'https://venmo.com/Irvens?txn=pay&amount=7.20&note=Sat+pickleball',
     );
     expect(cashAppPayUrl('$irvens', 7.2)).toBe('https://cash.app/$irvens/7.20');
+    expect(venmoPayUrl('https://example.com/other', 7.2)).toBe('');
+    expect(cashAppPayUrl('name/other', 7.2)).toBe('');
+  });
+
+  it('accepts only positive manual payment amounts in cents', () => {
+    expect(parsePaymentAmount('7.20')).toBe(720);
+    expect(parsePaymentAmount('.75')).toBe(75);
+    expect(parsePaymentAmount('1,05')).toBe(105);
+    for (const invalid of ['0', '-4.00', '5.015', '7.00 more', '1e2', '']) {
+      expect(parsePaymentAmount(invalid)).toBeNull();
+    }
   });
 });
 
@@ -188,7 +207,7 @@ describe('copy and recurring', () => {
   it('builds a lineup and a still-owes reminder', () => {
     let current = applyRsvp(session(), 'a', 'in');
     current = applyRsvp(current, 'b', 'in');
-    current.paid = { a: true };
+    current.payments = legacyPayments({ a: true });
     expect(lineupText(current, players)).toContain('In (2): Alex, Blair');
     const owes = stillOwesText(current, players, { venmo: 'irvens', cashapp: 'irvens' });
     expect(owes).toContain('- Blair');
@@ -198,11 +217,11 @@ describe('copy and recurring', () => {
 
   it('repeats last week with date plus 7 days and empty RSVPs', () => {
     const last = applyRsvp(session({ date: '2026-10-17' }), 'a', 'in');
-    last.paid = { a: true };
+    last.payments = legacyPayments({ a: true });
     const next = repeatSession(last, 99);
     expect(next.date).toBe('2026-10-24');
     expect(next.rsvps).toEqual({});
-    expect(next.paid).toEqual({});
+    expect(next.payments).toEqual([]);
     expect(next.id).not.toBe(last.id);
   });
 

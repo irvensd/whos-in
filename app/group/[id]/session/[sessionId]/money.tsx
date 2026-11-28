@@ -1,13 +1,16 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import { Avatar, Button, Card, Flash, Hero, Hint, Lede, Screen, textStyles, Title } from '../../../../../src/components/ui';
+import { RecordPaymentForm } from '../../../../../src/components/RecordPaymentForm';
+import { Avatar, Button, Card, Confirm, Flash, Hero, Hint, Lede, Screen, textStyles, Title } from '../../../../../src/components/ui';
 import { useApp } from '../../../../../src/context';
-import { canRunWeek } from '../../../../../src/groups';
-import { formatMoney, inOrderIds, paidCount, perPlayerFee, playerById, playerCharge, sessionStats, stillOwesIds } from '../../../../../src/logic';
-import { colors } from '../../../../../src/theme';
+import { canRunWeek, isCreator } from '../../../../../src/groups';
+import { cashAppPayUrl, formatMoney, formatSessionWhen, inOrderIds, paidCount, perPlayerFee, playerById, playerCharge, stillOwesIds, venmoPayUrl } from '../../../../../src/logic';
+import { isManualPaymentMethod, manualPaymentMethods, paymentRecords, playerPayment } from '../../../../../src/payments';
+import { colors, tap } from '../../../../../src/theme';
+import type { PaymentRecord } from '../../../../../src/types';
 
 export default function MoneyScreen() {
   const { id, sessionId } = useLocalSearchParams<{ id: string; sessionId: string }>();
@@ -18,20 +21,16 @@ export default function MoneyScreen() {
   const profile = state.profile;
   const [paying, setPaying] = useState(false);
   const [cards, setCards] = useState(false);
+  const [recording, setRecording] = useState(false);
 
   useEffect(() => {
     let cancel = false;
-    store
-      .cardsConnected()
-      .then((connected) => {
-        if (!cancel) setCards(connected);
-      })
-      .catch(() => {
-        if (!cancel) setCards(false);
-      });
-    return () => {
-      cancel = true;
-    };
+    store.cardsConnected().then((connected) => {
+      if (!cancel) setCards(connected);
+    }).catch(() => {
+      if (!cancel) setCards(false);
+    });
+    return () => { cancel = true; };
   }, [store]);
 
   if (!group || !session || !profile) {
@@ -43,24 +42,26 @@ export default function MoneyScreen() {
     );
   }
 
-  const organizer = canRunWeek(group, profile.id);
-  const stats = sessionStats(session);
+  const canRecord = canRunWeek(group, profile.id);
+  const inIds = inOrderIds(session);
+  const inPlayers = inIds.map((playerId) => playerById(group.members, playerId)).filter((player) => player !== null);
+  const eligible = group.members.filter((player) => !playerPayment(session, player.id));
+  const history = [...paymentRecords(session)].reverse();
   const fee = perPlayerFee(session);
-  const locked = session.splitMode !== 'fixed' && session.feeLocked != null;
-  const me = group.members.find((member) => member.id === profile.id);
-  const iAmIn = session.rsvps?.[profile.id] === 'in';
-  const iPaid = Boolean(session.paid?.[profile.id]);
+  const shareAmount = '$' + formatMoney(fee);
+  const paid = playerPayment(session, profile.id);
+  const iAmIn = inIds.includes(profile.id);
+  const canPay = iAmIn && !paid && fee > 0;
   const charge = playerCharge(fee);
-  const showCard = Boolean(cards && me && !me.guest && iAmIn && charge.totalCents > 0);
-  const handles = payHandles(group.settings.venmo, group.settings.cashapp);
-  const inPlayers = inOrderIds(session)
-    .map((playerId) => playerById(group.members, playerId))
-    .filter((player): player is NonNullable<typeof player> => Boolean(player));
+  const venmo = venmoPayUrl(group.settings.venmo, fee, formatSessionWhen(session) + ' pickleball');
+  const cashapp = cashAppPayUrl(group.settings.cashapp, fee);
   const unpaid = stillOwesIds(session).length;
-  const shareLine = locked ? 'The share stays at this amount.' : `${stats.in} in  ·  $${formatMoney(session.totalCost)} court total`;
+  const shareLine = session.splitMode !== 'fixed' && session.feeLocked != null
+    ? 'The share stays at this amount.'
+    : inIds.length + ' in  ·  $' + formatMoney(session.totalCost) + ' court total';
 
   const pay = async () => {
-    if (!cards) return;
+    if (!cards || !canPay) return;
     setPaying(true);
     try {
       const started = await store.beginPay(group.id, session.id, Linking.createURL('/pay-return'));
@@ -69,12 +70,10 @@ export default function MoneyScreen() {
         setFlash('The card has not gone through.');
         return;
       }
-      const checkoutSessionId = checkoutIdFromReturn(result.url, started.checkoutSessionId);
-      await store.finishPay(group.id, session.id, checkoutSessionId);
+      await store.finishPay(group.id, session.id, checkoutIdFromReturn(result.url, started.checkoutSessionId));
       setFlash("You're paid.");
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'The card has not gone through.';
-      setFlash(message.includes('not connected') ? '' : message);
+      setFlash(error instanceof Error ? error.message : 'The card has not gone through.');
     } finally {
       setPaying(false);
     }
@@ -83,14 +82,10 @@ export default function MoneyScreen() {
   return (
     <Screen>
       <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 8, paddingBottom: 40, gap: 14 }}>
-        {iAmIn && me && !me.guest && fee > 0 ? (
-          <Hero
-            kicker={iPaid ? (showCard ? "You're paid" : 'You paid') : 'You pay'}
-            title={`$${formatMoney(showCard ? charge.totalCents / 100 : fee)}`}
-            subtitle={iPaid && showCard ? 'The card went through.' : shareLine}
-          />
-        ) : stats.in ? (
-          <Hero kicker="Each player" title={`$${formatMoney(fee)}`} subtitle={shareLine} />
+        {paid ? (
+          <Hero kicker="Your payment" title={paid.amountCents == null ? 'Paid' : dollars(paid.amountCents)} subtitle={paymentMethod(paid)} />
+        ) : inIds.length ? (
+          <Hero kicker={iAmIn ? 'Your court share' : 'Each player'} title={fee > 0 ? shareAmount : 'No fee'} subtitle={shareLine} />
         ) : (
           <View>
             <Title>Money</Title>
@@ -98,71 +93,128 @@ export default function MoneyScreen() {
           </View>
         )}
         <Flash text={flash} />
-        {showCard ? (
+        {canPay && (venmo || cashapp) ? (
           <Card>
-            <MoneyLine label="Court share" value={`$${formatMoney(charge.courtCents / 100)}`} />
-            <MoneyLine label="Card cost" value={`$${formatMoney(charge.cardCents / 100)}`} />
-            <MoneyLine label="Fee" value={`$${formatMoney(charge.feeCents / 100)}`} />
-            {iPaid ? (
-              <Hint>You're paid.</Hint>
-            ) : (
-              <Button label={paying ? 'Waiting for the card' : `Pay $${formatMoney(charge.totalCents / 100)}`} disabled={paying} onPress={pay} />
-            )}
+            <Text style={textStyles.cardTitle}>Pay the host</Text>
+            {venmo ? <PaymentLink href={venmo} label="Pay with Venmo" /> : null}
+            {cashapp ? <PaymentLink href={cashapp} label="Pay with Cash App" /> : null}
+            <Hint>Ask the host to record your payment once they receive it.</Hint>
           </Card>
         ) : null}
-        <Hint>{handles ? `People without the app pay the host. ${handles}` : 'People without the app pay the host on Venmo or Cash App.'}</Hint>
+        {canPay && cards ? (
+          <Card>
+            <MoneyLine label="Court share" value={dollars(charge.courtCents)} />
+            <MoneyLine label="Card cost" value={dollars(charge.cardCents)} />
+            <MoneyLine label="Fee" value={dollars(charge.feeCents)} />
+            <Button label={paying ? 'Waiting for the card' : 'Pay ' + dollars(charge.totalCents) + ' by card'} disabled={paying} onPress={pay} />
+          </Card>
+        ) : null}
+        {canPay && !venmo && !cashapp && !cards ? <Hint>Ask the host how to pay.</Hint> : null}
+        {!venmo && !cashapp && isCreator(group, profile.id) ? (
+          <Button label="Set up payment links" variant="ghost" onPress={() => router.push({ pathname: '/group/[id]/settings', params: { id: group.id } })} />
+        ) : null}
+
         <Card>
-          <Text style={textStyles.cardTitle}>Who paid</Text>
+          <Text style={textStyles.cardTitle}>Collection</Text>
           <Hint>
-            {paidCount(session)} of {stats.in} paid{unpaid ? ` · ${unpaid} still owe` : ''}.
+            {inIds.length === 0 ? 'Nobody is marked in.' : fee <= 0 ? 'There is no court fee.' :
+              paidCount(session) + ' of ' + inIds.length + ' paid' + (unpaid ? ' · ' + unpaid + (unpaid === 1 ? ' still owes.' : ' still owe.') : '.')}
           </Hint>
-          {inPlayers.length === 0 ? (
-            <Hint>Nobody is in yet.</Hint>
-          ) : (
-            inPlayers.map((player) => {
-              const paid = Boolean(session.paid?.[player.id]);
-              const guest = group.members.find((member) => member.id === player.id)?.guest;
-              const label = paid ? 'Paid' : 'Owes';
-              return (
-                <View key={player.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                  <Avatar name={player.name} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={textStyles.strong}>{player.name}</Text>
-                    <Hint>${formatMoney(fee)}</Hint>
-                  </View>
-                  {guest && organizer ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={async () => {
-                        try {
-                          await store.togglePaid(group.id, session.id, player.id);
-                          setFlash('');
-                        } catch (error) {
-                          setFlash(error instanceof Error ? error.message : 'Could not update that.');
-                        }
-                      }}
-                    >
-                      <Text style={{ ...textStyles.strong, color: colors.faint }}>{label}</Text>
-                    </Pressable>
-                  ) : (
-                    <Text style={{ ...textStyles.strong, color: paid ? colors.ink : colors.faint }}>{label}</Text>
-                  )}
+          {inPlayers.map((player) => {
+            const entry = playerPayment(session, player.id);
+            return (
+              <View key={player.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <Avatar name={player.name} />
+                <View style={{ flex: 1 }}>
+                  <Text style={textStyles.strong}>{player.name}</Text>
+                  {player.guest ? <Hint>Guest</Hint> : null}
                 </View>
-              );
-            })
-          )}
+                <Text style={[textStyles.strong, { color: entry ? colors.inInk : colors.muted }]}>
+                  {entry ? 'Paid' : fee > 0 ? 'Owes ' + shareAmount : 'No fee'}
+                </Text>
+              </View>
+            );
+          })}
+          {canRecord && eligible.length > 0 && !recording ? (
+            <Button label="Record payment" variant="secondary" onPress={() => setRecording(true)} />
+          ) : null}
+          {canRecord && recording ? (
+            <RecordPaymentForm
+              key={session.id}
+              players={eligible}
+              fee={fee}
+              onCancel={() => setRecording(false)}
+              onRecord={async (memberId, method, amountCents) => {
+                await store.recordPayment(group.id, session.id, memberId, method, amountCents);
+                setRecording(false);
+                setFlash('Payment recorded.');
+              }}
+            />
+          ) : null}
+        </Card>
+
+        <Card>
+          <Text style={textStyles.cardTitle}>Payment history</Text>
+          {history.length === 0 ? <Hint>No payments recorded yet.</Hint> : null}
+          {history.map((entry) => (
+            <View key={entry.id} style={{ gap: 6 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={textStyles.strong}>{entry.memberName}</Text>
+                  <Hint>
+                    {[paymentMethod(entry), entry.recordedAt == null ? '' : new Date(entry.recordedAt).toLocaleDateString(),
+                      entry.voidedAt == null ? '' : 'Voided'].filter(Boolean).join(' · ')}
+                  </Hint>
+                </View>
+                <Text style={textStyles.strong}>{entry.amountCents == null ? 'Amount unavailable' : dollars(entry.amountCents)}</Text>
+              </View>
+              {canRecord && isManualPaymentMethod(entry.method) && entry.voidedAt == null ? (
+                <View style={{ alignSelf: 'flex-start' }}>
+                  <Confirm
+                    label="Void entry"
+                    prompt={'Void the recorded payment for ' + entry.memberName + '?'}
+                    confirmLabel="Void"
+                    cancelLabel="Keep entry"
+                    onConfirm={async () => {
+                      try {
+                        await store.voidPayment(group.id, session.id, entry.id);
+                        setFlash('Payment entry voided.');
+                      } catch (error) {
+                        setFlash(error instanceof Error ? error.message : 'Could not void payment entry.');
+                      }
+                    }}
+                  />
+                </View>
+              ) : null}
+            </View>
+          ))}
         </Card>
       </ScrollView>
     </Screen>
   );
 }
 
-function payHandles(venmo?: string, cashapp?: string): string {
-  const parts = [
-    venmo?.trim() ? `Venmo @${venmo.trim().replace(/^@/, '')}` : '',
-    cashapp?.trim() ? `Cash App $${cashapp.trim().replace(/^\$/, '')}` : '',
-  ].filter(Boolean);
-  return parts.join('  ·  ');
+function dollars(cents: number) {
+  return '$' + formatMoney(cents / 100);
+}
+
+function paymentMethod(entry: PaymentRecord): string {
+  if (entry.method === 'card') return 'Card';
+  if (entry.method === 'legacy') return 'Previously marked paid';
+  return manualPaymentMethods[entry.method];
+}
+
+function PaymentLink({ href, label }: { href: `https://${string}`; label: string }) {
+  return (
+    <Link href={href} target="_blank" rel="noopener noreferrer" asChild>
+      <Pressable style={({ pressed }) => ({
+        minHeight: tap, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12,
+        borderRadius: 12, backgroundColor: pressed ? colors.inSoft : colors.wash,
+      })}>
+        <Text style={textStyles.strong}>{label}</Text>
+      </Pressable>
+    </Link>
+  );
 }
 
 function checkoutIdFromReturn(url: string, fallback: string): string {

@@ -1,5 +1,17 @@
 export type RsvpStatus = 'in' | 'out' | 'maybe' | 'waitlist';
 export type SplitMode = 'even' | 'fixed';
+export type ManualPaymentMethod = 'cash' | 'venmo' | 'cashapp' | 'other';
+
+export type PaymentRecord = {
+  id: string;
+  memberId: string;
+  memberName: string;
+  method: ManualPaymentMethod | 'card' | 'legacy';
+  amountCents: number | null;
+  recordedAt: number | null;
+  recordedBy?: string;
+  voidedAt?: number;
+};
 
 export type Player = {
   id: string;
@@ -22,7 +34,9 @@ export type Session = {
   rsvps: Record<string, RsvpStatus>;
   waitlistOrder: string[];
   inOrder: string[];
-  paid: Record<string, boolean>;
+  payments?: PaymentRecord[];
+  /** Paid flags stored by older app versions. */
+  paid?: Record<string, boolean>;
   confirmedCount?: number;
   feeLocked?: number;
   createdAt: number;

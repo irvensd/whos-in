@@ -1,9 +1,12 @@
-import { GroupError, markCardPaid } from '../src/groups';
+import { createHash } from 'node:crypto';
+import { GroupError, recordCardPayment } from '../src/groups';
 import { perPlayerFee, playerCharge } from '../src/logic';
+import { playerPayment } from '../src/payments';
 import type { Group } from '../src/types';
 
 export type CheckoutDraft = {
   amountCents: number;
+  courtCents: number;
   groupId: string;
   sessionId: string;
   memberId: string;
@@ -16,6 +19,7 @@ export type RetrievedCheckout = {
   id: string;
   paymentStatus: string;
   amountTotal: number;
+  courtCents?: number;
   groupId: string;
   sessionId: string;
   memberId: string;
@@ -32,21 +36,24 @@ export function quoteCardPay(group: Group, memberId: string, sessionId: string) 
   const session = group.sessions.find((item) => item.id === sessionId);
   if (!session) throw new GroupError('That day is gone.');
   if (session.rsvps?.[memberId] !== 'in') throw new GroupError('Mark in before you pay.');
-  if (session.paid?.[memberId]) throw new GroupError("You're already paid.");
+  if (playerPayment(session, memberId)) throw new GroupError("You're already paid.");
   const charge = playerCharge(perPlayerFee(session));
   if (charge.totalCents <= 0) throw new GroupError("There's no court fee on this day.");
   return { charge, description: `${group.name} court share` };
 }
 
 export function applyConfirmedCharge(group: Group, memberId: string, sessionId: string, retrieved: RetrievedCheckout): Group {
-  const session = group.sessions.find((item) => item.id === sessionId);
-  if (!session) throw new GroupError('That day is gone.');
-  if (session.paid?.[memberId]) return group;
   if (retrieved.groupId !== group.id || retrieved.sessionId !== sessionId || retrieved.memberId !== memberId) {
     throw new GroupError('That payment is for a different day.');
   }
   if (retrieved.paymentStatus !== 'paid') throw new GroupError('The card has not gone through.');
-  return markCardPaid(group, memberId, sessionId);
+  if (!retrieved.id || !Number.isSafeInteger(retrieved.amountTotal) || retrieved.amountTotal <= 0) {
+    throw new GroupError('The card payment amount could not be verified.');
+  }
+  const { courtCents, amountTotal } = retrieved;
+  const courtShare = courtCents && Number.isSafeInteger(courtCents) && courtCents > 0 && courtCents <= amountTotal ? courtCents / 100 : undefined;
+  const id = `card_${createHash('sha256').update(retrieved.id).digest('hex')}`;
+  return recordCardPayment(group, memberId, sessionId, { id, amountCents: amountTotal, courtShare });
 }
 
 export function allowedReturnUrl(value: string): boolean {
@@ -74,6 +81,7 @@ export function stripeCheckout(secretKey: string): CardCheckout {
         'metadata[groupId]': input.groupId,
         'metadata[sessionId]': input.sessionId,
         'metadata[memberId]': input.memberId,
+        'metadata[courtCents]': String(input.courtCents),
         'line_items[0][quantity]': '1',
         'line_items[0][price_data][currency]': 'usd',
         'line_items[0][price_data][unit_amount]': String(input.amountCents),
@@ -90,6 +98,7 @@ export function stripeCheckout(secretKey: string): CardCheckout {
         id: String(session.id || id),
         paymentStatus: String(session.payment_status || ''),
         amountTotal: Number(session.amount_total || 0),
+        courtCents: metadata.courtCents ? Number(metadata.courtCents) : undefined,
         groupId: metadata.groupId || '',
         sessionId: metadata.sessionId || '',
         memberId: metadata.memberId || '',
