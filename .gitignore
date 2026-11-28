@@ -43,3 +43,4 @@ yarn-error.*
 uploads
 agent-tools
 server/data.json
+server/data.json.tmp

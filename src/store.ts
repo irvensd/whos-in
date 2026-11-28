@@ -1,10 +1,17 @@
-import type { GroupAction } from './groups';
-import { createGroup, emptyLocal, groupFromLegacy, isMember } from './groups';
+import { isDemoProfile } from './demo';
+import { applyGroupAction, emptyLocal, isMember, type GroupCommand, type GroupDefaults } from './groups';
 import { STORAGE_KEY, emptyState } from './logic';
-import type { SyncClient } from './sync-client';
-import type { AppState, Group, GroupVisibility, KeyValueStorage, LocalState, Profile, Session, SessionDraft, Settings } from './types';
+import { SyncError, type SyncClient } from './sync-client';
+import type { AccountSession, AppState, Group, GroupVisibility, KeyValueStorage, LocalState, Profile, ProfileUpdate, Session, SessionDraft } from './types';
 
 export const LOCAL_KEY = 'whosin.local.v2';
+
+export type SessionStorage = {
+  read(): Promise<string | null>;
+  write(value: string | null): Promise<void>;
+};
+
+type SavedSession = { token: string; accountId: string; expiresAt: number };
 
 function safeParse<T>(raw: string | null): T | null {
   if (!raw) return null;
@@ -47,25 +54,24 @@ function sortGroups(groups: Group[]): Group[] {
   return [...groups].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function createStore(storage: KeyValueStorage, client: SyncClient, key = LOCAL_KEY) {
+export function createStore(storage: KeyValueStorage, client: SyncClient, sessionStorage: SessionStorage, key = LOCAL_KEY) {
   let state = emptyLocal();
+  let session: SavedSession | null = null;
   let epoch = 0;
+  let localWrite = Promise.resolve();
+  let authQueue = Promise.resolve();
   const listeners = new Set<(next: LocalState) => void>();
 
-  function persist() {
-    try {
-      const result = storage.setItem(key, JSON.stringify(state));
-      if (result && typeof (result as Promise<void>).then === 'function') {
-        void (result as Promise<void>).catch(() => undefined);
-      }
-    } catch {
-      // Keep working in memory if the device write fails.
-    }
+  function changeSession<T>(operation: () => Promise<T>): Promise<T> {
+    const next = authQueue.then(operation);
+    authQueue = next.then(() => undefined, () => undefined);
+    return next;
   }
 
   function emit() {
     epoch += 1;
-    persist();
+    const snapshot = JSON.stringify(state);
+    localWrite = localWrite.then(() => storage.setItem(key, snapshot)).catch(() => undefined);
     for (const listener of listeners) listener(state);
   }
 
@@ -76,19 +82,67 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, key = 
     return group;
   }
 
-  async function migrate() {
-    if (!state.profile || state.migrated) return;
-    if (!state.legacy || (!state.legacy.players.length && !state.legacy.sessions.length)) {
-      state = { ...state, legacy: null, migrated: true };
-      emit();
-      return;
-    }
-    const adopted = groupFromLegacy(state.profile, state.legacy);
-    state = { ...state, profile: adopted.profile };
-    persist();
-    const saved = await client.saveNew(adopted.group, adopted.profile.id);
-    state = { ...state, profile: adopted.profile, groups: sortGroups([saved, ...state.groups]), legacy: null, migrated: true };
+  function forgetGroup(id: string) {
+    const groups = state.groups.filter((item) => item.id !== id);
+    if (groups.length === state.groups.length) return;
+    state = { ...state, groups };
     emit();
+  }
+
+  async function clearSession() {
+    session = null;
+    state = { ...state, profile: null, groups: [] };
+    emit();
+    await sessionStorage.write(null);
+  }
+
+  async function signInWith(request: () => Promise<AccountSession>): Promise<Profile> {
+    const previous = session;
+    const { profile, token, expiresAt } = await request();
+    if (!profile?.id || !token || !Number.isFinite(expiresAt)) {
+      throw new SyncError('The group server did not verify your sign-in.');
+    }
+    const next = { token, expiresAt, accountId: profile.id };
+    try {
+      await sessionStorage.write(JSON.stringify(next));
+    } catch {
+      void client.signOut(token).catch(() => undefined);
+      throw new SyncError('Could not save your sign-in on this device.');
+    }
+    session = next;
+    state = { ...state, profile, groups: previous?.accountId === profile.id ? state.groups : [] };
+    emit();
+    if (previous) void client.signOut(previous.token).catch(() => undefined);
+    return profile;
+  }
+
+  async function withSession<T>(request: (token: string) => Promise<T>): Promise<T> {
+    const active = session;
+    if (!active) throw new SyncError('Sign in to continue.', 401);
+    try {
+      const result = await request(active.token);
+      if (session !== active) throw new SyncError('Your sign-in changed. Try again.');
+      return result;
+    } catch (error) {
+      if (error instanceof SyncError && error.status === 401 && session === active) {
+        await changeSession(async () => {
+          if (session === active) await clearSession().catch(() => undefined);
+        });
+      }
+      throw error;
+    }
+  }
+
+  async function act(groupId: string, action: Exclude<GroupCommand, { type: 'leave' }>) {
+    return replaceGroup(await withSession((token) => client.act(groupId, action, token)));
+  }
+
+  async function migrate() {
+    const { legacy, profile, migrated } = state;
+    if (!legacy || !profile || migrated || isDemoProfile(profile.id)) return;
+    const group = await withSession((token) => client.importLegacy(legacy, token));
+    state = { ...state, legacy: null, migrated: true };
+    replaceGroup(group);
   }
 
   return {
@@ -99,150 +153,137 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, key = 
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    async hydrate() {
-      const parsed = safeParse<LocalState>((await Promise.resolve(storage.getItem(key))) ?? null);
-      const legacy = parsed?.migrated ? null : readLegacy((await Promise.resolve(storage.getItem(STORAGE_KEY))) ?? null);
-      state = hydrateLocal(parsed, legacy);
-      for (const listener of listeners) listener(state);
-      if (state.profile && !state.migrated) await migrate();
-      return state;
+    hydrate() {
+      return changeSession(async () => {
+        const read = (name: string) => Promise.resolve().then(() => storage.getItem(name)).catch(() => null);
+        const [cached, rawSession] = await Promise.all([read(key), sessionStorage.read().catch(() => null)]);
+        const parsed = safeParse<LocalState>(cached);
+        const legacy = parsed?.migrated ? null : readLegacy(await read(STORAGE_KEY));
+        const local = hydrateLocal(parsed, legacy);
+        const saved = safeParse<SavedSession>(rawSession);
+        let profile: Profile | null = null;
+        if (saved && typeof saved.token === 'string' && saved.expiresAt > Date.now()) {
+          try {
+            profile = await client.sessionProfile(saved.token);
+          } catch (error) {
+            if (error instanceof SyncError && (error.status === undefined || error.status >= 500)) profile = local.profile;
+          }
+        }
+        session = profile && saved?.accountId === profile.id ? saved : null;
+        state = { ...local, profile: session ? profile : null, groups: session && local.profile?.id === profile?.id ? local.groups : [] };
+        emit();
+        if (!session && rawSession) await sessionStorage.write(null).catch(() => undefined);
+        return state;
+      });
     },
-    async signUp(input: { name: string; email: string; password: string }) {
-      const profile = await client.signUp(input);
-      await this.setProfile(profile);
-      return profile;
+    signUp(input: { name: string; email: string; password: string }) {
+      return changeSession(() => signInWith(() => client.signUp(input)));
     },
-    async signIn(email: string, password: string) {
-      const profile = await client.signIn(email, password);
-      await this.setProfile(profile);
-      return profile;
+    signIn(email: string, password: string) {
+      return changeSession(() => signInWith(() => client.signIn(email, password)));
     },
-    async signOut() {
-      state = { ...state, profile: null, groups: [] };
-      emit();
-    },
-    async setProfile(profile: Profile) {
-      const next = { ...profile, name: profile.name.trim() };
-      const switching = state.profile?.id !== next.id;
-      state = { ...state, profile: next, groups: switching ? [] : state.groups };
-      emit();
-      await migrate();
-      return state.profile;
+    signOut() {
+      return changeSession(async () => {
+        const previous = session;
+        await Promise.all([clearSession(), previous && client.signOut(previous.token)]);
+      });
     },
     async refresh() {
-      if (!state.profile) return state.groups;
-      const memberId = state.profile.id;
+      if (!session) return state.groups;
+      await migrate();
       const seen = epoch;
-      const groups = sortGroups(await client.list(memberId));
-      if (seen !== epoch || state.profile?.id !== memberId) return state.groups;
+      const groups = sortGroups(await withSession(client.list));
+      if (seen !== epoch) return state.groups;
       state = { ...state, groups };
       emit();
       return groups;
     },
     async createGroup(input: { name: string; venue: string; visibility: GroupVisibility }) {
-      if (!state.profile) throw new Error('Add your name first.');
-      const group = createGroup({ name: input.name, venue: input.venue, visibility: input.visibility, owner: state.profile });
-      return replaceGroup(await client.saveNew(group, state.profile.id));
+      return replaceGroup(await withSession((token) => client.createGroup(input, token)));
     },
     async search(query: string) {
-      if (!state.profile) throw new Error('Add your name first.');
-      return client.search(query, state.profile.id);
+      return withSession((token) => client.search(query, token));
     },
     async openGroup(id: string) {
-      if (!state.profile) throw new Error('Add your name first.');
-      const group = await client.open(id, state.profile.id);
-      if (isMember(group, state.profile.id)) return replaceGroup(group);
-      return group;
+      const active = session;
+      try {
+        const group = await withSession((token) => client.open(id, token));
+        if (state.profile && isMember(group, state.profile.id)) return replaceGroup(group);
+        forgetGroup(id);
+        return group;
+      } catch (error) {
+        if (session === active && error instanceof SyncError && (error.status === 403 || error.status === 404)) forgetGroup(id);
+        throw error;
+      }
     },
     async join(code: string) {
-      if (!state.profile) throw new Error('Add your name first.');
-      return replaceGroup(await client.join(code, state.profile));
+      return replaceGroup(await withSession((token) => client.join(code, token)));
     },
     async joinOpen(groupId: string) {
-      if (!state.profile) throw new Error('Add your name first.');
-      return replaceGroup(await client.joinOpen(groupId, state.profile));
+      return replaceGroup(await withSession((token) => client.joinOpen(groupId, token)));
     },
     async leave(groupId: string) {
-      if (!state.profile) throw new Error('Add your name first.');
-      await client.act(groupId, { type: 'leave', actorId: state.profile.id });
-      state = { ...state, groups: state.groups.filter((group) => group.id !== groupId) };
-      emit();
+      await withSession((token) => client.leave(groupId, token));
+      forgetGroup(groupId);
     },
     async setVisibility(groupId: string, visibility: GroupVisibility) {
-      if (!state.profile) throw new Error('Add your name first.');
-      return this.act(groupId, { type: 'set-visibility', actorId: state.profile.id, visibility });
-    },
-    async act(groupId: string, action: GroupAction) {
-      return replaceGroup(await client.act(groupId, action));
+      return act(groupId, { type: 'set-visibility', visibility });
     },
     async createSession(groupId: string, draft: SessionDraft): Promise<Session> {
-      if (!state.profile) throw new Error('Add your name first.');
       const before = new Set(state.groups.find((group) => group.id === groupId)?.sessions.map((session) => session.id));
-      const group = await this.act(groupId, { type: 'create-session', actorId: state.profile.id, draft });
+      const group = await act(groupId, { type: 'create-session', draft });
       const created = group.sessions.find((session) => !before.has(session.id));
       if (!created) throw new Error('The session did not save.');
       return created;
     },
     async updateSession(groupId: string, sessionId: string, draft: SessionDraft) {
-      if (!state.profile) throw new Error('Add your name first.');
-      return this.act(groupId, { type: 'update-session', actorId: state.profile.id, sessionId, draft });
+      return act(groupId, { type: 'update-session', sessionId, draft });
     },
     async deleteSession(groupId: string, sessionId: string) {
-      if (!state.profile) throw new Error('Add your name first.');
-      return this.act(groupId, { type: 'delete-session', actorId: state.profile.id, sessionId });
+      return act(groupId, { type: 'delete-session', sessionId });
     },
     async repeatSession(groupId: string, sessionId: string) {
-      if (!state.profile) throw new Error('Add your name first.');
       const before = new Set(state.groups.find((group) => group.id === groupId)?.sessions.map((session) => session.id));
-      const group = await this.act(groupId, { type: 'repeat-session', actorId: state.profile.id, sessionId });
+      const group = await act(groupId, { type: 'repeat-session', sessionId });
       return group.sessions.find((session) => !before.has(session.id)) || null;
     },
     async setRsvp(groupId: string, sessionId: string, memberId: string, status: string) {
-      if (!state.profile) throw new Error('Add your name first.');
-      return this.act(groupId, { type: 'rsvp', actorId: state.profile.id, sessionId, memberId, status });
+      return act(groupId, { type: 'rsvp', sessionId, memberId, status });
     },
     async beginPay(groupId: string, sessionId: string, returnUrl: string) {
-      if (!state.profile) throw new Error('Add your name first.');
-      return client.startCheckout(groupId, state.profile.id, sessionId, returnUrl);
+      return withSession((token) => client.startCheckout(groupId, sessionId, returnUrl, token));
+    },
+    async demoAvailable() {
+      return client.demoAvailable();
     },
     async cardsConnected() {
       return client.cardsConnected();
     },
     async finishPay(groupId: string, sessionId: string, checkoutSessionId: string) {
-      if (!state.profile) throw new Error('Add your name first.');
-      return replaceGroup(await client.confirmCheckout(groupId, state.profile.id, sessionId, checkoutSessionId));
+      return replaceGroup(await withSession((token) => client.confirmCheckout(groupId, sessionId, checkoutSessionId, token)));
     },
     async togglePaid(groupId: string, sessionId: string, memberId: string) {
-      if (!state.profile) throw new Error('Add your name first.');
-      return this.act(groupId, { type: 'toggle-paid', actorId: state.profile.id, sessionId, memberId });
+      return act(groupId, { type: 'toggle-paid', sessionId, memberId });
     },
     async addGuest(groupId: string, name: string) {
-      if (!state.profile) throw new Error('Add your name first.');
-      return this.act(groupId, { type: 'add-guest', actorId: state.profile.id, name });
+      return act(groupId, { type: 'add-guest', name });
     },
     async setDelegate(groupId: string, memberId: string) {
-      if (!state.profile) throw new Error('Add your name first.');
-      return this.act(groupId, { type: 'set-delegate', actorId: state.profile.id, memberId });
+      return act(groupId, { type: 'set-delegate', memberId });
     },
-    async updateSettings(groupId: string, settings: Partial<Settings>) {
-      if (!state.profile) throw new Error('Add your name first.');
-      return this.act(groupId, { type: 'update-settings', actorId: state.profile.id, settings });
+    async updateSettings(groupId: string, settings: Partial<GroupDefaults>) {
+      return act(groupId, { type: 'update-settings', settings });
     },
-    async saveProfile(profile: Profile) {
-      const next = await this.setProfile(profile);
-      if (!next) return null;
-      if (next.email) await client.saveAccount(next);
-      const mine = state.groups.filter((group) => group.members.some((member) => member.id === next.id));
-      for (const group of mine) {
-        await this.act(group.id, {
-          type: 'update-self',
-          actorId: next.id,
-          name: next.name,
-          venmo: next.venmo,
-          cashapp: next.cashapp,
-        });
-      }
-      return state.profile;
+    async saveProfile(update: ProfileUpdate) {
+      const profile = await withSession((token) => client.saveAccount(update, token));
+      const { id: actorId, name, venmo, cashapp } = profile;
+      const groups = state.groups.map((group) => isMember(group, actorId)
+        ? applyGroupAction(group, { type: 'update-self', actorId, name, venmo, cashapp })
+        : group,
+      );
+      state = { ...state, profile, groups };
+      emit();
+      return profile;
     },
   };
 }

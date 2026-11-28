@@ -1,109 +1,195 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { CardCheckout } from '../server/checkout';
 import { startServer } from '../server/index';
-import { createGroup } from './groups';
-import { httpSync } from './sync-client';
-import type { Profile } from './types';
+import { emptyState, sessionStats } from './logic';
+import { httpSync, type SyncClient } from './sync-client';
+import type { AppState, SessionDraft } from './types';
 
-const alex: Profile = { id: 'u_alex', name: 'Alex', venmo: '', cashapp: '' };
-const blair: Profile = { id: 'u_blair', name: 'Blair', venmo: '', cashapp: '' };
+const alex = { name: 'Alex', email: 'alex@example.com', password: 'secret1' };
+const blair = { name: 'Blair', email: 'blair@example.com', password: 'secret2' };
+const draft: SessionDraft = {
+  date: '2026-10-24',
+  time: '08:00',
+  venue: 'Memorial Park',
+  courts: 1,
+  cap: 4,
+  totalCost: 8,
+  splitMode: 'even',
+  fixedPerPlayer: '',
+};
+
+async function fixture(run: (sync: SyncClient, file: string) => Promise<void>, options: Parameters<typeof startServer>[0] = {}) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'whosin-'));
+  const file = path.join(dir, 'data.json');
+  try {
+    const server = await startServer({ demoMode: false, cardCheckout: null, ...options, port: 0, file });
+    try {
+      await run(httpSync('http://127.0.0.1:' + server.port), file);
+    } finally {
+      await server.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
 
 describe('group server', () => {
-  it('keeps an account across sign-ins and still opens the demo people', async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), 'whosin-auth-'));
-    const server = await startServer({ port: 0, file: path.join(dir, 'data.json') });
+  it('verifies sign-in, issues separate sessions, and revokes only the session that signed out', async () => {
+    await fixture(async (sync, file) => {
+      await expect(sync.list('')).rejects.toMatchObject({ status: 401 });
+      await expect(sync.signIn('maya@demo.whos.in', 'demo')).rejects.toMatchObject({ status: 401 });
+      const created = await sync.signUp(alex);
+      const again = await sync.signIn('Alex@Example.com', alex.password);
+      expect(again.profile).toEqual(created.profile);
+      expect(again.token).not.toBe(created.token);
+      expect(again.expiresAt).toBeGreaterThan(Date.now());
+      expect(await readFile(file, 'utf8')).not.toContain(again.token);
+      await expect(sync.signIn(alex.email, 'wrong-password')).rejects.toMatchObject({ status: 401 });
+      await sync.signOut(again.token);
+      await expect(sync.list(again.token)).rejects.toMatchObject({ status: 401 });
+      await expect(sync.sessionProfile(created.token)).resolves.toEqual(created.profile);
+    });
+  });
+
+  it('restores active sessions from disk and rejects expired sessions after a restart', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'whosin-restart-'));
+    const file = path.join(dir, 'data.json');
+    const options = { demoMode: false, cardCheckout: null, port: 0, file };
+    let server: Awaited<ReturnType<typeof startServer>> | undefined;
     try {
-      const sync = httpSync(`http://127.0.0.1:${server.port}`);
+      server = await startServer(options);
+      const sync = httpSync('http://127.0.0.1:' + server.port);
+      const current = await sync.signUp(alex);
+      const expiring = await sync.signIn(alex.email, alex.password);
+      await server.close();
+      server = undefined;
+
+      const saved = JSON.parse(await readFile(file, 'utf8')) as { authSessions: { expiresAt: number }[] };
+      saved.authSessions[1].expiresAt = Date.now() - 1;
+      await writeFile(file, JSON.stringify(saved));
+      server = await startServer(options);
+      const restarted = httpSync('http://127.0.0.1:' + server.port);
+      await expect(restarted.sessionProfile(current.token)).resolves.toEqual(current.profile);
+      await expect(restarted.list(expiring.token)).rejects.toMatchObject({ status: 401 });
+    } finally {
+      await server?.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('authenticates demo users only in demo mode', async () => {
+    await fixture(async (sync) => {
+      await expect(sync.demoAvailable()).resolves.toBe(true);
       const maya = await sync.signIn('maya@demo.whos.in', 'demo');
-      expect(maya.id).toBe('demo_maya');
-      expect(maya.name).toBe('Maya');
-      const created = await sync.signUp({ name: 'Alex', email: 'alex@example.com', password: 'secret1' });
-      const again = await sync.signIn('Alex@Example.com', 'secret1');
-      expect(again.id).toBe(created.id);
-      expect(again.email).toBe('alex@example.com');
-      await expect(sync.signIn('alex@example.com', 'wrong-password')).rejects.toThrow(/don't match/);
-      const groups = await sync.list(maya.id);
+      expect(maya.profile.id).toBe('demo_maya');
+      const groups = await sync.list(maya.token);
       expect(groups.map((group) => group.name)).toEqual(expect.arrayContaining(['City league', 'Riverside open play']));
-    } finally {
-      await server.close();
-      await rm(dir, { recursive: true, force: true });
-    }
+    }, { demoMode: true });
   });
 
-  it('shares a private group between two clients', async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), 'whosin-'));
-    const server = await startServer({ port: 0, file: path.join(dir, 'data.json') });
-    try {
-      const sync = httpSync(`http://127.0.0.1:${server.port}`);
-      const group = await sync.saveNew(createGroup({ name: 'Tuesday night', venue: 'Memorial Park', owner: alex }), alex.id);
-      await sync.join(group.code, blair);
-      const withSession = await sync.act(group.id, {
-        type: 'create-session',
-        actorId: alex.id,
-        draft: {
-          date: '2026-10-24',
-          time: '08:00',
-          venue: 'Memorial Park',
-          courts: 1,
-          cap: 4,
-          totalCost: 20,
-          splitMode: 'even',
-          fixedPerPlayer: '',
-        },
-      });
-      const sessionId = withSession.sessions[0].id;
-      await sync.act(group.id, { type: 'rsvp', actorId: blair.id, sessionId, memberId: blair.id, status: 'in' });
-      const seen = await sync.list(alex.id);
-      expect(seen[0].code).toBe(group.code);
-      expect(seen[0].sessions[0].rsvps[blair.id]).toBe('in');
-      await expect(sync.join('NOPE00', blair)).rejects.toThrow(/no group/i);
-      await expect(sync.open(group.id, 'u_stranger')).rejects.toThrow(/private/);
-      const openPlay = await sync.saveNew(
-        createGroup({ name: 'Park open play', venue: 'Memorial Park', visibility: 'public', owner: alex }),
-        alex.id,
-      );
-      await sync.act(openPlay.id, {
-        type: 'create-session',
-        actorId: alex.id,
-        draft: {
-          date: '2026-10-25',
-          time: '09:00',
-          venue: 'Memorial Park',
-          courts: 2,
-          cap: 8,
-          totalCost: 0,
-          splitMode: 'even',
-          fixedPerPlayer: '',
-        },
-      });
-      const found = await sync.search('park', 'u_stranger');
-      expect(found.map((item) => item.id)).toContain(openPlay.id);
-      expect(found.map((item) => item.id)).not.toContain(group.id);
-      const preview = await sync.open(openPlay.id, 'u_stranger');
-      expect(preview.code).toBe('');
-      expect(preview.sessions).toHaveLength(1);
-      await expect(sync.joinOpen(group.id, { id: 'u_stranger', name: 'Sam', venmo: '', cashapp: '' })).rejects.toThrow(/private/);
-      const stranger = { id: 'u_stranger', name: 'Sam', venmo: '', cashapp: '' };
-      const joined = await sync.joinOpen(openPlay.id, stranger);
-      const day = joined.sessions[0];
-      const replied = await sync.act(openPlay.id, { type: 'rsvp', actorId: stranger.id, sessionId: day.id, memberId: stranger.id, status: 'in' });
-      expect(replied.sessions[0].rsvps[stranger.id]).toBe('in');
-    } finally {
-      await server.close();
-      await rm(dir, { recursive: true, force: true });
-    }
+  it('requires a private invitation and applies player, host, and delegate roles on the server', async () => {
+    await fixture(async (sync) => {
+      const host = await sync.signUp(alex);
+      const player = await sync.signUp(blair);
+      const group = await sync.createGroup({ name: 'Tuesday night', venue: 'Memorial Park', visibility: 'private' }, host.token);
+      expect(group.createdBy).toBe(host.profile.id);
+      expect(group.members).toHaveLength(1);
+      await expect(sync.open(group.id, player.token)).rejects.toMatchObject({ status: 403 });
+      await expect(sync.joinOpen(group.id, player.token)).rejects.toMatchObject({ status: 403 });
+      await expect(sync.list(player.token)).resolves.toEqual([]);
+      await expect(sync.search('Tuesday', player.token)).resolves.toEqual([]);
+      await expect(sync.join('NOPE00', player.token)).rejects.toThrow(/no group/i);
+
+      await sync.join(group.code, player.token);
+      const { sessions: [game] } = await sync.act(group.id, { type: 'create-session', draft }, host.token);
+      await expect(sync.act(group.id, { type: 'create-session', draft }, player.token)).rejects.toMatchObject({ status: 403 });
+      await expect(sync.act(group.id, { type: 'rsvp', sessionId: game.id, memberId: host.profile.id, status: 'in' }, player.token))
+        .rejects.toMatchObject({ status: 403 });
+      await sync.act(group.id, { type: 'rsvp', sessionId: game.id, memberId: player.profile.id, status: 'in' }, player.token);
+      const [seen] = await sync.list(host.token);
+      expect(seen.sessions[0].rsvps[player.profile.id]).toBe('in');
+
+      await sync.act(group.id, { type: 'set-delegate', memberId: player.profile.id }, host.token);
+      const delegated = await sync.act(group.id, { type: 'create-session', draft: { ...draft, time: '09:00' } }, player.token);
+      expect(delegated.sessions).toHaveLength(2);
+      const defaults = await sync.act(group.id, { type: 'update-settings', settings: { defaultCourts: 3 } }, player.token);
+      expect(defaults.settings.defaultCourts).toBe(3);
+      await expect(sync.act(group.id, { type: 'update-settings', settings: { venmo: 'blair' } }, player.token)).rejects.toMatchObject({ status: 403 });
+      await expect(sync.act(group.id, { type: 'set-visibility', visibility: 'public' }, player.token)).rejects.toMatchObject({ status: 403 });
+      await expect(sync.act(group.id, { type: 'set-delegate', memberId: '' }, player.token)).rejects.toMatchObject({ status: 403 });
+      await sync.act(group.id, { type: 'set-delegate', memberId: '' }, host.token);
+      await expect(sync.act(group.id, { type: 'delete-session', sessionId: game.id }, player.token)).rejects.toMatchObject({ status: 403 });
+
+      const profile = await sync.saveAccount({ name: 'Blair B', venmo: '@blair', cashapp: '' }, player.token);
+      expect(profile).toMatchObject({ id: player.profile.id, name: 'Blair B', venmo: 'blair' });
+      expect((await sync.open(group.id, host.token)).members).toContainEqual(expect.objectContaining({ id: player.profile.id, name: 'Blair B' }));
+      await sync.leave(group.id, player.token);
+      await expect(sync.open(group.id, player.token)).rejects.toMatchObject({ status: 403 });
+    });
   });
 
-  it('marks a player paid only after the card charge is paid', async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), 'whosin-pay-'));
+  it('shows public games and aggregate attendance before join while keeping member details private', async () => {
+    await fixture(async (sync) => {
+      const host = await sync.signUp(alex);
+      const player = await sync.signUp(blair);
+      const group = await sync.createGroup({ name: 'Park open play', venue: 'Memorial Park', visibility: 'public' }, host.token);
+      const { sessions: [game] } = await sync.act(group.id, { type: 'create-session', draft }, host.token);
+      await sync.act(group.id, { type: 'rsvp', sessionId: game.id, memberId: host.profile.id, status: 'in' }, host.token);
+
+      const found = await sync.search('park', player.token);
+      expect(found.map((item) => item.id)).toContain(group.id);
+      const preview = await sync.open(group.id, player.token);
+      expect(preview).toMatchObject({ code: '', members: [], settings: { venmo: '', cashapp: '' } });
+      expect(preview.createdBy).toBeUndefined();
+      expect(preview.sessions[0]).toMatchObject({ id: game.id, rsvps: {}, paid: {}, totalCost: 0 });
+      expect(sessionStats(preview.sessions[0])).toMatchObject({ in: 1, open: 3 });
+      await expect(sync.act(group.id, { type: 'rsvp', sessionId: game.id, memberId: player.profile.id, status: 'in' }, player.token))
+        .rejects.toMatchObject({ status: 403 });
+
+      const joined = await sync.joinOpen(group.id, player.token);
+      expect(joined.members.map((member) => member.id)).toEqual([host.profile.id, player.profile.id]);
+      expect(joined.sessions[0].rsvps[host.profile.id]).toBe('in');
+    });
+  });
+
+  it('imports existing local rosters once and maps the host’s history to their verified account', async () => {
+    await fixture(async (sync) => {
+      const host = await sync.signUp(alex);
+      const legacy: AppState = {
+        ...emptyState(),
+        players: [
+          { id: 'p_alex', name: 'Alex', level: '', venmo: '', cashapp: '' },
+          { id: 'p_guest', name: 'Guest', level: '', venmo: '', cashapp: '' },
+        ],
+        sessions: [{
+          ...draft, id: 's_old', courts: 1, cap: 4, totalCost: 8, fixedPerPlayer: 0, createdAt: 1,
+          rsvps: { p_alex: 'in', p_guest: 'maybe' }, inOrder: ['p_alex'], waitlistOrder: [], paid: { p_alex: true },
+        }],
+      };
+      const imported = await sync.importLegacy(legacy, host.token);
+      const guest = imported.members.find((member) => member.name === 'Guest');
+      expect(imported.createdBy).toBe(host.profile.id);
+      expect(guest).toMatchObject({ role: 'player', guest: true });
+      expect(guest?.id).not.toBe('p_guest');
+      expect(imported.sessions[0]).toMatchObject({
+        rsvps: { [host.profile.id]: 'in', [guest!.id]: 'maybe' },
+        inOrder: [host.profile.id],
+        paid: { [host.profile.id]: true },
+      });
+      expect((await sync.importLegacy(legacy, host.token)).id).toBe(imported.id);
+      expect(await sync.list(host.token)).toHaveLength(1);
+    });
+  });
+
+  it('checks group membership for checkout and marks a player paid after their card charge', async () => {
     const charges = new Map<string, { paymentStatus: string; amountCents: number; groupId: string; sessionId: string; memberId: string }>();
     const cardCheckout: CardCheckout = {
       async create(input) {
-        const id = `cs_test_${charges.size + 1}`;
+        const id = 'cs_test_' + (charges.size + 1);
         charges.set(id, { paymentStatus: 'unpaid', amountCents: input.amountCents, groupId: input.groupId, sessionId: input.sessionId, memberId: input.memberId });
-        return { id, url: `https://checkout.stripe.test/${id}` };
+        return { id, url: 'https://checkout.stripe.test/' + id };
       },
       async retrieve(id) {
         const row = charges.get(id);
@@ -111,44 +197,27 @@ describe('group server', () => {
         return { id, paymentStatus: row.paymentStatus, amountTotal: row.amountCents, groupId: row.groupId, sessionId: row.sessionId, memberId: row.memberId };
       },
     };
-    const server = await startServer({ port: 0, file: path.join(dir, 'data.json'), cardCheckout });
-    try {
-      const sync = httpSync(`http://127.0.0.1:${server.port}`);
-      const group = await sync.saveNew(
-        createGroup({ name: 'Tuesday night', venue: 'Memorial Park', owner: alex }),
-        alex.id,
-      );
-      const withSession = await sync.act(group.id, {
-        type: 'create-session',
-        actorId: alex.id,
-        draft: {
-          date: '2026-10-24',
-          time: '08:00',
-          venue: 'Memorial Park',
-          courts: 1,
-          cap: 4,
-          totalCost: 8,
-          splitMode: 'even',
-          fixedPerPlayer: '',
-        },
-      });
-      const sessionId = withSession.sessions[0].id;
-      await sync.join(group.code, blair);
-      await sync.act(group.id, { type: 'rsvp', actorId: alex.id, sessionId, memberId: alex.id, status: 'in' });
-      await sync.act(group.id, { type: 'rsvp', actorId: blair.id, sessionId, memberId: blair.id, status: 'in' });
-      const started = await sync.startCheckout(group.id, blair.id, sessionId, 'http://localhost:8081/pay-return');
+    await fixture(async (sync) => {
+      const host = await sync.signUp(alex);
+      const player = await sync.signUp(blair);
+      const group = await sync.createGroup({ name: 'Tuesday night', venue: 'Memorial Park', visibility: 'private' }, host.token);
+      const { sessions: [{ id: sessionId }] } = await sync.act(group.id, { type: 'create-session', draft }, host.token);
+      const returnUrl = 'http://localhost:8081/pay-return';
+      await expect(sync.startCheckout(group.id, sessionId, returnUrl, player.token)).rejects.toMatchObject({ status: 403 });
+      expect(charges.size).toBe(0);
+      await sync.join(group.code, player.token);
+      await sync.act(group.id, { type: 'rsvp', sessionId, memberId: host.profile.id, status: 'in' }, host.token);
+      await sync.act(group.id, { type: 'rsvp', sessionId, memberId: player.profile.id, status: 'in' }, player.token);
+
+      const started = await sync.startCheckout(group.id, sessionId, returnUrl, player.token);
       expect(started.totalCents).toBe(494);
-      await expect(sync.confirmCheckout(group.id, blair.id, sessionId, started.checkoutSessionId)).rejects.toThrow(/not gone through/);
-      const open = await sync.open(group.id, alex.id);
-      expect(open.sessions[0].paid[blair.id]).toBeUndefined();
-      const row = charges.get(started.checkoutSessionId);
-      if (row) row.paymentStatus = 'paid';
-      const paid = await sync.confirmCheckout(group.id, blair.id, sessionId, started.checkoutSessionId);
-      expect(paid.sessions[0].paid[blair.id]).toBe(true);
-      await expect(sync.act(group.id, { type: 'toggle-paid', actorId: alex.id, sessionId, memberId: blair.id })).rejects.toThrow(/card/);
-    } finally {
-      await server.close();
-      await rm(dir, { recursive: true, force: true });
-    }
+      await expect(sync.confirmCheckout(group.id, sessionId, started.checkoutSessionId, player.token)).rejects.toThrow(/not gone through/);
+      expect((await sync.open(group.id, host.token)).sessions[0].paid[player.profile.id]).toBeUndefined();
+      charges.get(started.checkoutSessionId)!.paymentStatus = 'paid';
+      await expect(sync.confirmCheckout(group.id, sessionId, started.checkoutSessionId, host.token)).rejects.toThrow(/different day/);
+      const paid = await sync.confirmCheckout(group.id, sessionId, started.checkoutSessionId, player.token);
+      expect(paid.sessions[0].paid[player.profile.id]).toBe(true);
+      await expect(sync.act(group.id, { type: 'toggle-paid', sessionId, memberId: player.profile.id }, host.token)).rejects.toThrow(/card/);
+    }, { cardCheckout });
   });
 });

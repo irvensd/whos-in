@@ -1,7 +1,8 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DEMO_PASSWORD, demoPeople } from '../src/demo';
 import { GroupError } from '../src/groups';
-import type { Profile } from '../src/types';
+import { normalizeHandle } from '../src/logic';
+import type { Profile, ProfileUpdate } from '../src/types';
 
 export type Account = {
   id: string;
@@ -78,16 +79,12 @@ export function registerAccount(accounts: Account[], input: { name: string; emai
 
 export function loginAccount(accounts: Account[], email: string, password: string): Profile {
   const account = accounts.find((item) => item.email === normalizeEmail(email));
-  if (!account || !verifyPassword(password, account.passwordHash)) throw new GroupError("That email and password don't match.");
+  if (!account || !verifyPassword(password, account.passwordHash)) throw new GroupError("That email and password don't match.", 401);
   return toProfile(account);
 }
 
-export function updateAccount(accounts: Account[], profile: Profile): Account[] {
-  if (!profile.email) return accounts;
-  const email = normalizeEmail(profile.email);
-  const index = accounts.findIndex((account) => account.id === profile.id && account.email === email);
-  if (index < 0) return accounts;
-  const next = accounts.slice();
-  next[index] = { ...accounts[index], name: profile.name.trim() || accounts[index].name, venmo: profile.venmo, cashapp: profile.cashapp };
-  return next;
+export function updateAccount(account: Account, update: ProfileUpdate): Account {
+  const name = update.name.trim();
+  if (!name) throw new GroupError('Add your name first.');
+  return { ...account, name, venmo: normalizeHandle(update.venmo), cashapp: normalizeHandle(update.cashapp) };
 }

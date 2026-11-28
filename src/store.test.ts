@@ -1,76 +1,122 @@
-import { createStore } from './store';
-import { memorySync } from './sync-client';
-import type { KeyValueStorage, Profile } from './types';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { startServer } from '../server/index';
+import { createStore, LOCAL_KEY, type SessionStorage } from './store';
+import { httpSync, type SyncClient } from './sync-client';
+import type { KeyValueStorage } from './types';
 
 function memoryStorage(): KeyValueStorage {
   const data = new Map<string, string>();
   return {
-    getItem(key) {
-      return data.has(key) ? data.get(key)! : null;
-    },
-    setItem(key, value) {
-      data.set(key, String(value));
-    },
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => { data.set(key, value); },
   };
 }
 
-const alex: Profile = { id: 'u_alex', name: 'Alex', venmo: 'alex', cashapp: '' };
-const blair: Profile = { id: 'u_blair', name: 'Blair', venmo: '', cashapp: '' };
+function memoryCredentials(): SessionStorage {
+  let saved: string | null = null;
+  return {
+    read: async () => saved,
+    write: async (value) => { saved = value; },
+  };
+}
+
+const alex = { name: 'Alex', email: 'alex@example.com', password: 'secret1' };
+const blair = { name: 'Blair', email: 'blair@example.com', password: 'secret2' };
+const groupInput = { name: 'Tuesday night', venue: 'Memorial Park', visibility: 'private' } as const;
+
+async function fixture(run: (sync: SyncClient) => Promise<void>) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'whosin-store-'));
+  try {
+    const server = await startServer({ port: 0, file: path.join(dir, 'data.json'), demoMode: false, cardCheckout: null });
+    try {
+      await run(httpSync('http://127.0.0.1:' + server.port));
+    } finally {
+      await server.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
 
 describe('shared groups', () => {
-  it('shows the same session to both people', async () => {
-    const sync = memorySync();
-    const organizer = createStore(memoryStorage(), sync);
-    const player = createStore(memoryStorage(), sync);
-    await organizer.setProfile(alex);
-    await player.setProfile(blair);
+  it('shows the same game to both verified players', async () => {
+    await fixture(async (sync) => {
+      const organizer = createStore(memoryStorage(), sync, memoryCredentials());
+      const player = createStore(memoryStorage(), sync, memoryCredentials());
+      await organizer.hydrate();
+      await player.hydrate();
+      await organizer.signUp(alex);
+      const blairProfile = await player.signUp(blair);
 
-    const group = await organizer.createGroup({ name: 'Tuesday night', venue: 'Memorial Park', visibility: 'private' });
-    await player.join(group.code);
-    const session = await organizer.createSession(group.id, {
-      date: '2026-10-24',
-      time: '08:00',
-      venue: 'Memorial Park',
-      courts: 2,
-      cap: 8,
-      totalCost: 32,
-      splitMode: 'even',
-      fixedPerPlayer: '',
+      const group = await organizer.createGroup(groupInput);
+      await player.join(group.code);
+      const session = await organizer.createSession(group.id, {
+        date: '2026-10-24',
+        time: '08:00',
+        venue: 'Memorial Park',
+        courts: 2,
+        cap: 8,
+        totalCost: 32,
+        splitMode: 'even',
+        fixedPerPlayer: '',
+      });
+      await player.setRsvp(group.id, session.id, blairProfile.id, 'in');
+      await organizer.refresh();
+
+      const shared = organizer.getState().groups[0];
+      expect(shared.members.map((member) => member.name).sort()).toEqual(['Alex', 'Blair']);
+      expect(shared.sessions[0].rsvps[blairProfile.id]).toBe('in');
+      expect(shared.visibility).toBe('private');
     });
-    await player.setRsvp(group.id, session.id, blair.id, 'in');
-    await organizer.refresh();
+  });
 
-    const shared = organizer.getState().groups[0];
-    expect(shared.members.map((member) => member.name).sort()).toEqual(['Alex', 'Blair']);
-    expect(shared.sessions[0].rsvps[blair.id]).toBe('in');
-    expect(shared.visibility).toBe('private');
+  it('requires a saved credential before restoring a cached account', async () => {
+    await fixture(async (sync) => {
+      const storage = memoryStorage();
+      const credentials = memoryCredentials();
+      const store = createStore(storage, sync, credentials);
+      const profile = await store.signUp(alex);
+      const group = await store.createGroup(groupInput);
+      const saved = JSON.parse((await credentials.read())!) as { token: string };
+      expect(await storage.getItem(LOCAL_KEY)).not.toContain(saved.token);
+
+      const restored = createStore(storage, sync, credentials);
+      await expect(restored.hydrate()).resolves.toMatchObject({ profile, groups: [group] });
+      const profileOnly = createStore(storage, sync, memoryCredentials());
+      await expect(profileOnly.hydrate()).resolves.toMatchObject({ profile: null, groups: [] });
+
+      await sync.signOut(saved.token);
+      await expect(restored.refresh()).rejects.toMatchObject({ status: 401 });
+      expect(restored.getState()).toMatchObject({ profile: null, groups: [] });
+      await expect(credentials.read()).resolves.toBeNull();
+    });
   });
 
   it('keeps a new group when an older refresh finishes late', async () => {
-    const sync = memorySync();
-    let release = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let calls = 0;
-    const client = {
-      ...sync,
-      list: async (memberId: string) => {
-        calls += 1;
-        if (calls === 1) {
-          const snapshot = await sync.list(memberId);
+    await fixture(async (sync) => {
+      let release = () => {};
+      let readSnapshot = () => {};
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const captured = new Promise<void>((resolve) => { readSnapshot = resolve; });
+      const client = {
+        ...sync,
+        list: async (token: string) => {
+          const snapshot = await sync.list(token);
+          readSnapshot();
           await gate;
           return snapshot;
-        }
-        return sync.list(memberId);
-      },
-    };
-    const store = createStore(memoryStorage(), client);
-    await store.setProfile(alex);
-    const pending = store.refresh();
-    const group = await store.createGroup({ name: 'Tuesday night', venue: 'Memorial Park', visibility: 'private' });
-    release();
-    await pending;
-    expect(store.getState().groups.map((item) => item.id)).toEqual([group.id]);
+        },
+      };
+      const store = createStore(memoryStorage(), client, memoryCredentials());
+      await store.signUp(alex);
+      const pending = store.refresh();
+      await captured;
+      const group = await store.createGroup(groupInput);
+      release();
+      await pending;
+      expect(store.getState().groups.map((item) => item.id)).toEqual([group.id]);
+    });
   });
 });

@@ -2,9 +2,9 @@
 
 A React Native app (Expo, TypeScript) for the one person who organizes a regular pickleball group. Share an invite into the group text you already use, then tap each player In, Out, or Maybe as replies come in. The app counts courts (4 per court), keeps a waitlist, splits the court fee, and tracks who still owes.
 
-Players never install it. There is no account, no server, and no real money handling. Everything stays in AsyncStorage on the organizer's phone.
+Organizers and players sign in to sync groups across devices. Players can discover public games and use an invitation code to join a private group. Organizers can also track guests who reply by text.
 
-This is an Expo SDK 57 project so it opens in the current Expo Go app from the App Store and Play Store.
+This project uses Expo SDK 58.
 
 ## What it does
 
@@ -19,24 +19,33 @@ This is an Expo SDK 57 project so it opens in the current Expo Go app from the A
 
 ## Run it
 
-Needs Node 20 or newer.
+Use Node 22.13 or later on the Node 22 line.
 
 ```bash
-npm install
-npm test
+npm ci
+npm run sync
+```
+
+In a second terminal, start Expo.
+
+```bash
 npx expo start
 ```
 
+The group server listens on port 8787. For a deployed app, point `EXPO_PUBLIC_SYNC_URL` to the HTTPS address of the group server and keep `server/data.json` on a persistent volume. Deploy the updated client and server together. Users upgrading from a build that stored only a profile will sign in again with their existing accounts.
+
+For local demo testing, add `WHOS_IN_DEMO_MODE=1` to `.env.local` before starting the group server. The app then shows the sample accounts. Each demo button signs in through the same session flow as a regular account.
+
 ## Test on your phone with Expo Go
 
-1. Install **Expo Go** from the App Store or Play Store. Use the current store app. It matches SDK 57.
+1. Install a build of **Expo Go** that supports SDK 58.
 2. On the computer running this project, start the dev server:
 
 ```bash
 npx expo start --tunnel
 ```
 
-`--tunnel` is the one to use when the phone is not on the same Wi-Fi as the computer. On the same network, `npx expo start` is enough.
+On the same network, `npx expo start` is enough. The Expo tunnel serves the app bundle. For sign-in on a different network, also set `EXPO_PUBLIC_SYNC_URL` to an API address the phone can reach.
 
 3. Scan the QR code.
    - iPhone: Camera app, then tap the banner to open Expo Go.
@@ -67,11 +76,9 @@ Those apps open on the player's phone. This app does not take a cut, confirm a p
 
 ## Limits
 
-- One organizer phone. A second organizer needs an exported roster, and sessions do not sync.
-- Deleting the app wipes the group.
 - Payment apps may ignore a prefilled amount or note depending on app version.
 - No chat, booking, ratings, or player-facing screens.
 
 ## Tests
 
-`npm test` covers court math, waitlist overflow and promote, fee split, invite and reminder copy, repeat-last-week, roster import, and AsyncStorage-style persistence.
+`npm test` covers account sessions, group permissions, shared games, roster import, waitlist behavior, and fee calculations.

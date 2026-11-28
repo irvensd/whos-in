@@ -32,18 +32,19 @@ export default function TallyScreen() {
   const [blocked, setBlocked] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const profile = state.profile;
+  const profileId = profile?.id;
   const cached = state.groups.find((item) => item.id === id) || null;
   const group = cached || remote;
   const session = group?.sessions.find((item) => item.id === sessionId);
 
   useEffect(() => {
-    if (!profile || !id) return undefined;
+    if (!profileId || !id) return undefined;
     let cancel = false;
     store
       .openGroup(String(id))
       .then((next) => {
         if (cancel) return;
-        setRemote(next);
+        setRemote(isMember(next, profileId) ? null : next);
         setBlocked(false);
         setLoaded(true);
       })
@@ -55,7 +56,7 @@ export default function TallyScreen() {
     return () => {
       cancel = true;
     };
-  }, [id, profile?.id, store]);
+  }, [id, profileId, store]);
 
   if (!profile) {
     return (
@@ -175,9 +176,11 @@ export default function TallyScreen() {
               <Pressable accessibilityRole="button" hitSlop={8} onPress={async () => setFlash(await shareText(sessionShareText(group, session)))}>
                 <Text style={textStyles.strong}>Share</Text>
               </Pressable>
-              <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push(`/group/${group.id}/session/${session.id}/money`)}>
-                <Text style={textStyles.strong}>Money</Text>
-              </Pressable>
+              {member ? (
+                <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push(`/group/${group.id}/session/${session.id}/money`)}>
+                  <Text style={textStyles.strong}>Money</Text>
+                </Pressable>
+              ) : null}
               {canRunWeek(group, profile.id) ? (
                 <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push(`/group/${group.id}/session/${session.id}/edit`)}>
                   <Text style={textStyles.strong}>Edit</Text>
@@ -188,7 +191,7 @@ export default function TallyScreen() {
             {organizer ? <Hint>Tap a name to set their reply.</Hint> : null}
           </View>
         }
-        ListEmptyComponent={<Hint>{needle ? 'No one by that name.' : 'No one in this group yet.'}</Hint>}
+        ListEmptyComponent={<Hint>{!member ? 'Join the group to see who’s playing.' : needle ? 'No one by that name.' : 'No one in this group yet.'}</Hint>}
         renderItem={({ item: person }) => {
           const status = session.rsvps?.[person.id] || '';
           const word = replyWord(status);

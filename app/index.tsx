@@ -11,12 +11,29 @@ import type { Group, Profile, Session } from '../src/types';
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { store, state, ready, online, flash, setFlash, refresh } = useApp();
+  const { store, state, ready, online, demoMode, flash, setFlash, refresh } = useApp();
   const [mode, setMode] = useState<'in' | 'up'>('in');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+
+  async function authenticate(request: () => Promise<Profile>) {
+    setSigningIn(true);
+    try {
+      await request();
+      setPassword('');
+      await refresh();
+      setFlash('');
+    } catch (error) {
+      setFlash(error instanceof Error ? error.message : 'Could not sign in.');
+    } finally {
+      setSigningIn(false);
+    }
+  }
+
+  const signInAsDemo = (profile: Profile) => authenticate(() => store.signIn(demoEmail(profile.name), DEMO_PASSWORD));
 
   if (!ready) {
     return (
@@ -42,29 +59,13 @@ export default function HomeScreen() {
             <Field label="Password" value={password} onChangeText={setPassword} placeholder={mode === 'up' ? 'At least 6 characters' : 'Password'} secureTextEntry autoCapitalize="none" />
             <Button
               label={mode === 'up' ? 'Create account' : 'Sign in'}
-              onPress={async () => {
-                try {
-                  if (mode === 'up') await store.signUp({ name, email, password });
-                  else await store.signIn(email, password);
-                  setPassword('');
-                  await refresh();
-                  setFlash('');
-                } catch (error) {
-                  setFlash(error instanceof Error ? error.message : 'Could not sign in.');
-                }
-              }}
+              disabled={signingIn}
+              onPress={() => authenticate(() => mode === 'up' ? store.signUp({ name, email, password }) : store.signIn(email, password))}
             />
             <Pressable onPress={() => { setMode(mode === 'up' ? 'in' : 'up'); setFlash(''); }}>
               <Text style={textStyles.strong}>{mode === 'up' ? 'I already have an account' : 'Create an account'}</Text>
             </Pressable>
-            <DemoPeople
-              currentId=""
-              onPick={async (profile) => {
-                await store.setProfile(profile);
-                await refresh();
-                setFlash('');
-              }}
-            />
+            {demoMode ? <DemoPeople currentId="" disabled={signingIn} onPick={signInAsDemo} /> : null}
             <Flash text={flash} />
           </ScrollView>
         </Screen>
@@ -72,7 +73,7 @@ export default function HomeScreen() {
     );
   }
 
-  const guide = demoPeople.find((person) => person.profile.id === profile.id)?.note;
+  const guide = demoMode ? demoPeople.find((person) => person.profile.id === profile.id)?.note : null;
   const days = playingDays(state.groups, profile.id);
 
   return (
@@ -104,8 +105,12 @@ export default function HomeScreen() {
             <Pressable
               accessibilityRole="button"
               onPress={async () => {
-                await store.signOut();
-                setFlash('');
+                try {
+                  await store.signOut();
+                  setFlash('');
+                } catch (error) {
+                  setFlash(error instanceof Error ? error.message : 'Could not finish signing out.');
+                }
               }}
             >
               <Text style={{ ...textStyles.strong, color: colors.faint }}>Sign out</Text>
@@ -166,15 +171,7 @@ export default function HomeScreen() {
               <Text style={textStyles.strong}>Search</Text>
             </Pressable>
           </View>
-          <DemoPeople
-            compact
-            currentId={profile.id}
-            onPick={async (profile) => {
-              await store.setProfile(profile);
-              await refresh();
-              setFlash('');
-            }}
-          />
+          {demoMode ? <DemoPeople compact currentId={profile.id} disabled={signingIn} onPick={signInAsDemo} /> : null}
           {guide ? <Hint>{guide}</Hint> : null}
         </ScrollView>
       </Screen>
@@ -245,10 +242,12 @@ function DayCard({
 function DemoPeople({
   currentId,
   compact,
+  disabled,
   onPick,
 }: {
   currentId: string;
   compact?: boolean;
+  disabled: boolean;
   onPick: (profile: Profile) => void;
 }) {
   if (compact) {
@@ -258,7 +257,7 @@ function DemoPeople({
         {demoPeople.map((person) => {
           const current = person.profile.id === currentId;
           return (
-            <Pressable key={person.profile.id} onPress={() => onPick(person.profile)}>
+            <Pressable key={person.profile.id} disabled={disabled || current} onPress={() => onPick(person.profile)}>
               <Text style={current ? textStyles.strong : { ...textStyles.strong, color: colors.faint }}>{person.profile.name}</Text>
             </Pressable>
           );
@@ -276,6 +275,7 @@ function DemoPeople({
           key={person.profile.id}
           label={person.profile.name}
           variant="secondary"
+          disabled={disabled}
           onPress={() => onPick(person.profile)}
         />
       ))}

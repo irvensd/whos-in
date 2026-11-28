@@ -23,6 +23,7 @@ export type Session = {
   waitlistOrder: string[];
   inOrder: string[];
   paid: Record<string, boolean>;
+  confirmedCount?: number;
   feeLocked?: number;
   createdAt: number;
 };
@@ -57,6 +58,14 @@ export type Profile = {
   venmo: string;
   cashapp: string;
   email?: string;
+};
+
+export type ProfileUpdate = Pick<Profile, 'name' | 'venmo' | 'cashapp'>;
+
+export type AccountSession = {
+  profile: Profile;
+  token: string;
+  expiresAt: number;
 };
 
 export type GroupVisibility = 'public' | 'private';

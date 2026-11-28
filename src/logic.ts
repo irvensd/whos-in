@@ -90,11 +90,11 @@ export function courtsNeeded(inCount: number): number {
 }
 
 export function openSpots(session: Session): number {
-  return Math.max(0, (Number(session.cap) || 0) - countByStatus(session, 'in'));
+  return Math.max(0, (Number(session.cap) || 0) - (session.confirmedCount ?? countByStatus(session, 'in')));
 }
 
 export function sessionStats(session: Session) {
-  const inn = countByStatus(session, 'in');
+  const inn = session.confirmedCount ?? countByStatus(session, 'in');
   return {
     in: inn,
     out: countByStatus(session, 'out'),

@@ -44,8 +44,12 @@ export default function YouScreen() {
         <Pressable
           accessibilityRole="button"
           onPress={async () => {
-            await store.signOut();
-            setFlash('');
+            try {
+              await store.signOut();
+              setFlash('');
+            } catch (error) {
+              setFlash(error instanceof Error ? error.message : 'Could not finish signing out.');
+            }
             router.replace('/');
           }}
         >
@@ -87,7 +91,7 @@ export default function YouScreen() {
               return;
             }
             try {
-              await store.saveProfile({ ...profile, name: trimmed, venmo, cashapp });
+              await store.saveProfile({ name: trimmed, venmo, cashapp });
               setFlash('Saved.');
               router.back();
             } catch (error) {

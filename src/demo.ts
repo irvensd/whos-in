@@ -25,6 +25,10 @@ export const demoPeople: { profile: Profile; note: string }[] = [
   },
 ];
 
+export function isDemoProfile(id: string): boolean {
+  return demoPeople.some((person) => person.profile.id === id);
+}
+
 const maya = demoPeople[0].profile;
 const jordan = demoPeople[1].profile;
 const robin = demoPeople[3].profile;

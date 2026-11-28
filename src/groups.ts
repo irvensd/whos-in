@@ -1,7 +1,8 @@
-import type { AppState, Group, GroupSummary, GroupVisibility, LocalState, Member, Profile, Session, SessionDraft, Settings } from './types';
+import type { AppState, Group, GroupSummary, GroupVisibility, LocalState, Member, Profile, RsvpStatus, Session, SessionDraft, Settings } from './types';
 import {
   applyRsvp,
   applySessionPatch,
+  countByStatus,
   createId,
   draftToSessionFields,
   formatSessionWhen,
@@ -15,34 +16,38 @@ import {
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export class GroupError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly status = 400) {
     super(message);
     this.name = 'GroupError';
   }
 }
 
-export type GroupAction =
-  | { type: 'create-session'; actorId: string; draft: SessionDraft }
-  | { type: 'update-session'; actorId: string; sessionId: string; draft: SessionDraft }
-  | { type: 'delete-session'; actorId: string; sessionId: string }
-  | { type: 'repeat-session'; actorId: string; sessionId: string }
-  | { type: 'rsvp'; actorId: string; sessionId: string; memberId: string; status: string }
-  | { type: 'toggle-paid'; actorId: string; sessionId: string; memberId: string }
-  | { type: 'add-guest'; actorId: string; name: string }
-  | { type: 'update-settings'; actorId: string; settings: Partial<Settings> }
-  | { type: 'update-self'; actorId: string; name: string; venmo?: string; cashapp?: string }
-  | { type: 'set-visibility'; actorId: string; visibility: GroupVisibility }
-  | { type: 'leave'; actorId: string }
-  | { type: 'set-delegate'; actorId: string; memberId: string };
+export type GroupDefaults = Pick<Settings, 'defaultVenue' | 'defaultTime' | 'defaultCourts' | 'venmo' | 'cashapp'>;
+
+export type GroupCommand =
+  | { type: 'create-session'; draft: SessionDraft }
+  | { type: 'update-session'; sessionId: string; draft: SessionDraft }
+  | { type: 'delete-session'; sessionId: string }
+  | { type: 'repeat-session'; sessionId: string }
+  | { type: 'rsvp'; sessionId: string; memberId: string; status: string }
+  | { type: 'toggle-paid'; sessionId: string; memberId: string }
+  | { type: 'add-guest'; name: string }
+  | { type: 'update-settings'; settings: Partial<GroupDefaults> }
+  | { type: 'update-self'; name: string; venmo?: string; cashapp?: string }
+  | { type: 'set-visibility'; visibility: GroupVisibility }
+  | { type: 'leave' }
+  | { type: 'set-delegate'; memberId: string };
+
+export type GroupAction = GroupCommand & { actorId: string };
 
 export function emptyLocal(): LocalState {
   return { version: 2, profile: null, groups: [], legacy: null, migrated: false };
 }
 
-export function createGroupCode(): string {
+export function createGroupCode(randomIndex = (limit: number) => Math.floor(Math.random() * limit)): string {
   let code = '';
   for (let i = 0; i < 6; i += 1) {
-    code += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
+    code += CODE_ALPHABET[randomIndex(CODE_ALPHABET.length)];
   }
   return code;
 }
@@ -52,7 +57,7 @@ export function normalizeCode(code: string): string {
 }
 
 export function isOrganizer(group: Group, memberId: string): boolean {
-  return group.members.some((member) => member.id === memberId && member.role === 'organizer');
+  return group.members.some((member) => member.id === memberId && member.role === 'organizer' && !member.guest);
 }
 
 export function creatorId(group: Group): string {
@@ -126,25 +131,35 @@ export function createGroup(input: {
   };
 }
 
-export function acceptNewGroup(existing: Group[], group: Group, actorId: string): Group {
-  const name = group.name.trim();
-  if (!name) throw new GroupError('Name the group.');
-  const owner = group.members.find((member) => member.id === actorId && member.role === 'organizer' && !member.guest);
-  if (!owner) throw new GroupError('Only the organizer can create a group.');
-  if (existing.some((item) => item.id === group.id)) throw new GroupError('That group already exists.');
-  const used = new Set(existing.map((item) => item.code));
-  let code = normalizeCode(group.code) || createGroupCode();
-  while (used.has(code)) code = createGroupCode();
-  const visibility = group.visibility === 'public' ? 'public' : 'private';
-  return { ...group, name, code, visibility, createdBy: actorId, venue: group.venue.trim() };
-}
-
 export function viewGroup(group: Group, memberId: string): Group {
-  if (group.visibility !== 'public' && !isMember(group, memberId)) {
-    throw new GroupError('This group is private.');
-  }
   if (isMember(group, memberId)) return group;
-  return { ...group, code: '' };
+  if (group.visibility !== 'public') throw new GroupError('This group is private.', 403);
+  return {
+    id: group.id,
+    name: group.name,
+    venue: group.venue,
+    visibility: 'public',
+    code: '',
+    members: [],
+    settings: { defaultVenue: group.venue, defaultTime: '', defaultCourts: 0, venmo: '', cashapp: '' },
+    sessions: group.sessions.map((session) => ({
+      id: session.id,
+      date: session.date,
+      time: session.time,
+      venue: session.venue,
+      courts: session.courts,
+      cap: session.cap,
+      totalCost: 0,
+      splitMode: 'even',
+      fixedPerPlayer: 0,
+      createdAt: session.createdAt,
+      rsvps: {},
+      paid: {},
+      inOrder: [],
+      waitlistOrder: [],
+      confirmedCount: countByStatus(session, 'in'),
+    })),
+  };
 }
 
 export function searchGroups(groups: Group[], query: string, memberId: string): GroupSummary[] {
@@ -162,7 +177,7 @@ export function searchGroups(groups: Group[], query: string, memberId: string): 
 
 export function leaveGroup(group: Group, actorId: string): Group {
   if (isCreator(group, actorId)) throw new GroupError('The person who created this group stays in it.');
-  if (!isMember(group, actorId)) throw new GroupError('You are not in this group.');
+  if (!isMember(group, actorId)) throw new GroupError('You are not in this group.', 403);
   return {
     ...group,
     members: group.members.filter((member) => member.id !== actorId),
@@ -172,7 +187,7 @@ export function leaveGroup(group: Group, actorId: string): Group {
 
 export function joinOpenGroup(group: Group, person: Profile): Group {
   if (group.visibility !== 'public' && !isMember(group, person.id)) {
-    throw new GroupError('This group is private.');
+    throw new GroupError('This group is private.', 403);
   }
   return joinGroup(group, person);
 }
@@ -250,10 +265,10 @@ export function applyGroupAction(group: Group, action: GroupAction): Group {
       return addGuest(group, action.actorId, action.name);
     case 'update-settings': {
       requireWeekRunner(group, action.actorId);
-      const settings = { ...group.settings, ...action.settings };
-      if ('venmo' in action.settings) settings.venmo = normalizeHandle(action.settings.venmo);
-      if ('cashapp' in action.settings) settings.cashapp = normalizeHandle(action.settings.cashapp);
-      return { ...group, settings };
+      if (typeof action.settings?.venmo === 'string' || typeof action.settings?.cashapp === 'string') {
+        requireCreator(group, action.actorId);
+      }
+      return { ...group, settings: applyGroupDefaults(group.settings, action.settings) };
     }
     case 'set-visibility':
       requireCreator(group, action.actorId);
@@ -280,26 +295,66 @@ export function applyGroupAction(group: Group, action: GroupAction): Group {
   }
 }
 
-export function groupFromLegacy(profile: Profile, legacy: AppState): { profile: Profile; group: Group } {
-  const match = legacy.players.find((player) => player.name.trim().toLowerCase() === profile.name.trim().toLowerCase());
+export function groupFromLegacy(profile: Profile, legacy: AppState): Group {
+  const players = legacy.players.filter((player) => typeof player?.id === 'string' && typeof player.name === 'string');
+  const match = players.find((player) => player.name.trim().toLowerCase() === profile.name.trim().toLowerCase());
   const owner: Profile = match
-    ? { id: match.id, name: profile.name.trim(), venmo: profile.venmo || match.venmo, cashapp: profile.cashapp || match.cashapp }
-    : { ...profile, name: profile.name.trim() };
+    ? { ...profile, venmo: profile.venmo || match.venmo, cashapp: profile.cashapp || match.cashapp }
+    : profile;
+  const memberIds = new Map<string, string>();
+  if (match) memberIds.set(match.id, profile.id);
+  const guests = players.filter((player) => player !== match && player.name.trim()).map((player) => {
+    const id = createId('p');
+    memberIds.set(player.id, id);
+    return { ...player, id };
+  });
+  const defaults = legacy.settings || {};
   const group = createGroup({
     name: 'Regular game',
-    venue: legacy.settings.defaultVenue,
+    venue: defaults.defaultVenue,
     owner,
-    sessions: legacy.sessions,
-    guests: legacy.players
-      .filter((player) => player.id !== owner.id)
-      .map((player) => ({ id: player.id, name: player.name, level: player.level, venmo: player.venmo, cashapp: player.cashapp })),
+    sessions: legacy.sessions.filter((session) => typeof session?.date === 'string' && typeof session.time === 'string').map((session) => importSession(session, memberIds)),
+    guests,
   });
-  group.settings = {
-    ...group.settings,
-    ...legacy.settings,
-    defaultVenue: legacy.settings.defaultVenue || group.venue,
+  group.settings = applyGroupDefaults(group.settings, defaults);
+  return group;
+}
+
+function applyGroupDefaults(current: Settings, change: Partial<GroupDefaults>): Settings {
+  if (!change) throw new GroupError('Group settings are required.');
+  const { defaultVenue, defaultTime, defaultCourts, venmo, cashapp } = change;
+  return {
+    ...current,
+    defaultVenue: typeof defaultVenue === 'string' ? defaultVenue : current.defaultVenue,
+    defaultTime: typeof defaultTime === 'string' ? defaultTime : current.defaultTime,
+    defaultCourts: typeof defaultCourts === 'number' ? defaultCourts : current.defaultCourts,
+    venmo: typeof venmo === 'string' ? normalizeHandle(venmo) : current.venmo,
+    cashapp: typeof cashapp === 'string' ? normalizeHandle(cashapp) : current.cashapp,
   };
-  return { profile: owner, group };
+}
+
+function importSession(session: Session, memberIds: Map<string, string>): Session {
+  const rsvps: Record<string, RsvpStatus> = {};
+  const paid: Record<string, boolean> = {};
+  const statuses = new Set(['in', 'out', 'maybe', 'waitlist']);
+  for (const [previous, memberId] of memberIds) {
+    const status = session.rsvps?.[previous];
+    if (statuses.has(status)) rsvps[memberId] = status;
+    if (session.paid?.[previous] === true) paid[memberId] = true;
+  }
+  const remapOrder = (order: string[]) => Array.isArray(order)
+    ? order.map((id) => memberIds.get(id)).filter((id): id is string => Boolean(id))
+    : [];
+  return {
+    id: createId('s'),
+    ...draftToSessionFields(session),
+    rsvps,
+    paid,
+    inOrder: remapOrder(session.inOrder),
+    waitlistOrder: remapOrder(session.waitlistOrder),
+    feeLocked: Number.isFinite(session.feeLocked) ? session.feeLocked : undefined,
+    createdAt: Number.isFinite(session.createdAt) ? session.createdAt : Date.now(),
+  };
 }
 
 export function groupShareText(group: Group): string {
@@ -368,7 +423,7 @@ function setRsvp(group: Group, action: Extract<GroupAction, { type: 'rsvp' }>): 
   const actor = requireMember(group, action.actorId);
   const target = group.members.find((member) => member.id === action.memberId);
   if (!target) throw new GroupError('That person is not in the group.');
-  if (actor.role !== 'organizer' && actor.id !== target.id) throw new GroupError('You can only change your own reply.');
+  if (actor.role !== 'organizer' && actor.id !== target.id) throw new GroupError('You can only change your own reply.', 403);
   return {
     ...group,
     sessions: group.sessions.map((session) =>
@@ -392,7 +447,7 @@ function addGuest(group: Group, actorId: string, rawName: string): Group {
 
 function requireMember(group: Group, actorId: string): Member {
   const member = group.members.find((item) => item.id === actorId);
-  if (!member || member.guest) throw new GroupError('Join this group first.');
+  if (!member || member.guest) throw new GroupError('Join this group first.', 403);
   return member;
 }
 
@@ -445,19 +500,19 @@ function toggleGuestPaid(group: Group, sessionId: string, memberId: string): Gro
 
 function requireWeekRunner(group: Group, actorId: string): Member {
   const member = requireMember(group, actorId);
-  if (!canRunWeek(group, actorId)) throw new GroupError('Only the host can do that this week.');
+  if (!canRunWeek(group, actorId)) throw new GroupError('Only the host can do that this week.', 403);
   return member;
 }
 
 function requireCreator(group: Group, actorId: string): Member {
   const member = requireMember(group, actorId);
-  if (!isCreator(group, actorId)) throw new GroupError('Only the person who created this group can change that.');
+  if (!isCreator(group, actorId)) throw new GroupError('Only the person who created this group can change that.', 403);
   return member;
 }
 
 function requireOrganizer(group: Group, actorId: string): Member {
   const member = requireMember(group, actorId);
-  if (member.role !== 'organizer') throw new GroupError('Only the organizer can do that.');
+  if (member.role !== 'organizer') throw new GroupError('Only the organizer can do that.', 403);
   return member;
 }
 

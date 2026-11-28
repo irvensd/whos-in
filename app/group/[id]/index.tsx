@@ -19,17 +19,19 @@ export default function GroupScreen() {
   const [blocked, setBlocked] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const profile = state.profile;
+  const profileId = profile?.id;
   const cached = state.groups.find((item) => item.id === id) || null;
   const group = cached || remote;
 
   useEffect(() => {
-    if (!profile || !id) return undefined;
+    if (!profileId || !id) return undefined;
+    const viewerId = profileId;
     let cancel = false;
     async function pull() {
       try {
         const next = await store.openGroup(String(id));
         if (cancel) return;
-        setRemote(next);
+        setRemote(isMember(next, viewerId) ? null : next);
         setBlocked(false);
       } catch {
         if (cancel) return;
@@ -47,7 +49,7 @@ export default function GroupScreen() {
       cancel = true;
       clearInterval(timer);
     };
-  }, [id, profile?.id, store]);
+  }, [id, profileId, store]);
 
   if (!profile) {
     return (

@@ -1,22 +1,32 @@
+import { createHash, randomInt } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { ensureDemoGroups } from '../src/demo';
-import { acceptNewGroup, applyGroupAction, findByCode, joinGroup, joinOpenGroup, searchGroups, viewGroup, GroupError, type GroupAction } from '../src/groups';
-import type { Group, Profile } from '../src/types';
+import { ensureDemoGroups, isDemoProfile } from '../src/demo';
+import { applyGroupAction, createGroup, createGroupCode, creatorId, findByCode, groupFromLegacy, isMember, joinGroup, joinOpenGroup, searchGroups, viewGroup, GroupError, type GroupCommand } from '../src/groups';
+import type { AccountSession, AppState, Group, Profile } from '../src/types';
 import { allowedReturnUrl, applyConfirmedCharge, quoteCardPay, stripeCheckout, type CardCheckout } from './checkout';
-import { ensureDemoAccounts, loginAccount, registerAccount, updateAccount, type Account } from './accounts';
+import { ensureDemoAccounts, loginAccount, registerAccount, toProfile, updateAccount, type Account } from './accounts';
+import { findSession, issueSession, type StoredAccountSession } from './sessions';
 
-type Db = { groups: Group[]; accounts: Account[] };
+type Db = { groups: Group[]; accounts: Account[]; authSessions: StoredAccountSession[] };
+type Api = {
+  db: Db;
+  enqueue: <T>(job: () => Promise<T>) => Promise<T>;
+  save: (changes: Partial<Db>) => Promise<void>;
+  cardCheckout: CardCheckout | null;
+  demoMode: boolean;
+};
 
 const defaultFile = path.join(process.cwd(), 'server', 'data.json');
 
-export async function startServer(options: { port?: number; file?: string; cardCheckout?: CardCheckout | null } = {}) {
+export async function startServer(options: { port?: number; file?: string; cardCheckout?: CardCheckout | null; demoMode?: boolean } = {}) {
   const file = options.file || defaultFile;
   await loadLocalEnv();
   const cardCheckout = options.cardCheckout === undefined ? stripeFromEnv() : options.cardCheckout;
+  const demoMode = options.demoMode ?? process.env.WHOS_IN_DEMO_MODE === '1';
   let queue = Promise.resolve();
-  const db = await load(file);
+  const db = await load(file, demoMode);
 
   function enqueue<T>(job: () => Promise<T>): Promise<T> {
     const run = queue.then(job, job);
@@ -27,12 +37,19 @@ export async function startServer(options: { port?: number; file?: string; cardC
     return run;
   }
 
+  async function save(changes: Partial<Db>) {
+    await persist(file, { ...db, ...changes });
+    Object.assign(db, changes);
+  }
+
+  const api: Api = { db, enqueue, save, cardCheckout, demoMode };
   const server = createServer(async (req, res) => {
     try {
-      await route(req, res, db, file, enqueue, cardCheckout);
+      await route(req, res, api);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Something went wrong.';
-      const status = error instanceof GroupError ? 400 : 500;
+      const status = error instanceof GroupError ? error.status : 500;
+      const message = error instanceof GroupError ? error.message : 'Something went wrong.';
+      if (status === 401) res.setHeader('www-authenticate', 'Bearer');
       send(res, status, { error: message });
     }
   });
@@ -48,14 +65,7 @@ export async function startServer(options: { port?: number; file?: string; cardC
   };
 }
 
-async function route(
-  req: IncomingMessage,
-  res: ServerResponse,
-  db: Db,
-  file: string,
-  enqueue: <T>(job: () => Promise<T>) => Promise<T>,
-  cardCheckout: CardCheckout | null,
-) {
+async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, save, cardCheckout, demoMode }: Api) {
   setCors(res);
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
@@ -66,7 +76,7 @@ async function route(
   const parts = url.pathname.split('/').filter(Boolean);
 
   if (req.method === 'GET' && url.pathname === '/health') {
-    send(res, 200, { ok: true });
+    send(res, 200, { ok: true, demoMode });
     return;
   }
 
@@ -75,143 +85,210 @@ async function route(
     return;
   }
 
-  if (req.method === 'GET' && url.pathname === '/groups') {
-    const memberId = url.searchParams.get('memberId') || '';
-    if (!memberId) throw new GroupError('Add your name first.');
-    const groups = db.groups.filter((group) => group.members.some((member) => member.id === memberId));
-    send(res, 200, { groups });
-    return;
-  }
-
-  if (req.method === 'GET' && parts[0] === 'groups' && parts[1] === 'search') {
-    const memberId = url.searchParams.get('memberId') || '';
-    if (!memberId) throw new GroupError('Add your name first.');
-    send(res, 200, { groups: searchGroups(db.groups, url.searchParams.get('q') || '', memberId) });
-    return;
-  }
-
-  if (req.method === 'GET' && parts[0] === 'groups' && parts.length === 2) {
-    const memberId = url.searchParams.get('memberId') || '';
-    if (!memberId) throw new GroupError('Add your name first.');
-    const group = db.groups.find((item) => item.id === decodeURIComponent(parts[1]));
-    if (!group) throw new GroupError('That group is gone.');
-    send(res, 200, { group: viewGroup(group, memberId) });
-    return;
+  async function startSession(profile: Profile, accounts = db.accounts): Promise<AccountSession> {
+    const now = Date.now();
+    const { token, session } = issueSession(profile.id, now);
+    const authSessions = [...db.authSessions.filter((item) => item.expiresAt > now), session];
+    await save({ accounts, authSessions });
+    return { profile, token, expiresAt: session.expiresAt };
   }
 
   if (req.method === 'POST' && url.pathname === '/accounts') {
-    const body = (await readBody(req)) as { name?: string; email?: string; password?: string };
-    const saved = await enqueue(async () => {
-      const result = registerAccount(db.accounts, { name: body.name || '', email: body.email || '', password: body.password || '' });
-      db.accounts = result.accounts;
-      await persist(file, db);
-      return result.profile;
+    const body = await readBody(req);
+    const session = await enqueue(async () => {
+      const { accounts, profile } = registerAccount(db.accounts, { name: string(body.name), email: string(body.email), password: string(body.password) });
+      return startSession(profile, accounts);
     });
-    send(res, 200, { profile: saved });
+    send(res, 200, session);
     return;
   }
 
   if (req.method === 'POST' && url.pathname === '/accounts/login') {
-    const body = (await readBody(req)) as { email?: string; password?: string };
-    const profile = loginAccount(db.accounts, body.email || '', body.password || '');
-    send(res, 200, { profile });
+    const body = await readBody(req);
+    const session = await enqueue(async () => {
+      const accounts = demoMode ? db.accounts : db.accounts.filter((account) => !isDemoProfile(account.id));
+      const profile = loginAccount(accounts, string(body.email), string(body.password));
+      return startSession(profile);
+    });
+    send(res, 200, session);
     return;
   }
 
-  if (req.method === 'POST' && url.pathname === '/accounts/profile') {
-    const body = (await readBody(req)) as { profile?: Profile };
-    if (!body.profile) throw new GroupError('Add your name first.');
+  function requireSession() {
+    const session = findSession(db.authSessions, req.headers.authorization);
+    const account = session && db.accounts.find((item) => item.id === session.accountId && (demoMode || !isDemoProfile(item.id)));
+    if (!session || !account) throw new GroupError('Sign in to continue.', 401);
+    return { session, account };
+  }
+
+  const { account: actor } = requireSession();
+  const actorId = actor.id;
+  const groupAvailable = (group: Group) => demoMode || !isDemoProfile(creatorId(group));
+  const myGroups = (groups: Group[]) => groups.filter((group) => groupAvailable(group) && isMember(group, actorId));
+
+  function getGroup(groupId: string): Group {
+    const group = db.groups.find((item) => item.id === groupId && groupAvailable(item));
+    if (!group) throw new GroupError('That group is gone.', 404);
+    return group;
+  }
+
+  function getMemberGroup(groupId: string): Group {
+    const group = getGroup(groupId);
+    if (!isMember(group, actorId)) throw new GroupError('Join this group first.', 403);
+    return group;
+  }
+
+  async function saveGroup(group: Group) {
+    await save({ groups: db.groups.map((item) => item.id === group.id ? group : item) });
+    return group;
+  }
+
+  async function addGroup(group: Group) {
+    let code: string;
+    do {
+      code = createGroupCode(randomInt);
+    } while (db.groups.some((item) => item.code === code));
+    const next = { ...group, code };
+    await save({ groups: [...db.groups, next] });
+    return next;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/accounts/session') {
+    send(res, 200, { profile: toProfile(actor) });
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/accounts/logout') {
     await enqueue(async () => {
-      db.accounts = updateAccount(db.accounts, body.profile as Profile);
-      await persist(file, db);
+      const { session } = requireSession();
+      await save({ authSessions: db.authSessions.filter((item) => item.tokenHash !== session.tokenHash) });
     });
     send(res, 200, { ok: true });
     return;
   }
 
-  if (req.method === 'POST' && url.pathname === '/groups') {
-    const body = (await readBody(req)) as { actorId?: string; group?: Group };
-    if (!body.actorId || !body.group) throw new GroupError('Name the group.');
-    const saved = await enqueue(async () => {
-      const accepted = acceptNewGroup(db.groups, body.group as Group, body.actorId as string);
-      db.groups.push(accepted);
-      await persist(file, db);
-      return accepted;
+  if (req.method === 'POST' && url.pathname === '/accounts/profile') {
+    const body = await readBody(req);
+    const updated = await enqueue(async () => {
+      const { account } = requireSession();
+      const next = updateAccount(account, { name: string(body.name), venmo: string(body.venmo), cashapp: string(body.cashapp) });
+      const groups = db.groups.map((group) => groupAvailable(group) && isMember(group, actorId)
+        ? applyGroupAction(group, { type: 'update-self', actorId, name: next.name, venmo: next.venmo, cashapp: next.cashapp })
+        : group,
+      );
+      await save({ accounts: db.accounts.map((item) => item.id === actorId ? next : item), groups });
+      return { profile: toProfile(next) };
     });
-    send(res, 200, { group: saved });
+    send(res, 200, updated);
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/groups') {
+    send(res, 200, { groups: myGroups(db.groups) });
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/groups/search') {
+    send(res, 200, { groups: searchGroups(db.groups.filter(groupAvailable), url.searchParams.get('q') || '', actorId) });
+    return;
+  }
+
+  if (req.method === 'GET' && parts[0] === 'groups' && parts.length === 2) {
+    send(res, 200, { group: viewGroup(getGroup(decodeURIComponent(parts[1])), actorId) });
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/groups') {
+    const body = await readBody(req);
+    const group = await enqueue(async () => {
+      const owner = toProfile(requireSession().account);
+      return addGroup(createGroup({ owner, name: string(body.name), venue: string(body.venue), visibility: body.visibility === 'public' ? 'public' : 'private' }));
+    });
+    send(res, 200, { group });
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/groups/import') {
+    const legacy = await readBody(req) as unknown as AppState;
+    if (legacy.version !== 1 || !Array.isArray(legacy.players) || !Array.isArray(legacy.sessions)) {
+      throw new GroupError('That saved roster could not be imported.');
+    }
+    const group = await enqueue(async () => {
+      const owner = toProfile(requireSession().account);
+      if (isDemoProfile(owner.id)) throw new GroupError('Use your own account to import a saved roster.', 403);
+      const id = `g_import_${createHash('sha256').update(JSON.stringify([owner.id, legacy])).digest('hex')}`;
+      const existing = db.groups.find((item) => item.id === id && creatorId(item) === owner.id);
+      return existing || addGroup({ ...groupFromLegacy(owner, legacy), id });
+    });
+    send(res, 200, { group });
     return;
   }
 
   if (req.method === 'POST' && url.pathname === '/groups/join') {
-    const body = (await readBody(req)) as { code?: string; groupId?: string; profile?: Profile };
-    if (!body.profile) throw new GroupError('Add your name first.');
-    const saved = await enqueue(async () => {
-      const current = body.groupId
-        ? db.groups.find((group) => group.id === body.groupId)
-        : findByCode(db.groups, body.code || '');
-      if (!current) throw new GroupError(body.groupId ? 'That group is gone.' : 'No group uses that code.');
-      const next = body.groupId ? joinOpenGroup(current, body.profile as Profile) : joinGroup(current, body.profile as Profile);
-      db.groups[db.groups.findIndex((group) => group.id === current.id)] = next;
-      await persist(file, db);
-      return next;
+    const body = await readBody(req);
+    const group = await enqueue(async () => {
+      const profile = toProfile(requireSession().account);
+      const groupId = string(body.groupId);
+      const next = groupId
+        ? joinOpenGroup(getGroup(groupId), profile)
+        : joinGroup(findByCode(db.groups.filter(groupAvailable), string(body.code)), profile);
+      return saveGroup(next);
     });
-    send(res, 200, { group: saved });
+    send(res, 200, { group });
     return;
   }
 
-  if (req.method === 'POST' && parts[0] === 'groups' && parts[2] === 'checkout' && parts.length === 3 && parts[1]) {
+  if (parts[0] === 'groups' && parts[1] && req.method === 'POST') {
     const groupId = decodeURIComponent(parts[1]);
-    const body = (await readBody(req)) as { actorId?: string; sessionId?: string; returnUrl?: string };
-    if (!body.actorId || !body.sessionId) throw new GroupError('Add your name first.');
-    if (!cardCheckout) throw new GroupError('Card payments are not connected yet.');
-    if (!body.returnUrl || !allowedReturnUrl(body.returnUrl)) throw new GroupError('That return page is not allowed.');
-    const group = db.groups.find((item) => item.id === groupId);
-    if (!group) throw new GroupError('That group is gone.');
-    const quote = quoteCardPay(group, body.actorId, body.sessionId);
-    const started = await cardCheckout.create({
-      amountCents: quote.charge.totalCents,
-      groupId,
-      sessionId: body.sessionId,
-      memberId: body.actorId,
-      description: quote.description,
-      successUrl: withQuery(body.returnUrl, 'checkout={CHECKOUT_SESSION_ID}'),
-      cancelUrl: withQuery(body.returnUrl, 'canceled=1'),
-    });
-    send(res, 200, { url: started.url, checkoutSessionId: started.id, totalCents: quote.charge.totalCents });
-    return;
-  }
+    if (parts[2] === 'checkout' && parts.length === 3) {
+      const body = await readBody(req);
+      requireSession();
+      const group = getMemberGroup(groupId);
+      const sessionId = string(body.sessionId);
+      const returnUrl = string(body.returnUrl);
+      if (!sessionId) throw new GroupError('Pick a day first.');
+      if (!cardCheckout) throw new GroupError('Card payments are not connected yet.');
+      if (!allowedReturnUrl(returnUrl)) throw new GroupError('That return page is not allowed.');
+      const quote = quoteCardPay(group, actorId, sessionId);
+      const started = await cardCheckout.create({
+        amountCents: quote.charge.totalCents,
+        groupId,
+        sessionId,
+        memberId: actorId,
+        description: quote.description,
+        successUrl: withQuery(returnUrl, 'checkout={CHECKOUT_SESSION_ID}'),
+        cancelUrl: withQuery(returnUrl, 'canceled=1'),
+      });
+      send(res, 200, { url: started.url, checkoutSessionId: started.id, totalCents: quote.charge.totalCents });
+      return;
+    }
 
-  if (req.method === 'POST' && parts[0] === 'groups' && parts[2] === 'checkout' && parts[3] === 'confirm' && parts[1]) {
-    const groupId = decodeURIComponent(parts[1]);
-    const body = (await readBody(req)) as { actorId?: string; sessionId?: string; checkoutSessionId?: string };
-    if (!body.actorId || !body.sessionId || !body.checkoutSessionId) throw new GroupError('The card has not gone through.');
-    if (!cardCheckout) throw new GroupError('Card payments are not connected yet.');
-    const retrieved = await cardCheckout.retrieve(body.checkoutSessionId);
-    const saved = await enqueue(async () => {
-      const index = db.groups.findIndex((group) => group.id === groupId);
-      if (index < 0) throw new GroupError('That group is gone.');
-      const next = applyConfirmedCharge(db.groups[index], body.actorId as string, body.sessionId as string, retrieved);
-      db.groups[index] = next;
-      await persist(file, db);
-      return next;
-    });
-    send(res, 200, { group: viewGroup(saved, body.actorId) });
-    return;
-  }
+    if (parts[2] === 'checkout' && parts[3] === 'confirm' && parts.length === 4) {
+      const body = await readBody(req);
+      requireSession();
+      getMemberGroup(groupId);
+      const sessionId = string(body.sessionId);
+      const checkoutSessionId = string(body.checkoutSessionId);
+      if (!sessionId || !checkoutSessionId) throw new GroupError('The card has not gone through.');
+      if (!cardCheckout) throw new GroupError('Card payments are not connected yet.');
+      const retrieved = await cardCheckout.retrieve(checkoutSessionId);
+      const group = await enqueue(async () => {
+        requireSession();
+        return saveGroup(applyConfirmedCharge(getMemberGroup(groupId), actorId, sessionId, retrieved));
+      });
+      send(res, 200, { group });
+      return;
+    }
 
-  if (req.method === 'POST' && parts[0] === 'groups' && parts[2] === 'actions' && parts[1]) {
-    const groupId = decodeURIComponent(parts[1]);
-    const action = (await readBody(req)) as GroupAction;
-    const saved = await enqueue(async () => {
-      const index = db.groups.findIndex((group) => group.id === groupId);
-      if (index < 0) throw new GroupError('That group is gone.');
-      const next = applyGroupAction(db.groups[index], action);
-      db.groups[index] = next;
-      await persist(file, db);
-      return next;
-    });
-    send(res, 200, { group: saved });
-    return;
+    if (parts[2] === 'actions' && parts.length === 3) {
+      const command = await readBody(req) as GroupCommand;
+      const group = await enqueue(async () => {
+        requireSession();
+        return saveGroup(applyGroupAction(getMemberGroup(groupId), { ...command, actorId }));
+      });
+      send(res, 200, { group: command.type === 'leave' ? null : group });
+      return;
+    }
   }
 
   send(res, 404, { error: 'Not found.' });
@@ -220,7 +297,8 @@ async function route(
 function setCors(res: ServerResponse) {
   res.setHeader('access-control-allow-origin', '*');
   res.setHeader('access-control-allow-methods', 'GET,POST,OPTIONS');
-  res.setHeader('access-control-allow-headers', 'content-type');
+  res.setHeader('access-control-allow-headers', 'authorization, content-type');
+  res.setHeader('cache-control', 'no-store');
 }
 
 function send(res: ServerResponse, status: number, body: unknown) {
@@ -229,7 +307,11 @@ function send(res: ServerResponse, status: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 
-function readBody(req: IncomingMessage): Promise<unknown> {
+function string(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     req.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
@@ -240,7 +322,9 @@ function readBody(req: IncomingMessage): Promise<unknown> {
         return;
       }
       try {
-        resolve(JSON.parse(raw));
+        const parsed: unknown = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
+        resolve(parsed as Record<string, unknown>);
       } catch {
         reject(new GroupError('That request was not valid.'));
       }
@@ -249,27 +333,25 @@ function readBody(req: IncomingMessage): Promise<unknown> {
   });
 }
 
-async function load(file: string): Promise<Db> {
-  let groups: Group[] = [];
-  let accounts: Account[] = [];
+async function load(file: string, demoMode: boolean): Promise<Db> {
+  let parsed: Partial<Db> = {};
   try {
-    const parsed = JSON.parse(await readFile(file, 'utf8')) as Partial<Db>;
-    groups = Array.isArray(parsed.groups) ? parsed.groups : [];
-    accounts = Array.isArray(parsed.accounts) ? parsed.accounts : [];
-  } catch {
-    groups = [];
-    accounts = [];
+    parsed = JSON.parse(await readFile(file, 'utf8')) as Partial<Db>;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
-  const seededGroups = ensureDemoGroups(groups);
-  const seededAccounts = ensureDemoAccounts(accounts);
-  if (seededGroups !== groups || seededAccounts !== accounts) await persist(file, { groups: seededGroups, accounts: seededAccounts });
-  return { groups: seededGroups, accounts: seededAccounts };
+  const groups = Array.isArray(parsed.groups) ? parsed.groups : [];
+  const accounts = Array.isArray(parsed.accounts) ? parsed.accounts : [];
+  const authSessions = Array.isArray(parsed.authSessions) ? parsed.authSessions : [];
+  const db = { groups: demoMode ? ensureDemoGroups(groups) : groups, accounts: demoMode ? ensureDemoAccounts(accounts) : accounts, authSessions };
+  if (db.groups !== groups || db.accounts !== accounts) await persist(file, db);
+  return db;
 }
 
 async function persist(file: string, db: Db) {
   await mkdir(path.dirname(file), { recursive: true });
   const temp = `${file}.tmp`;
-  await writeFile(temp, JSON.stringify(db));
+  await writeFile(temp, JSON.stringify(db), { mode: 0o600 });
   await rename(temp, file);
 }
 

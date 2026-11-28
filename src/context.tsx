@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { emptyLocal } from './groups';
+import { accountSessionStorage } from './session-storage';
 import { createStore, type Store } from './store';
 import { httpSync } from './sync-client';
 import { syncBaseUrl } from './sync';
@@ -11,6 +12,7 @@ type AppContextValue = {
   state: LocalState;
   ready: boolean;
   online: boolean;
+  demoMode: boolean;
   flash: string;
   setFlash: (value: string) => void;
   refresh: () => Promise<void>;
@@ -19,34 +21,45 @@ type AppContextValue = {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const store = useMemo(() => createStore(AsyncStorage, httpSync(syncBaseUrl())), []);
+  const store = useMemo(() => {
+    const server = syncBaseUrl();
+    return createStore(AsyncStorage, httpSync(server), accountSessionStorage(server));
+  }, []);
   const [state, setState] = useState<LocalState>(emptyLocal());
   const [ready, setReady] = useState(false);
   const [online, setOnline] = useState(true);
+  const [demoMode, setDemoMode] = useState(false);
   const [flash, setFlash] = useState('');
+  const profileId = state.profile?.id;
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     try {
       await store.refresh();
       setOnline(true);
     } catch {
       setOnline(false);
     }
-  }
+  }, [store]);
 
   useEffect(() => {
+    let stopped = false;
     const unsub = store.subscribe(setState);
     store.hydrate().then((next) => {
+      if (stopped) return;
       setState(next);
       setReady(true);
     });
+    store.demoAvailable().then((enabled) => {
+      if (!stopped) setDemoMode(enabled);
+    }).catch(() => undefined);
     return () => {
+      stopped = true;
       unsub();
     };
   }, [store]);
 
   useEffect(() => {
-    if (!ready || !state.profile) return undefined;
+    if (!ready || !profileId) return undefined;
     let stopped = false;
     async function pull() {
       try {
@@ -67,11 +80,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       clearTimeout(kick);
       clearInterval(timer);
     };
-  }, [ready, state.profile?.id, store]);
+  }, [ready, profileId, store]);
 
   const value = useMemo(
-    () => ({ store, state, ready, online, flash, setFlash, refresh }),
-    [store, state, ready, online, flash],
+    () => ({ store, state, ready, online, demoMode, flash, setFlash, refresh }),
+    [store, state, ready, online, demoMode, flash, refresh],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

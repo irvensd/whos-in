@@ -1,24 +1,26 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text } from 'react-native';
-import { Card, Field, Flash, Hint, Lede, Screen, textStyles } from '../src/components/ui';
+import { Button, Card, Field, Flash, Hint, Lede, Screen, textStyles } from '../src/components/ui';
 import { useApp } from '../src/context';
 import type { GroupSummary } from '../src/types';
 
 export default function SearchScreen() {
   const router = useRouter();
   const { store, state, flash, setFlash } = useApp();
+  const profileId = state.profile?.id;
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<GroupSummary[]>([]);
+  const [found, setFound] = useState<{ accountId: string; groups: GroupSummary[] }>();
+  const results = found?.accountId === profileId ? found?.groups ?? [] : [];
 
   useEffect(() => {
-    if (!state.profile) return undefined;
+    if (!profileId) return undefined;
     let cancel = false;
     store
       .search(query)
       .then((groups) => {
         if (!cancel) {
-          setResults(groups);
+          setFound({ accountId: profileId, groups });
           setFlash('');
         }
       })
@@ -28,7 +30,16 @@ export default function SearchScreen() {
     return () => {
       cancel = true;
     };
-  }, [query, store, state.profile?.id, setFlash]);
+  }, [query, store, profileId, setFlash]);
+
+  if (!profileId) {
+    return (
+      <Screen>
+        <Lede>Sign in to find groups.</Lede>
+        <Button label="Home" onPress={() => router.replace('/')} />
+      </Screen>
+    );
+  }
 
   return (
     <Screen>
