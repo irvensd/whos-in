@@ -20,6 +20,7 @@ import {
   upcomingSession,
   validateSessionDraft,
   venmoPayUrl,
+  waitlistPosition,
 } from './logic';
 import type { Player, Session } from './types';
 import { legacyPayments, parsePaymentAmount, playerPayment } from './payments';
@@ -118,6 +119,16 @@ describe('RSVP waitlist', () => {
     expect(current.rsvps.c).toBe('in');
     expect(current.rsvps.d).toBe('waitlist');
     expect(current.waitlistOrder).toEqual(['d']);
+    expect(current.waitlistPromotions).toEqual({ c: true });
+    expect(waitlistPosition(current, 'd')).toBe(1);
+  });
+
+  it('gives an existing queue the first available spot before admitting a new player', () => {
+    const waiting = session({ cap: 1, rsvps: { a: 'waitlist' }, waitlistOrder: ['a'] });
+    const joined = applyRsvp(waiting, 'b', 'in', { toggle: false });
+    expect(joined.rsvps).toEqual({ a: 'in', b: 'waitlist' });
+    expect(joined.waitlistPromotions).toEqual({ a: true });
+    expect(waitlistPosition(joined, 'b')).toBe(1);
   });
 
   it('keeps an explicit Waitlist tap even when a spot is open', () => {
@@ -152,6 +163,10 @@ describe('RSVP waitlist', () => {
     current = applySessionPatch(current, { cap: 2 });
     expect(current.rsvps.b).toBe('in');
     expect(sessionStats(current).waitlist).toBe(0);
+    expect(current.waitlistPromotions).toEqual({ b: true });
+    expect(applySessionPatch(current, { cap: 1 }).waitlistPromotions).toEqual({});
+    expect(applyRsvp(current, 'b', 'out').waitlistPromotions).toEqual({});
+    expect(current.waitlistPromotions).toEqual({ b: true });
   });
 });
 

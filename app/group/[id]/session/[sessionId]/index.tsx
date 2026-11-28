@@ -1,21 +1,22 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Button, Chip, Field, Flash, Hint, Lede, Row, Screen, Segment, textStyles, Title } from '../../../../../src/components/ui';
+import { ActivityIndicator, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
+import { Button, Chip, Field, Flash, Hint, Lede, Row, Screen, SectionLabel, Segment, textStyles, Title } from '../../../../../src/components/ui';
 import { useApp } from '../../../../../src/context';
 import { canRunWeek, isMember, isOrganizer, sessionShareText } from '../../../../../src/groups';
-import { formatSessionWhen, sessionStats } from '../../../../../src/logic';
+import { formatSessionWhen, sessionStats, waitlistIds } from '../../../../../src/logic';
 import { shareText } from '../../../../../src/share';
 import { colors } from '../../../../../src/theme';
-import type { Group, RsvpStatus } from '../../../../../src/types';
+import type { Group, Member, RsvpReply } from '../../../../../src/types';
 
-const choices: { value: 'in' | 'out' | 'maybe'; label: string; tone: 'in' | 'out' | 'maybe' }[] = [
+const choices = [
   { value: 'in', label: 'In', tone: 'in' },
   { value: 'out', label: 'Out', tone: 'out' },
   { value: 'maybe', label: 'Maybe', tone: 'maybe' },
-];
+] as const;
 
-function replyWord(status: string) {
+function replyWord(status: RsvpReply, position?: number) {
+  if (position !== undefined) return { label: `#${position}`, color: colors.waitInk };
   if (status === 'in') return { label: 'In', color: colors.in };
   if (status === 'out') return { label: 'Out', color: colors.faint };
   if (status === 'maybe') return { label: 'Maybe', color: colors.maybe };
@@ -31,6 +32,7 @@ export default function TallyScreen() {
   const [remote, setRemote] = useState<Group | null>(null);
   const [blocked, setBlocked] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [saving, setSaving] = useState(false);
   const profile = state.profile;
   const profileId = profile?.id;
   const cached = state.groups.find((item) => item.id === id) || null;
@@ -100,56 +102,66 @@ export default function TallyScreen() {
   const member = isMember(group, profile.id);
   const mine = session.rsvps?.[profile.id] || '';
   const dayFull = stats.open === 0;
+  const waitlist = waitlistIds(session);
+  const positions = new Map(waitlist.map((personId, index) => [personId, index + 1]));
+  const myPosition = positions.get(profile.id);
+  const promoted = mine === 'in' && session.waitlistPromotions?.[profile.id];
+  const waitlistAction = mine === 'waitlist' || (dayFull && mine !== 'in');
+  const attendanceMessage = promoted ? 'A spot opened. You’re in!' : myPosition ? `You’re #${myPosition} on the waitlist.` : '';
   const needle = query.trim().toLowerCase();
   const roster = group.members
-    .filter((person) => !needle || person.name.toLowerCase().includes(needle))
+    .filter((person) => !needle || person.name.toLowerCase().includes(needle));
+  const byId = new Map(roster.map((person) => [person.id, person]));
+  const waiting = waitlist.flatMap((personId) => byId.get(personId) ?? []);
+  const otherPlayers = roster
+    .filter((person) => !positions.has(person.id))
     .sort((a, b) => Number(b.id === profile.id) - Number(a.id === profile.id) || a.name.localeCompare(b.name));
+  const sections = [
+    { key: 'waitlist', title: `Waitlist · ${stats.waitlist}`, data: waiting },
+    { key: 'players', title: 'Players', data: otherPlayers },
+  ].filter((section) => section.data.length > 0);
 
-  async function reply(status: 'in' | 'out' | 'maybe') {
-    if (!group || !session || !profile) return;
-    try {
-      if (!member && status === 'out') {
-        setFlash('You stayed out.');
-        return;
-      }
-      if (status === 'in' && mine !== 'in' && stats.open === 0) {
-        setFlash('This day is full.');
-        return;
-      }
-      if (!member) await store.joinOpen(group.id);
-      const updated = await store.setRsvp(group.id, session.id, profile.id, status);
-      const next = updated.sessions.find((item) => item.id === session.id)?.rsvps?.[profile.id] || '';
-      if (status === 'in' && next !== 'in') setFlash('This day is full.');
-      else setFlash(status === 'in' ? 'Marked in.' : status === 'out' ? 'Marked out.' : 'Marked maybe.');
-    } catch (error) {
-      setFlash(error instanceof Error ? error.message : 'Could not save that.');
-    }
-  }
-
-  async function setPerson(personId: string, status: RsvpStatus) {
-    if (!group || !session) return;
+  async function reply(personId: string, choice: (typeof choices)[number]['value']) {
+    if (!group || !session || !profile || saving) return;
     const current = session.rsvps?.[personId] || '';
-    if (status === 'in' && current !== 'in' && stats.open === 0) {
-      setFlash('This day is full.');
+    const ownReply = personId === profile.id;
+    const status = current === choice || (current === 'waitlist' && choice === 'in') ? '' : choice;
+    if (!member && choice === 'out') {
+      setFlash('You stayed out.');
       return;
     }
+    setSaving(true);
     try {
-      const updated = await store.setRsvp(group.id, session.id, personId, status);
-      const next = updated.sessions.find((item) => item.id === session.id)?.rsvps?.[personId] || '';
-      setEditingId(null);
-      setFlash(status === 'in' && next !== 'in' ? 'This day is full.' : '');
+      if (!member) await store.joinOpen(group.id);
+      const updated = await store.setRsvp(group.id, session.id, personId, status, { toggle: false });
+      const nextSession = updated.sessions.find((item) => item.id === session.id);
+      const next = nextSession?.rsvps?.[personId] || '';
+      if (!ownReply) {
+        setEditingId(null);
+        setFlash('');
+      } else if (next === 'waitlist' || nextSession?.waitlistPromotions?.[personId]) {
+        setFlash('');
+      } else if (next) {
+        setFlash(`Marked ${next}.`);
+      } else {
+        setFlash(current === 'waitlist' ? 'Left the waitlist.' : 'Reply cleared.');
+      }
     } catch (error) {
       setFlash(error instanceof Error ? error.message : 'Could not save that reply.');
+    } finally {
+      setSaving(false);
     }
   }
 
   return (
     <Screen>
       <Stack.Screen options={{ title: session.venue || group.name }} />
-      <FlatList
+      <SectionList<Member, { title: string }>
         style={{ flex: 1 }}
-        data={roster}
+        sections={sections}
         keyExtractor={(person) => person.id}
+        stickySectionHeadersEnabled={false}
+        renderSectionHeader={({ section }) => <SectionLabel>{section.title}</SectionLabel>}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         showsHorizontalScrollIndicator={false}
@@ -160,17 +172,28 @@ export default function TallyScreen() {
               <Title>{formatSessionWhen(session)}</Title>
               <Lede>{[session.venue, `${stats.in} of ${stats.cap}`].filter(Boolean).join('  ·  ')}</Lede>
             </View>
-            <Row>
-              <Button
-                label="In"
-                variant={mine === 'in' ? 'accent' : 'primary'}
-                disabled={dayFull && mine !== 'in'}
-                onPress={() => reply('in')}
-              />
-              <Button label="Out" variant={mine === 'out' ? 'primary' : 'secondary'} onPress={() => reply('out')} />
-              <Button label="Maybe" variant={mine === 'maybe' ? 'primary' : 'secondary'} onPress={() => reply('maybe')} />
-            </Row>
-            {dayFull ? <Hint>This day is full.</Hint> : null}
+            <View>
+              <Row>
+                <Button
+                  label={mine === 'waitlist' ? 'Leave waitlist' : waitlistAction ? 'Join waitlist' : 'In'}
+                  variant={mine === 'in' ? 'accent' : mine === 'waitlist' ? 'secondary' : 'primary'}
+                  style={[styles.replyButton, waitlistAction && styles.waitlistButton]}
+                  disabled={saving}
+                  onPress={() => reply(profile.id, 'in')}
+                />
+                <Button label="Out" variant={mine === 'out' ? 'primary' : 'secondary'} style={styles.replyButton} disabled={saving} onPress={() => reply(profile.id, 'out')} />
+                <Button label="Maybe" variant={mine === 'maybe' ? 'primary' : 'secondary'} style={styles.replyButton} disabled={saving} onPress={() => reply(profile.id, 'maybe')} />
+              </Row>
+              <View role="status" accessibilityLiveRegion="polite">
+                {attendanceMessage ? (
+                  <View style={[styles.attendanceNotice, promoted && styles.confirmedNotice]}>
+                    <Text style={[textStyles.strong, { color: promoted ? colors.inInk : colors.waitInk }]}>{attendanceMessage}</Text>
+                    {myPosition ? <Hint>You’ll move in automatically when a spot opens.</Hint> : null}
+                  </View>
+                ) : null}
+              </View>
+            </View>
+            {dayFull && !attendanceMessage ? <Hint>This day is full.</Hint> : null}
             <Flash text={flash} />
             <View style={{ flexDirection: 'row', gap: 22 }}>
               <Pressable accessibilityRole="button" hitSlop={8} onPress={async () => setFlash(await shareText(sessionShareText(group, session)))}>
@@ -191,10 +214,15 @@ export default function TallyScreen() {
             {organizer ? <Hint>Tap a name to set their reply.</Hint> : null}
           </View>
         }
-        ListEmptyComponent={<Hint>{!member ? 'Join the group to see who’s playing.' : needle ? 'No one by that name.' : 'No one in this group yet.'}</Hint>}
+        ListEmptyComponent={
+          <View>
+            {!member && stats.waitlist > 0 ? <SectionLabel>{`Waitlist · ${stats.waitlist}`}</SectionLabel> : null}
+            <Hint>{!member ? 'Join the group to see the players and waitlist.' : needle ? 'No one by that name.' : 'No one in this group yet.'}</Hint>
+          </View>
+        }
         renderItem={({ item: person }) => {
           const status = session.rsvps?.[person.id] || '';
-          const word = replyWord(status);
+          const word = replyWord(status, positions.get(person.id));
           const yours = person.id === profile.id;
           const open = organizer && !yours && editingId === person.id;
           return (
@@ -211,16 +239,20 @@ export default function TallyScreen() {
               </Pressable>
               {open ? (
                 <Segment>
-                  {choices.map((choice) => (
-                    <Chip
-                      key={choice.value}
-                      label={choice.label}
-                      tone={choice.tone}
-                      on={status === choice.value}
-                      disabled={choice.value === 'in' && dayFull && status !== 'in'}
-                      onPress={() => setPerson(person.id, choice.value)}
-                    />
-                  ))}
+                  {choices.map((choice) => {
+                    const waiting = choice.value === 'in' && status === 'waitlist';
+                    const wouldWait = choice.value === 'in' && dayFull && status !== 'in';
+                    return (
+                      <Chip
+                        key={choice.value}
+                        label={waiting ? 'Remove from waitlist' : wouldWait ? 'Add to waitlist' : choice.label}
+                        tone={waiting || wouldWait ? 'wait' : choice.tone}
+                        on={status === choice.value || waiting}
+                        disabled={saving}
+                        onPress={() => reply(person.id, choice.value)}
+                      />
+                    );
+                  })}
                 </Segment>
               ) : null}
             </View>
@@ -230,3 +262,15 @@ export default function TallyScreen() {
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  replyButton: { paddingHorizontal: 8 },
+  waitlistButton: { flex: 2 },
+  attendanceNotice: {
+    marginTop: 10,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: colors.waitSoft,
+  },
+  confirmedNotice: { backgroundColor: colors.inSoft },
+});

@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { CardCheckout } from '../server/checkout';
 import { startServer } from '../server/index';
 import { applyGroupAction, createGroup } from './groups';
-import { emptyState, sessionStats } from './logic';
+import { emptyState, sessionStats, waitlistPosition } from './logic';
 import { httpSync, type SyncClient } from './sync-client';
 import type { AppState, SessionDraft } from './types';
 
@@ -181,6 +181,47 @@ describe('group server', () => {
       const joined = await sync.joinOpen(group.id, player.token);
       expect(joined.members.map((member) => member.id)).toEqual([host.profile.id, player.profile.id]);
       expect(joined.sessions[0].rsvps[host.profile.id]).toBe('in');
+    });
+  });
+
+  it('joins a full game once, advances in order, and syncs the spot confirmation', async () => {
+    await fixture(async (sync) => {
+      const host = await sync.signUp(alex);
+      const player = await sync.signUp(blair);
+      const group = await sync.createGroup({ name: 'League', venue: draft.venue, visibility: 'public' }, host.token);
+      const guestGroup = await sync.act(group.id, { type: 'add-guest', name: 'Casey' }, host.token);
+      const casey = guestGroup.members.find((member) => member.guest)!;
+      const { sessions: [game] } = await sync.act(group.id, { type: 'create-session', draft: { ...draft, cap: 1 } }, host.token);
+      const inReply = { type: 'rsvp', sessionId: game.id, status: 'in', toggle: false } as const;
+      await sync.act(group.id, { ...inReply, memberId: host.profile.id }, host.token);
+      await sync.act(group.id, { ...inReply, memberId: casey.id }, host.token);
+
+      const preview = (await sync.open(group.id, player.token)).sessions[0];
+      expect(sessionStats(preview)).toMatchObject({ in: 1, waitlist: 1, open: 0 });
+      expect(preview).toMatchObject({ rsvps: {}, waitlistOrder: [] });
+
+      await sync.joinOpen(group.id, player.token);
+      const playerReply = { ...inReply, memberId: player.profile.id };
+      await Promise.all([sync.act(group.id, playerReply, player.token), sync.act(group.id, playerReply, player.token)]);
+      let current = (await sync.open(group.id, player.token)).sessions[0];
+      expect(current.waitlistOrder).toEqual([casey.id, player.profile.id]);
+      expect(waitlistPosition(current, player.profile.id)).toBe(2);
+
+      await sync.act(group.id, { ...inReply, memberId: host.profile.id, status: 'out' }, host.token);
+      current = (await sync.open(group.id, player.token)).sessions[0];
+      expect(current.rsvps[casey.id]).toBe('in');
+      expect(waitlistPosition(current, player.profile.id)).toBe(1);
+
+      await sync.act(group.id, { type: 'update-session', sessionId: game.id, draft: { ...draft, cap: 2 } }, host.token);
+      await sync.act(group.id, playerReply, player.token);
+      current = (await sync.list(player.token))[0].sessions[0];
+      expect(current.rsvps[player.profile.id]).toBe('in');
+      expect(current.waitlistPromotions).toEqual({ [casey.id]: true, [player.profile.id]: true });
+      expect(current.waitlistOrder).toEqual([]);
+
+      const outsider = await sync.signUp({ ...blair, name: 'Drew', email: 'drew@example.com' });
+      const afterPromotion = (await sync.open(group.id, outsider.token)).sessions[0];
+      expect(afterPromotion.waitlistPromotions).toBeUndefined();
     });
   });
 

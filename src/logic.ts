@@ -3,6 +3,7 @@ import type {
   AppState,
   Player,
   RosterImport,
+  RsvpReply,
   Session,
   SessionDraft,
   Settings,
@@ -72,10 +73,13 @@ export function idsByStatus(session: Session, status: string): string[] {
 }
 
 export function waitlistIds(session: Session): string[] {
-  const set = new Set(idsByStatus(session, 'waitlist'));
-  const ordered = (session.waitlistOrder || []).filter((id) => set.has(id));
-  const rest = [...set].filter((id) => !ordered.includes(id));
-  return [...ordered, ...rest];
+  const waiting = new Set(idsByStatus(session, 'waitlist'));
+  const ordered = (session.waitlistOrder || []).filter((id) => waiting.delete(id));
+  return [...ordered, ...waiting];
+}
+
+export function waitlistPosition(session: Session, memberId: string): number | null {
+  return waitlistIds(session).indexOf(memberId) + 1 || null;
 }
 
 export function inOrderIds(session: Session): string[] {
@@ -100,7 +104,7 @@ export function sessionStats(session: Session) {
     in: inn,
     out: countByStatus(session, 'out'),
     maybe: countByStatus(session, 'maybe'),
-    waitlist: countByStatus(session, 'waitlist'),
+    waitlist: session.waitlistCount ?? countByStatus(session, 'waitlist'),
     open: openSpots(session),
     courtsNeeded: courtsNeeded(inn),
     plannedCourts: Number(session.courts) || 0,
@@ -114,10 +118,16 @@ function cloneSession(session: Session): Session {
     rsvps: { ...(session.rsvps || {}) },
     waitlistOrder: [...(session.waitlistOrder || [])],
     inOrder: [...(session.inOrder || [])],
+    ...(session.waitlistPromotions && { waitlistPromotions: { ...session.waitlistPromotions } }),
   };
 }
 
-function setStatus(next: Session, playerId: string, status: string) {
+function setStatus(next: Session, playerId: string, status: RsvpReply) {
+  if (status === 'in' && next.rsvps[playerId] === 'waitlist') {
+    (next.waitlistPromotions ??= {})[playerId] = true;
+  } else if (status !== 'in' && next.waitlistPromotions) {
+    delete next.waitlistPromotions[playerId];
+  }
   if (!status) {
     delete next.rsvps[playerId];
     next.inOrder = next.inOrder.filter((id) => id !== playerId);
@@ -125,7 +135,7 @@ function setStatus(next: Session, playerId: string, status: string) {
     return;
   }
 
-  next.rsvps[playerId] = status as Session['rsvps'][string];
+  next.rsvps[playerId] = status;
   if (status === 'in') {
     if (!next.inOrder.includes(playerId)) next.inOrder.push(playerId);
     next.waitlistOrder = next.waitlistOrder.filter((id) => id !== playerId);
@@ -153,8 +163,7 @@ function overflowIn(next: Session) {
     const order = inOrderIds(next);
     const last = order[order.length - 1];
     if (!last) break;
-    next.rsvps[last] = 'waitlist';
-    next.inOrder = next.inOrder.filter((id) => id !== last);
+    setStatus(next, last, 'waitlist');
     next.waitlistOrder = [last, ...next.waitlistOrder.filter((id) => id !== last)];
   }
 }
@@ -166,20 +175,17 @@ export function enforceCap(session: Session, options: { promote?: boolean } = {}
   return next;
 }
 
-export function applyRsvp(session: Session, playerId: string, requestedStatus: string): Session {
-  const next = cloneSession(session);
-  const prev = next.rsvps[playerId] || '';
-  let status = requestedStatus;
+export function applyRsvp(session: Session, playerId: string, requestedStatus: RsvpReply, { toggle = true } = {}): Session {
+  const prev = session.rsvps?.[playerId] || '';
+  if (!toggle && prev === requestedStatus) return session;
 
-  if (prev && prev === requestedStatus) {
-    setStatus(next, playerId, '');
-    if (prev === 'in') promoteWaitlist(next);
-    return next;
-  }
+  const next = cloneSession(session);
+  let status = prev === requestedStatus ? '' : requestedStatus;
 
   if (status === 'in') {
-    const currentIn = countByStatus(next, 'in') - (prev === 'in' ? 1 : 0);
-    if (currentIn >= (Number(next.cap) || 0)) {
+    promoteWaitlist(next);
+    if (next.rsvps[playerId] === 'in') return next;
+    if (countByStatus(next, 'in') >= (Number(next.cap) || 0)) {
       status = 'waitlist';
     }
   }

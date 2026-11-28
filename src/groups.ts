@@ -1,4 +1,4 @@
-import type { AppState, Group, GroupSummary, GroupVisibility, LocalState, ManualPaymentMethod, Member, PaymentRecord, Player, Profile, RsvpStatus, Session, SessionDraft, Settings } from './types';
+import type { AppState, Group, GroupSummary, GroupVisibility, LocalState, ManualPaymentMethod, Member, PaymentRecord, Player, Profile, RsvpReply, RsvpStatus, Session, SessionDraft, Settings } from './types';
 import { isManualPaymentMethod, legacyPayments, paymentRecords, playerPayment } from './payments';
 import {
   applyRsvp,
@@ -31,7 +31,7 @@ export type GroupCommand =
   | { type: 'update-session'; sessionId: string; draft: SessionDraft }
   | { type: 'delete-session'; sessionId: string }
   | { type: 'repeat-session'; sessionId: string }
-  | { type: 'rsvp'; sessionId: string; memberId: string; status: string }
+  | { type: 'rsvp'; sessionId: string; memberId: string; status: RsvpReply; toggle?: boolean }
   | { type: 'record-payment'; sessionId: string; memberId: string; method: ManualPaymentMethod; amountCents: number }
   | { type: 'void-payment'; sessionId: string; paymentId: string }
   | { type: 'add-guest'; name: string }
@@ -161,6 +161,7 @@ export function viewGroup(group: Group, memberId: string): Group {
       inOrder: [],
       waitlistOrder: [],
       confirmedCount: countByStatus(session, 'in'),
+      waitlistCount: countByStatus(session, 'waitlist'),
     })),
   };
 }
@@ -184,7 +185,7 @@ export function leaveGroup(group: Group, actorId: string): Group {
   return {
     ...group,
     members: group.members.filter((member) => member.id !== actorId),
-    sessions: group.sessions.map((session) => applyRsvp(session, actorId, session.rsvps?.[actorId] || '')),
+    sessions: group.sessions.map((session) => applyRsvp(session, actorId, '', { toggle: false })),
   };
 }
 
@@ -442,10 +443,13 @@ function setRsvp(group: Group, action: Extract<GroupAction, { type: 'rsvp' }>): 
   const target = group.members.find((member) => member.id === action.memberId);
   if (!target) throw new GroupError('That person is not in the group.');
   if (actor.role !== 'organizer' && actor.id !== target.id) throw new GroupError('You can only change your own reply.', 403);
+  if (!['', 'in', 'out', 'maybe', 'waitlist'].includes(action.status)) throw new GroupError('Choose a valid reply.');
+  const targetSession = group.sessions.find((session) => session.id === action.sessionId);
+  if (!targetSession) throw new GroupError('That day is not in this group.', 404);
   return {
     ...group,
     sessions: group.sessions.map((session) =>
-      session.id === action.sessionId ? applyRsvp(session, action.memberId, action.status) : session,
+      session === targetSession ? applyRsvp(session, action.memberId, action.status, { toggle: action.toggle !== false }) : session,
     ),
   };
 }
@@ -579,6 +583,10 @@ function movePlayerId(session: Session, from: string, to: string): Session {
   if (next.rsvps[from]) {
     next.rsvps[to] = next.rsvps[from];
     delete next.rsvps[from];
+  }
+  if (session.waitlistPromotions?.[from]) {
+    next.waitlistPromotions = { ...session.waitlistPromotions, [to]: true };
+    delete next.waitlistPromotions[from];
   }
   next.waitlistOrder = next.waitlistOrder.map((id) => (id === from ? to : id));
   next.inOrder = next.inOrder.map((id) => (id === from ? to : id));

@@ -3,7 +3,7 @@ import { applyGroupAction, emptyLocal, isMember, type GroupCommand, type GroupDe
 import { STORAGE_KEY, emptyState } from './logic';
 import { migrateGroupPayments } from './payments';
 import { SyncError, type SyncClient } from './sync-client';
-import type { AccountSession, AppState, Group, GroupVisibility, KeyValueStorage, LocalState, ManualPaymentMethod, Profile, ProfileUpdate, Session, SessionDraft } from './types';
+import type { AccountSession, AppState, Group, GroupVisibility, KeyValueStorage, LocalState, ManualPaymentMethod, Profile, ProfileUpdate, RsvpReply, Session, SessionDraft } from './types';
 
 export const LOCAL_KEY = 'whosin.local.v2';
 
@@ -248,8 +248,8 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
       const group = await act(groupId, { type: 'repeat-session', sessionId });
       return group.sessions.find((session) => !before.has(session.id)) || null;
     },
-    async setRsvp(groupId: string, sessionId: string, memberId: string, status: string) {
-      return act(groupId, { type: 'rsvp', sessionId, memberId, status });
+    async setRsvp(groupId: string, sessionId: string, memberId: string, status: RsvpReply, { toggle = true } = {}) {
+      return act(groupId, { type: 'rsvp', sessionId, memberId, status, toggle });
     },
     async beginPay(groupId: string, sessionId: string, returnUrl: string) {
       return withSession((token) => client.startCheckout(groupId, sessionId, returnUrl, token));

@@ -1,4 +1,5 @@
 export type RsvpStatus = 'in' | 'out' | 'maybe' | 'waitlist';
+export type RsvpReply = RsvpStatus | '';
 export type SplitMode = 'even' | 'fixed';
 export type ManualPaymentMethod = 'cash' | 'venmo' | 'cashapp' | 'other';
 
@@ -33,11 +34,14 @@ export type Session = {
   fixedPerPlayer: number;
   rsvps: Record<string, RsvpStatus>;
   waitlistOrder: string[];
+  /** Confirmed players who moved in from the waitlist. */
+  waitlistPromotions?: Record<string, true>;
   inOrder: string[];
   payments?: PaymentRecord[];
   /** Paid flags stored by older app versions. */
   paid?: Record<string, boolean>;
   confirmedCount?: number;
+  waitlistCount?: number;
   feeLocked?: number;
   createdAt: number;
 };

@@ -4,7 +4,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import { Button, Confirm, Field, Flash, Hint, Lede, Screen, SectionLabel, textStyles, Title } from '../../../src/components/ui';
 import { useApp } from '../../../src/context';
 import { canRunWeek, creatorId, groupShareText, isCreator, isMember, isOrganizer, sessionsByDay, weekDelegate } from '../../../src/groups';
-import { formatSessionWhen, sessionStats } from '../../../src/logic';
+import { formatSessionWhen, sessionStats, waitlistPosition } from '../../../src/logic';
 import { shareText } from '../../../src/share';
 import { colors } from '../../../src/theme';
 import type { Group } from '../../../src/types';
@@ -111,18 +111,24 @@ export default function GroupScreen() {
             days.map((session) => {
               const stats = sessionStats(session);
               const mine = session.rsvps?.[profile.id] || '';
+              const position = waitlistPosition(session, profile.id);
+              const when = formatSessionWhen(session);
               const reply =
-                mine === 'in' ? 'In' : mine === 'out' ? 'Out' : mine === 'maybe' ? 'Maybe' : mine === 'waitlist' || stats.open === 0 ? 'Day is full' : 'In or out';
+                position ? `Waitlist #${position}` :
+                mine === 'in' ? (session.waitlistPromotions?.[profile.id] ? 'Spot confirmed' : 'In') :
+                mine === 'out' ? 'Out' :
+                mine === 'maybe' ? 'Maybe' :
+                stats.open === 0 ? 'Day is full' : 'In or out';
               return (
                 <Pressable
                   key={session.id}
                   accessibilityRole="button"
-                  accessibilityLabel={`Open ${formatSessionWhen(session)}`}
+                  accessibilityLabel={`Open ${when}, ${reply}`}
                   onPress={() => router.push(`/group/${group.id}/session/${session.id}`)}
                   style={({ pressed }) => [styles.dayCard, mine === 'in' && styles.playing, pressed && styles.pressed]}
                 >
                   <View style={styles.cardTop}>
-                    <Text style={[textStyles.cardTitle, { flex: 1 }]}>{formatSessionWhen(session)}</Text>
+                    <Text style={[textStyles.cardTitle, { flex: 1 }]}>{when}</Text>
                     <Text style={styles.chevron}>›</Text>
                   </View>
                   <Hint>{[session.venue, `${stats.in} of ${stats.cap} in`, reply].filter(Boolean).join('  ·  ')}</Hint>

@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, Eyebrow, Field, Flash, Hero, Hint, Lede, Screen, SectionLabel, textStyles, Title } from '../src/components/ui';
 import { useApp } from '../src/context';
 import { DEMO_PASSWORD, demoEmail, demoPeople } from '../src/demo';
-import { formatSessionWhen, formatWeekday, sessionStats, todayISO } from '../src/logic';
+import { formatSessionWhen, formatWeekday, sessionStats, todayISO, waitlistPosition } from '../src/logic';
 import { colors } from '../src/theme';
 import type { Group, Profile, Session } from '../src/types';
 
@@ -74,7 +74,8 @@ export default function HomeScreen() {
   }
 
   const guide = demoMode ? demoPeople.find((person) => person.profile.id === profile.id)?.note : null;
-  const days = playingDays(state.groups, profile.id);
+  const days = replyDays(state.groups, profile.id, 'in');
+  const waiting = replyDays(state.groups, profile.id, 'waitlist');
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.canvas }} edges={['top']}>
@@ -129,11 +130,27 @@ export default function HomeScreen() {
                   group={group}
                   session={session}
                   lead={index === 0}
+                  status={session.waitlistPromotions?.[profile.id] ? 'Spot confirmed' : undefined}
                   onOpen={() => router.push(`/group/${group.id}/session/${session.id}`)}
                 />
               ))
             )}
           </View>
+          {waiting.length > 0 ? (
+            <View style={{ gap: 10 }}>
+              <SectionLabel>Waitlisted</SectionLabel>
+              {waiting.map(({ group, session }) => (
+                <DayCard
+                  key={session.id}
+                  group={group}
+                  session={session}
+                  lead={false}
+                  status={`Waitlist #${waitlistPosition(session, profile.id)}`}
+                  onOpen={() => router.push(`/group/${group.id}/session/${session.id}`)}
+                />
+              ))}
+            </View>
+          ) : null}
           <View style={{ gap: 10 }}>
             <SectionLabel>Groups</SectionLabel>
             {state.groups.length === 0 ? (
@@ -189,12 +206,12 @@ function nextSession(sessions: Session[]): Session | null {
   return future[0] || null;
 }
 
-function playingDays(groups: Group[], youId: string) {
+function replyDays(groups: Group[], youId: string, reply: 'in' | 'waitlist') {
   const today = todayISO();
   return groups
     .flatMap((group) =>
       group.sessions
-        .filter((session) => (session.date || '') >= today && session.rsvps?.[youId] === 'in')
+        .filter((session) => (session.date || '') >= today && session.rsvps?.[youId] === reply)
         .map((session) => ({ group, session })),
     )
     .sort((a, b) => byWhen(a.session, b.session));
@@ -204,20 +221,22 @@ function DayCard({
   group,
   session,
   lead,
+  status,
   onOpen,
 }: {
   group: Group;
   session: Session;
   lead: boolean;
+  status?: string;
   onOpen: () => void;
 }) {
   const stats = sessionStats(session);
   const when = formatSessionWhen(session);
-  const detail = [session.venue, `${stats.in} of ${stats.cap} in`].filter(Boolean).join('  ·  ');
+  const detail = [session.venue, `${stats.in} of ${stats.cap} in`, status].filter(Boolean).join('  ·  ');
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Open ${when}, ${group.name}`}
+      accessibilityLabel={[`Open ${when}`, group.name, status].filter(Boolean).join(', ')}
       onPress={onOpen}
       style={({ pressed }) => [lead ? null : styles.dayCard, pressed && styles.pressed]}
     >
