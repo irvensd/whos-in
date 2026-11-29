@@ -270,7 +270,7 @@ export default function TallyScreen() {
 const styles = StyleSheet.create({
   rosterControls: { gap: 6 },
   rosterFilters: { flexDirection: 'row', flexWrap: 'wrap', padding: 4, gap: 4, borderRadius: 14, backgroundColor: colors.wash },
-  rosterFilter: { flex: 0, minHeight: 44, paddingHorizontal: 12 },
+  rosterFilter: { flexBasis: 'auto', minHeight: 44, paddingHorizontal: 12 },
   attendanceNotice: {
     marginTop: 10,
     padding: 12,
