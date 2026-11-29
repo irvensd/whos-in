@@ -10,6 +10,7 @@ import { migrateGroupPayments } from '../src/payments';
 import { allowedReturnUrl, applyConfirmedCharge, quoteCardPay, stripeCheckout, type CardCheckout } from './checkout';
 import { ensureDemoAccounts, loginAccount, registerAccount, toProfile, updateAccount, type Account } from './accounts';
 import { findSession, issueSession, type StoredAccountSession } from './sessions';
+import { createWebHandler } from './web';
 
 type Db = { groups: Group[]; accounts: Account[]; authSessions: StoredAccountSession[] };
 type Api = {
@@ -22,8 +23,11 @@ type Api = {
 
 const defaultFile = path.join(process.cwd(), 'server', 'data.json');
 
-export async function startServer(options: { port?: number; file?: string; cardCheckout?: CardCheckout | null; demoMode?: boolean } = {}) {
+type ServerOptions = { port?: number; host?: string; file?: string; cardCheckout?: CardCheckout | null; demoMode?: boolean; webRoot?: string };
+
+export async function startServer(options: ServerOptions = {}) {
   const file = options.file || defaultFile;
+  const web = options.webRoot ? await createWebHandler(options.webRoot) : null;
   await loadLocalEnv();
   const cardCheckout = options.cardCheckout === undefined ? stripeFromEnv() : options.cardCheckout;
   const demoMode = options.demoMode ?? process.env.WHOS_IN_DEMO_MODE === '1';
@@ -47,7 +51,15 @@ export async function startServer(options: { port?: number; file?: string; cardC
   const api: Api = { db, enqueue, save, cardCheckout, demoMode };
   const server = createServer(async (req, res) => {
     try {
-      await route(req, res, api);
+      const url = new URL(req.url || '/', 'http://localhost');
+      if (web) {
+        if (url.pathname !== '/api' && !url.pathname.startsWith('/api/')) {
+          await web(req, res, url.pathname);
+          return;
+        }
+        url.pathname = url.pathname.slice('/api'.length) || '/';
+      }
+      await route(req, res, api, url);
     } catch (error) {
       const status = error instanceof GroupError ? error.status : 500;
       const message = error instanceof GroupError ? error.message : 'Something went wrong.';
@@ -56,8 +68,12 @@ export async function startServer(options: { port?: number; file?: string; cardC
     }
   });
 
-  await new Promise<void>((resolve) => {
-    server.listen(options.port ?? 8787, '0.0.0.0', () => resolve());
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(options.port ?? 8787, options.host ?? '0.0.0.0', () => {
+      server.off('error', reject);
+      resolve();
+    });
   });
   const address = server.address();
   const port = typeof address === 'object' && address ? address.port : options.port ?? 8787;
@@ -67,14 +83,13 @@ export async function startServer(options: { port?: number; file?: string; cardC
   };
 }
 
-async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, save, cardCheckout, demoMode }: Api) {
+async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, save, cardCheckout, demoMode }: Api, url: URL) {
   setCors(res);
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
     res.end();
     return;
   }
-  const url = new URL(req.url || '/', 'http://localhost');
   const parts = url.pathname.split('/').filter(Boolean);
 
   if (req.method === 'GET' && url.pathname === '/health') {

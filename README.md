@@ -38,6 +38,19 @@ Set `EXPO_PUBLIC_INVITE_WEB_URL` to the deployed Expo web app's HTTPS base URL w
 
 For local demo testing, add `WHOS_IN_DEMO_MODE=1` to `.env.local` before starting the group server. The app then shows the sample accounts. Each demo button signs in through the same session flow as a regular account.
 
+## Staging on two phones
+
+```bash
+npm run web:build
+npm run stage
+```
+
+Staging serves the production web build and its API on `http://127.0.0.1:8789`. It keeps accounts, groups, and payment records in the separate `server/staging-data/data.json` file across restarts. Demo sign-in and card checkout are disabled on this server.
+
+To test from cellular, point an HTTPS tunnel at `http://127.0.0.1:8789`. Open the HTTPS address on the organizer’s phone and share the game from there so the invite uses the same public address. If you host staging on a server, set `HOST=0.0.0.0` and point `WHOS_IN_DATA_FILE` to a file on a persistent volume. Run one server process per data file.
+
+For a native build using the same staging server, set `EXPO_PUBLIC_SYNC_URL` to the public HTTPS address ending in `/api` and `EXPO_PUBLIC_INVITE_WEB_URL` to the HTTPS address without `/api`.
+
 ## Test on your phone with Expo Go
 
 1. Install a build of **Expo Go** that supports SDK 58.

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { CardCheckout } from '../server/checkout';
@@ -37,6 +37,54 @@ async function fixture(run: (sync: SyncClient, file: string) => Promise<void>, o
 }
 
 describe('group server', () => {
+  it('serves direct web links and keeps the staging API data across restarts', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'whosin-web-'));
+    const webRoot = path.join(dir, 'web');
+    const assetDir = path.join(webRoot, '_expo', 'static');
+    const file = path.join(dir, 'storage', 'data.json');
+    const options = { webRoot, file, host: '127.0.0.1', port: 0, demoMode: false, cardCheckout: null };
+    const shell = '<!doctype html><div id="root"></div>';
+    let server: Awaited<ReturnType<typeof startServer>> | undefined;
+
+    try {
+      await mkdir(assetDir, { recursive: true });
+      await writeFile(path.join(webRoot, 'index.html'), shell);
+      await writeFile(path.join(assetDir, 'entry.js'), 'window.appLoaded = true;');
+      server = await startServer(options);
+      const origin = `http://127.0.0.1:${server.port}`;
+      const sync = httpSync(`${origin}/api`);
+      const host = await sync.signUp(alex);
+      const group = await sync.createGroup({ name: 'Staging league', venue: draft.venue, visibility: 'private' }, host.token);
+      const { sessions: [game] } = await sync.act(group.id, { type: 'create-session', draft }, host.token);
+
+      for (const pathname of [`/invite?code=${group.code}&sessionId=${game.id}`, `/group/${group.id}/session/${game.id}`]) {
+        const page = await fetch(`${origin}${pathname}`);
+        expect(page.status).toBe(200);
+        expect(page.headers.get('content-type')).toContain('text/html');
+        expect(await page.text()).toBe(shell);
+      }
+
+      const asset = await fetch(`${origin}/_expo/static/entry.js`);
+      expect(asset.headers.get('content-type')).toContain('text/javascript');
+      expect(await asset.text()).toBe('window.appLoaded = true;');
+      expect((await fetch(`${origin}/_expo/static/missing.js`)).status).toBe(404);
+      expect((await fetch(`${origin}/storage/data.json`)).status).toBe(404);
+      const missingApi = await fetch(`${origin}/api/missing`, { headers: { authorization: `Bearer ${host.token}` } });
+      expect(missingApi.status).toBe(404);
+      expect(await missingApi.json()).toEqual({ error: 'Not found.' });
+
+      await server.close();
+      server = undefined;
+      server = await startServer(options);
+      const restarted = httpSync(`http://127.0.0.1:${server.port}/api`);
+      await expect(restarted.sessionProfile(host.token)).resolves.toEqual(host.profile);
+      await expect(restarted.open(group.id, host.token)).resolves.toMatchObject({ sessions: [game] });
+    } finally {
+      await server?.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('rejects invalid schedule or fee inputs on create and edit without changing stored games', async () => {
     await fixture(async (sync) => {
       const host = await sync.signUp(alex);

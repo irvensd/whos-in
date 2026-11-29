@@ -3,11 +3,13 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import * as Linking from 'expo-linking';
 import * as Sharing from 'expo-sharing';
-import { Share } from 'react-native';
+import { Platform, Share } from 'react-native';
 import { webInviteUrl, type InviteTarget } from './invites';
 
 export function inviteHref(target: InviteTarget): string {
-  const baseUrl = process.env.EXPO_PUBLIC_INVITE_WEB_URL?.trim();
+  const baseUrl = Platform.OS === 'web' && typeof window !== 'undefined'
+    ? window.location.origin
+    : process.env.EXPO_PUBLIC_INVITE_WEB_URL?.trim();
   return (baseUrl && webInviteUrl(baseUrl, target)) || Linking.createURL('invite', { queryParams: target });
 }
 
