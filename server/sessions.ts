@@ -6,6 +6,7 @@ export type StoredAccountSession = {
   accountId: string;
   tokenHash: string;
   expiresAt: number;
+  pushToken?: string;
 };
 
 function digest(token: string): string {

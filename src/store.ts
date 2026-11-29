@@ -260,6 +260,12 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     async cardsConnected() {
       return client.cardsConnected();
     },
+    async notificationsEnabled() {
+      return withSession(client.notificationsEnabled);
+    },
+    async setNotificationToken(pushToken: string | null) {
+      return withSession((token) => client.setNotificationToken(pushToken, token));
+    },
     async finishPay(groupId: string, sessionId: string, checkoutSessionId: string) {
       return replaceGroup(await withSession((token) => client.confirmCheckout(groupId, sessionId, checkoutSessionId, token)));
     },

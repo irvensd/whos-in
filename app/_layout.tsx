@@ -2,6 +2,7 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { Platform } from 'react-native';
+import { OpenGameNotifications } from '../src/components/OpenGameNotifications';
 import { AppProvider } from '../src/context';
 import { colors } from '../src/theme';
 
@@ -22,6 +23,7 @@ export default function RootLayout() {
   return (
     <AppProvider>
       <HideScrollbars />
+      <OpenGameNotifications />
       <StatusBar style="dark" />
       <Stack
         screenOptions={{

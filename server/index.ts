@@ -9,29 +9,45 @@ import type { AccountSession, AppState, Group, Profile } from '../src/types';
 import { migrateGroupPayments } from '../src/payments';
 import { allowedReturnUrl, applyConfirmedCharge, quoteCardPay, stripeCheckout, type CardCheckout } from './checkout';
 import { ensureDemoAccounts, loginAccount, registerAccount, toProfile, updateAccount, type Account } from './accounts';
+import { deliverDuePushJobs, expoPushTransport, isExpoPushToken, queueGameAlerts, type PushJob, type PushTransport } from './push';
 import { findSession, issueSession, type StoredAccountSession } from './sessions';
 import { createWebHandler } from './web';
 
-type Db = { groups: Group[]; accounts: Account[]; authSessions: StoredAccountSession[] };
+type Db = { groups: Group[]; accounts: Account[]; authSessions: StoredAccountSession[]; pushJobs: PushJob[] };
 type Api = {
   db: Db;
   enqueue: <T>(job: () => Promise<T>) => Promise<T>;
   save: (changes: Partial<Db>) => Promise<void>;
+  pushEnabled: boolean;
+  flushNotifications: () => Promise<void>;
   cardCheckout: CardCheckout | null;
   demoMode: boolean;
 };
 
 const defaultFile = path.join(process.cwd(), 'server', 'data.json');
 
-type ServerOptions = { port?: number; host?: string; file?: string; cardCheckout?: CardCheckout | null; demoMode?: boolean; webRoot?: string };
+type ServerOptions = {
+  port?: number;
+  host?: string;
+  file?: string;
+  cardCheckout?: CardCheckout | null;
+  demoMode?: boolean;
+  webRoot?: string;
+  pushTransport?: PushTransport | null;
+};
 
 export async function startServer(options: ServerOptions = {}) {
   const file = options.file || defaultFile;
   const web = options.webRoot ? await createWebHandler(options.webRoot) : null;
   await loadLocalEnv();
   const cardCheckout = options.cardCheckout === undefined ? stripeFromEnv() : options.cardCheckout;
+  const push = options.pushTransport === undefined
+    ? expoPushTransport(process.env.WHOS_IN_EXPO_PUSH_ACCESS_TOKEN?.trim())
+    : options.pushTransport;
   const demoMode = options.demoMode ?? process.env.WHOS_IN_DEMO_MODE === '1';
   let queue = Promise.resolve();
+  let sending: Promise<void> | null = null;
+  let closing = false;
   const db = await load(file, demoMode);
 
   function enqueue<T>(job: () => Promise<T>): Promise<T> {
@@ -48,7 +64,31 @@ export async function startServer(options: ServerOptions = {}) {
     Object.assign(db, changes);
   }
 
-  const api: Api = { db, enqueue, save, cardCheckout, demoMode };
+  function flushNotifications() {
+    if (!push || closing || db.pushJobs.length === 0) return Promise.resolve();
+    sending ??= deliverDuePushJobs(db, push).then(async (deliveries) => {
+      if (!deliveries.length) return;
+      await enqueue(async () => {
+        const processed = new Map(deliveries.map((delivery) => [delivery.job.id, delivery]));
+        const unregistered = new Map(deliveries.filter((delivery) => delivery.unregistered)
+          .map(({ job }) => [job.sessionHash, job.token]));
+        const pushJobs = db.pushJobs.flatMap((job) => {
+          const delivery = processed.get(job.id);
+          if (!delivery) return [job];
+          return delivery.next ? [delivery.next] : [];
+        });
+        const authSessions = db.authSessions.map((item) =>
+          item.pushToken && unregistered.get(item.tokenHash) === item.pushToken ? { ...item, pushToken: undefined } : item,
+        );
+        await save({ pushJobs, authSessions });
+      });
+    }).catch(() => {
+      console.error('Could not save game notification delivery state.');
+    }).finally(() => { sending = null; });
+    return sending;
+  }
+
+  const api: Api = { db, enqueue, save, cardCheckout, demoMode, pushEnabled: Boolean(push), flushNotifications };
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://localhost');
@@ -77,13 +117,21 @@ export async function startServer(options: ServerOptions = {}) {
   });
   const address = server.address();
   const port = typeof address === 'object' && address ? address.port : options.port ?? 8787;
+  const timer = push ? setInterval(() => { void flushNotifications(); }, 2_000) : null;
+  void flushNotifications();
   return {
     port,
-    close: () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+    flushNotifications,
+    async close() {
+      closing = true;
+      if (timer) clearInterval(timer);
+      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+      await sending;
+    },
   };
 }
 
-async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, save, cardCheckout, demoMode }: Api, url: URL) {
+async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, save, cardCheckout, demoMode, pushEnabled, flushNotifications }: Api, url: URL) {
   setCors(res);
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
@@ -156,7 +204,13 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
   }
 
   async function saveGroup(group: Group) {
-    await save({ groups: db.groups.map((item) => item.id === group.id ? group : item) });
+    const previous = db.groups.find((item) => item.id === group.id);
+    const alerts = pushEnabled ? queueGameAlerts(previous, group, db.authSessions, actorId) : [];
+    await save({
+      groups: db.groups.map((item) => item.id === group.id ? group : item),
+      ...(alerts.length ? { pushJobs: [...db.pushJobs, ...alerts] } : {}),
+    });
+    if (alerts.length) void flushNotifications();
     return group;
   }
 
@@ -173,6 +227,28 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
   if (req.method === 'GET' && url.pathname === '/accounts/session') {
     send(res, 200, { profile: toProfile(actor) });
     return;
+  }
+
+  if (url.pathname === '/accounts/notifications') {
+    if (req.method === 'GET') {
+      send(res, 200, { enabled: pushEnabled && Boolean(requireSession().session.pushToken) });
+      return;
+    }
+    if (req.method === 'POST') {
+      const { token } = await readBody(req);
+      if (token !== null && !isExpoPushToken(token)) throw new GroupError('This phone did not provide a valid notification token.');
+      if (token && !pushEnabled) throw new GroupError('Game notifications are unavailable on this server.', 503);
+      await enqueue(async () => {
+        const { session } = requireSession();
+        const authSessions = db.authSessions.map((item) => {
+          if (item.tokenHash === session.tokenHash) return { ...item, pushToken: token ?? undefined };
+          return token && item.pushToken === token ? { ...item, pushToken: undefined } : item;
+        });
+        await save({ authSessions });
+      });
+      send(res, 200, { enabled: Boolean(token) });
+      return;
+    }
   }
 
   if (req.method === 'POST' && url.pathname === '/accounts/logout') {
@@ -364,7 +440,12 @@ async function load(file: string, demoMode: boolean): Promise<Db> {
   const accounts = Array.isArray(parsed.accounts) ? parsed.accounts : [];
   const authSessions = Array.isArray(parsed.authSessions) ? parsed.authSessions : [];
   const migratedGroups = groups.map(migrateGroupPayments);
-  const db = { groups: demoMode ? ensureDemoGroups(migratedGroups) : migratedGroups, accounts: demoMode ? ensureDemoAccounts(accounts) : accounts, authSessions };
+  const pushJobs = Array.isArray(parsed.pushJobs) ? parsed.pushJobs : [];
+  const db = {
+    groups: demoMode ? ensureDemoGroups(migratedGroups) : migratedGroups,
+    accounts: demoMode ? ensureDemoAccounts(accounts) : accounts,
+    authSessions, pushJobs,
+  };
   if (db.groups !== migratedGroups || migratedGroups.some((group, index) => group !== groups[index]) || db.accounts !== accounts) await persist(file, db);
   return db;
 }

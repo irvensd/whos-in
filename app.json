@@ -38,10 +38,22 @@
           "resizeMode": "contain"
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "defaultChannel": "game-updates"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "a181937e-8ef2-47e7-8f52-4a67178aa2c3"
+      }
+    },
+    "owner": "irvensd"
   }
 }

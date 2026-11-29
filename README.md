@@ -69,6 +69,14 @@ On the same network, `npx expo start` is enough. The Expo tunnel serves the app 
 
 Nothing is published. The app is only served from the computer while `expo start` is running.
 
+## Phone notifications
+
+On a signed iOS or Android build, turn on alerts under **You → Notifications**. Alerts go to the phones of signed-in players who opt in. A promotion alert opens the game that now has a spot. Time and venue alerts go to players who are in, waitlisted, or marked maybe.
+
+Use a device build of the linked Expo project to test these alerts. Configure [Android FCM V1](https://docs.expo.dev/push-notifications/fcm-credentials/) or [iOS APNs](https://docs.expo.dev/push-notifications/push-notifications-setup/#get-credentials-for-development-builds) before building, and set the build’s sync URL to the same server used by the group. Expo Go and web continue to show game updates on-screen.
+
+If enhanced push security is enabled in Expo, set `WHOS_IN_EXPO_PUSH_ACCESS_TOKEN` on the server. Keep that token server-side.
+
 ## Later store build
 
 `app.json` has the iOS bundle id `app.whosin.pickleball` and the Android package `app.whosin.pickleball`. `eas.json` has development, preview, and production profiles. Do not submit yet. When you are ready:

@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { CardCheckout } from '../server/checkout';
 import { startServer } from '../server/index';
+import type { PushJob, PushTransport } from '../server/push';
 import { applyGroupAction, createGroup } from './groups';
 import { emptyState, sessionStats, waitlistPosition } from './logic';
+import { gameAlertRouteParams } from './notification-data';
 import { httpSync, type SyncClient } from './sync-client';
 import type { AppState, SessionDraft } from './types';
 
@@ -21,13 +23,16 @@ const draft: SessionDraft = {
   fixedPerPlayer: '',
 };
 
-async function fixture(run: (sync: SyncClient, file: string) => Promise<void>, options: Parameters<typeof startServer>[0] = {}) {
+async function fixture(
+  run: (sync: SyncClient, file: string, server: Awaited<ReturnType<typeof startServer>>) => Promise<void>,
+  options: Parameters<typeof startServer>[0] = {},
+) {
   const dir = await mkdtemp(path.join(tmpdir(), 'whosin-'));
   const file = path.join(dir, 'data.json');
   try {
-    const server = await startServer({ demoMode: false, cardCheckout: null, ...options, port: 0, file });
+    const server = await startServer({ demoMode: false, cardCheckout: null, pushTransport: null, ...options, port: 0, file });
     try {
-      await run(httpSync('http://127.0.0.1:' + server.port), file);
+      await run(httpSync('http://127.0.0.1:' + server.port), file, server);
     } finally {
       await server.close();
     }
@@ -37,6 +42,143 @@ async function fixture(run: (sync: SyncClient, file: string) => Promise<void>, o
 }
 
 describe('group server', () => {
+  it('sends game alerts only to eligible signed-in devices after a promotion or schedule change', async () => {
+    const sent: Parameters<PushTransport['send']>[0][] = [];
+    const pushTransport: PushTransport = {
+      async send(message) {
+        sent.push(message);
+        return { status: 'ok', id: 'ticket-' + sent.length };
+      },
+      async receipt() {
+        return undefined;
+      },
+    };
+    await fixture(async (sync, _file, server) => {
+      const host = await sync.signUp(alex);
+      const player = await sync.signUp(blair);
+      const playerTablet = await sync.signIn(blair.email, blair.password);
+      const maybe = await sync.signUp({ ...blair, name: 'Casey', email: 'casey@example.com' });
+      const outsider = await sync.signUp({ ...blair, name: 'Drew', email: 'drew@example.com' });
+      const playerPhone = 'ExpoPushToken[blair-phone]';
+      const tablet = 'ExpoPushToken[blair-tablet]';
+      const maybePhone = 'ExponentPushToken[casey-phone]';
+      await expect(sync.setNotificationToken(playerPhone, '')).rejects.toMatchObject({ status: 401 });
+      await expect(sync.setNotificationToken('invalid-token', player.token)).rejects.toMatchObject({ status: 400 });
+      await expect(sync.notificationsEnabled(player.token)).resolves.toBe(false);
+      await sync.setNotificationToken(playerPhone, player.token);
+      await sync.setNotificationToken(tablet, playerTablet.token);
+      await sync.setNotificationToken(maybePhone, maybe.token);
+      await sync.setNotificationToken('ExpoPushToken[outsider-phone]', outsider.token);
+      await sync.setNotificationToken('ExpoPushToken[host-phone]', host.token);
+
+      const group = await sync.createGroup({ name: 'Private league', venue: draft.venue, visibility: 'private' }, host.token);
+      await sync.join(group.code, player.token);
+      await sync.join(group.code, maybe.token);
+      const upcoming = { ...draft, date: '2099-10-24', cap: 1 };
+      const { sessions: [game] } = await sync.act(group.id, { type: 'create-session', draft: upcoming }, host.token);
+      const rsvp = { type: 'rsvp', sessionId: game.id, toggle: false } as const;
+      await sync.act(group.id, { ...rsvp, memberId: host.profile.id, status: 'in' }, host.token);
+      await sync.act(group.id, { ...rsvp, memberId: player.profile.id, status: 'in' }, player.token);
+      await sync.act(group.id, { ...rsvp, memberId: maybe.profile.id, status: 'maybe' }, maybe.token);
+      await server.flushNotifications();
+      expect(sent).toEqual([]);
+
+      const hostOut = { ...rsvp, memberId: host.profile.id, status: 'out' } as const;
+      await sync.act(group.id, hostOut, host.token);
+      await sync.act(group.id, hostOut, host.token);
+      await server.flushNotifications();
+      expect(sent.map(({ to, title }) => [to, title])).toEqual([[playerPhone, 'You’re in!'], [tablet, 'You’re in!']]);
+      expect(gameAlertRouteParams(sent[0].data)).toEqual({ id: group.id, sessionId: game.id });
+
+      await expect(sync.setNotificationToken(null, playerTablet.token)).resolves.toBe(false);
+      await sync.act(group.id, { type: 'update-session', sessionId: game.id, draft: { ...upcoming, time: '10:00' } }, host.token);
+      await server.flushNotifications();
+      expect(sent.slice(2).map(({ to, title }) => [to, title]))
+        .toEqual([[playerPhone, 'Game time changed'], [maybePhone, 'Game time changed']]);
+
+      await sync.act(group.id, { ...rsvp, memberId: maybe.profile.id, status: 'in' }, maybe.token);
+      await sync.act(group.id, {
+        type: 'update-session', sessionId: game.id, draft: { ...upcoming, cap: 2, time: '11:00', venue: 'New courts' },
+      }, host.token);
+      await server.flushNotifications();
+      expect(sent.slice(4).map(({ to, title }) => [to, title]))
+        .toEqual([[playerPhone, 'Game time and venue changed'], [maybePhone, 'You’re in!']]);
+
+      await sync.signOut(maybe.token);
+      await sync.act(group.id, {
+        type: 'update-session', sessionId: game.id, draft: { ...upcoming, cap: 2, time: '11:00', venue: 'Final courts' },
+      }, host.token);
+      await server.flushNotifications();
+      expect(sent.slice(6).map(({ to, title }) => [to, title])).toEqual([[playerPhone, 'Game venue changed']]);
+      expect((await sync.open(group.id, host.token)).sessions[0]).not.toHaveProperty('pushToken');
+    }, { pushTransport });
+  });
+
+  it('retries a persisted alert across a restart and removes devices rejected by the push provider', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'whosin-push-'));
+    const file = path.join(dir, 'data.json');
+    const sendIds: string[] = [];
+    let unavailable = true;
+    const pushTransport: PushTransport = {
+      async send(message) {
+        sendIds.push(message.collapseId);
+        if (unavailable) throw new Error('Push service unavailable');
+        return { status: 'ok', id: 'ticket-1' };
+      },
+      async receipt(id) {
+        expect(id).toBe('ticket-1');
+        return { status: 'error', details: { error: 'DeviceNotRegistered' } };
+      },
+    };
+    const options = { port: 0, file, demoMode: false, cardCheckout: null, pushTransport };
+    let server: Awaited<ReturnType<typeof startServer>> | undefined;
+    const loadQueue = async () => JSON.parse(await readFile(file, 'utf8')) as { pushJobs: PushJob[] };
+
+    async function restartWithJobDue() {
+      await server?.close();
+      server = undefined;
+      const db = await loadQueue();
+      db.pushJobs[0].nextAttemptAt = 0;
+      await writeFile(file, JSON.stringify(db));
+      server = await startServer(options);
+      await server.flushNotifications();
+      return httpSync('http://127.0.0.1:' + server.port);
+    }
+
+    try {
+      server = await startServer(options);
+      const sync = httpSync('http://127.0.0.1:' + server.port);
+      const host = await sync.signUp(alex);
+      const player = await sync.signUp(blair);
+      const group = await sync.createGroup({ name: 'League', venue: draft.venue, visibility: 'private' }, host.token);
+      await sync.join(group.code, player.token);
+      await sync.setNotificationToken('ExpoPushToken[retry-phone]', player.token);
+      const { sessions: [game] } = await sync.act(group.id, {
+        type: 'create-session', draft: { ...draft, date: '2099-10-24', cap: 1 },
+      }, host.token);
+      const rsvp = { type: 'rsvp', sessionId: game.id, toggle: false } as const;
+      await sync.act(group.id, { ...rsvp, memberId: host.profile.id, status: 'in' }, host.token);
+      await sync.act(group.id, { ...rsvp, memberId: player.profile.id, status: 'in' }, player.token);
+      await sync.act(group.id, { ...rsvp, memberId: host.profile.id, status: 'out' }, host.token);
+      await server.flushNotifications();
+      const [queued] = (await loadQueue()).pushJobs;
+      expect(queued).toMatchObject({ accountId: player.profile.id, gameId: game.id, attempts: 1 });
+
+      unavailable = false;
+      await restartWithJobDue();
+      expect(sendIds).toEqual([queued.id, queued.id]);
+      expect((await loadQueue()).pushJobs[0]).toMatchObject({ id: queued.id, receiptId: 'ticket-1' });
+
+      const restarted = await restartWithJobDue();
+      await expect(restarted.notificationsEnabled(player.token)).resolves.toBe(false);
+      expect((await loadQueue()).pushJobs).toEqual([]);
+      expect(sendIds).toEqual([queued.id, queued.id]);
+    } finally {
+      await server?.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('serves direct web links and keeps the staging API data across restarts', async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'whosin-web-'));
     const webRoot = path.join(dir, 'web');

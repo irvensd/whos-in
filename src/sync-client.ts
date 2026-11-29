@@ -33,6 +33,8 @@ export type SyncClient = {
   signIn(email: string, password: string): Promise<AccountSession>;
   signOut(token: string): Promise<void>;
   sessionProfile(token: string): Promise<Profile>;
+  notificationsEnabled(token: string): Promise<boolean>;
+  setNotificationToken(pushToken: string | null, token: string): Promise<boolean>;
   saveAccount(profile: ProfileUpdate, token: string): Promise<Profile>;
   demoAvailable(): Promise<boolean>;
   cardsConnected(): Promise<boolean>;
@@ -139,6 +141,17 @@ export function httpSync(baseUrl: string): SyncClient {
     async sessionProfile(token) {
       const body = await request<{ profile: Profile }>('/accounts/session', token);
       return body.profile;
+    },
+    async notificationsEnabled(token) {
+      const body = await request<{ enabled: boolean }>('/accounts/notifications', token);
+      return body.enabled;
+    },
+    async setNotificationToken(pushToken, token) {
+      const body = await request<{ enabled: boolean }>('/accounts/notifications', token, {
+        method: 'POST',
+        body: JSON.stringify({ token: pushToken }),
+      });
+      return body.enabled;
     },
     async saveAccount(profile, token) {
       const { name, venmo, cashapp } = profile;

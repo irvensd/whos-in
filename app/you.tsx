@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text } from 'react-native';
+import { GameNotificationSettings } from '../src/components/GameNotificationSettings';
 import { Button, Field, Flash, Lede, Screen, textStyles } from '../src/components/ui';
 import { useApp } from '../src/context';
 import { colors } from '../src/theme';
@@ -99,6 +100,7 @@ export default function YouScreen() {
             }
           }}
         />
+        <GameNotificationSettings />
       </ScrollView>
     </Screen>
   );
