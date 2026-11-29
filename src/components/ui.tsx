@@ -94,7 +94,7 @@ export function Button({
 }: {
   label: string;
   onPress: () => void;
-  variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'accent';
+  variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'accent' | 'outline-on-dark';
   disabled?: boolean;
   accessibilityState?: AccessibilityState;
   style?: StyleProp<ViewStyle>;
@@ -112,6 +112,7 @@ export function Button({
         variant === 'ghost' && styles.btnGhost,
         variant === 'danger' && styles.btnDanger,
         variant === 'accent' && styles.btnAccent,
+        variant === 'outline-on-dark' && styles.btnOutlineOnDark,
         disabled && styles.btnDisabled,
         pressed && !disabled && styles.btnPressed,
         style,
@@ -125,6 +126,7 @@ export function Button({
           variant === 'ghost' && styles.btnGhostLabel,
           variant === 'danger' && styles.btnDangerLabel,
           variant === 'accent' && styles.btnAccentLabel,
+          variant === 'outline-on-dark' && styles.btnOutlineOnDarkLabel,
         ]}
       >
         {label}
@@ -496,6 +498,7 @@ const styles = StyleSheet.create({
   },
   btnDanger: { backgroundColor: colors.outSoft },
   btnAccent: { backgroundColor: colors.lime },
+  btnOutlineOnDark: { backgroundColor: colors.courtSoft, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)' },
   btnDisabled: { opacity: 0.4 },
   btnPressed: { opacity: 0.82 },
   btnLabel: {
@@ -510,6 +513,7 @@ const styles = StyleSheet.create({
   btnGhostLabel: { color: colors.ink },
   btnDangerLabel: { color: colors.danger },
   btnAccentLabel: { color: colors.limeInk },
+  btnOutlineOnDarkLabel: { color: colors.white },
   field: { gap: 8 },
   fieldLabel: {
     ...type,
