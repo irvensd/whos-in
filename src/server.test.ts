@@ -149,7 +149,7 @@ describe('group server', () => {
       await expect(sync.act(group.id, { type: 'set-visibility', visibility: 'public' }, player.token)).rejects.toMatchObject({ status: 403 });
       await expect(sync.act(group.id, { type: 'set-delegate', memberId: '' }, player.token)).rejects.toMatchObject({ status: 403 });
       await sync.act(group.id, { type: 'set-delegate', memberId: '' }, host.token);
-      await expect(sync.act(group.id, { type: 'delete-session', sessionId: game.id }, player.token)).rejects.toMatchObject({ status: 403 });
+      await expect(sync.act(group.id, { type: 'cancel-session', sessionId: game.id }, player.token)).rejects.toMatchObject({ status: 403 });
 
       const profile = await sync.saveAccount({ name: 'Blair B', venmo: '@blair', cashapp: '' }, player.token);
       expect(profile).toMatchObject({ id: player.profile.id, name: 'Blair B', venmo: 'blair' });
@@ -204,6 +204,38 @@ describe('group server', () => {
       expect(joined.sessions).toContainEqual(expect.objectContaining({ id: game.id }));
       const reopened = await sync.join(group.code, player.token, game.id);
       expect(reopened.members.filter((member) => member.id === player.profile.id)).toHaveLength(1);
+    });
+  });
+
+  it('keeps a canceled game and its payments accessible through the original invite', async () => {
+    await fixture(async (sync, file) => {
+      const host = await sync.signUp(alex);
+      const player = await sync.signUp(blair);
+      const group = await sync.createGroup({ name: 'Private league', venue: draft.venue, visibility: 'private' }, host.token);
+      const { sessions: [game] } = await sync.act(group.id, { type: 'create-session', draft }, host.token);
+      await sync.act(group.id, { type: 'rsvp', sessionId: game.id, memberId: host.profile.id, status: 'in' }, host.token);
+      const recorded = await sync.act(group.id, {
+        type: 'record-payment', sessionId: game.id, memberId: host.profile.id, method: 'cash', amountCents: 800,
+      }, host.token);
+
+      const action = { type: 'cancel-session', sessionId: game.id } as const;
+      const canceled = await sync.act(group.id, action, host.token);
+      expect(canceled.sessions).toEqual([{ ...recorded.sessions[0], canceledAt: expect.any(Number) }]);
+      expect((await sync.act(group.id, action, host.token)).sessions).toEqual(canceled.sessions);
+      expect(JSON.parse(await readFile(file, 'utf8')).groups[0].sessions).toEqual(canceled.sessions);
+
+      const invited = await sync.join(group.code, player.token, game.id);
+      expect(invited.sessions).toEqual(canceled.sessions);
+      await expect(sync.act(group.id, { type: 'rsvp', sessionId: game.id, memberId: player.profile.id, status: 'in' }, player.token))
+        .rejects.toMatchObject({ status: 409 });
+      await expect(sync.act(group.id, { type: 'update-session', sessionId: game.id, draft }, host.token))
+        .rejects.toMatchObject({ status: 409 });
+
+      await sync.leave(group.id, player.token);
+      await sync.act(group.id, { type: 'set-visibility', visibility: 'public' }, host.token);
+      const preview = await sync.open(group.id, player.token);
+      expect(preview.sessions[0]).toMatchObject({ id: game.id, canceledAt: canceled.sessions[0].canceledAt, rsvps: {}, payments: [] });
+      expect((await sync.open(group.id, host.token)).sessions).toEqual(canceled.sessions);
     });
   });
 
@@ -322,7 +354,7 @@ describe('group server', () => {
     });
   });
 
-  it('checks membership and records a verified card charge once even when the RSVP changes during checkout', async () => {
+  it('checks membership and records a verified card charge once when the RSVP changes and the game is canceled during checkout', async () => {
     const charges = new Map<string, { paymentStatus: string; amountCents: number; courtCents: number; groupId: string; sessionId: string; memberId: string }>();
     const cardCheckout: CardCheckout = {
       async create(input) {
@@ -353,11 +385,14 @@ describe('group server', () => {
       await expect(sync.confirmCheckout(group.id, sessionId, started.checkoutSessionId, player.token)).rejects.toThrow(/not gone through/);
       expect((await sync.open(group.id, host.token)).sessions[0].payments).toEqual([]);
       await sync.act(group.id, { type: 'rsvp', sessionId, memberId: player.profile.id, status: 'out' }, player.token);
+      await sync.act(group.id, { type: 'cancel-session', sessionId }, host.token);
+      await expect(sync.startCheckout(group.id, sessionId, returnUrl, host.token)).rejects.toMatchObject({ status: 409 });
+      expect(charges.size).toBe(1);
       charges.get(started.checkoutSessionId)!.paymentStatus = 'paid';
       await expect(sync.confirmCheckout(group.id, sessionId, started.checkoutSessionId, host.token)).rejects.toThrow(/different day/);
       const paid = await sync.confirmCheckout(group.id, sessionId, started.checkoutSessionId, player.token);
       expect(paid.sessions[0]).toMatchObject({
-        rsvps: { [player.profile.id]: 'out' }, feeLocked: 4,
+        rsvps: { [player.profile.id]: 'out' }, feeLocked: 4, canceledAt: expect.any(Number),
         payments: [{ memberId: player.profile.id, method: 'card', amountCents: 494 }],
       });
       const [entry] = paid.sessions[0].payments!;

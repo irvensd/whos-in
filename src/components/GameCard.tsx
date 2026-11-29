@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatSessionWhen, sessionStats } from '../logic';
 import { gameVenue, playerRsvpLabel, type ScheduledGame } from '../schedule';
 import { colors } from '../theme';
-import { Hint, textStyles } from './ui';
+import { Badge, Hint, textStyles } from './ui';
 
 export function GameCard({ group, session, viewerId, showGroup, historical }: ScheduledGame & {
   viewerId?: string;
@@ -11,25 +11,29 @@ export function GameCard({ group, session, viewerId, showGroup, historical }: Sc
   historical?: boolean;
 }) {
   const router = useRouter();
+  const canceled = session.canceledAt != null;
   const when = formatSessionWhen(session, historical);
+  const venue = gameVenue(group, session);
   const stats = sessionStats(session);
   const openings = stats.open === 0 ? 'Full' : `${stats.open} ${stats.open === 1 ? 'spot' : 'spots'} left`;
   const reply = viewerId ? playerRsvpLabel(session, viewerId) : '';
-  const details = [gameVenue(group, session), historical ? `${stats.in} of ${stats.cap} in` : openings, reply].filter(Boolean);
+  const details = canceled ? [venue, 'Canceled']
+    : [venue, historical ? `${stats.in} of ${stats.cap} in` : openings, reply].filter(Boolean);
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={[`Open ${when}`, showGroup && group.name, ...details].filter(Boolean).join(', ')}
       onPress={() => router.push({ pathname: '/group/[id]/session/[sessionId]', params: { id: group.id, sessionId: session.id } })}
-      style={({ pressed }) => [styles.card, session.rsvps?.[viewerId ?? ''] === 'in' && styles.playing, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.card, !canceled && session.rsvps?.[viewerId ?? ''] === 'in' && styles.playing, pressed && styles.pressed]}
     >
       {showGroup ? <Hint>{group.name}</Hint> : null}
       <View style={styles.top}>
         <Text style={[textStyles.cardTitle, { flex: 1 }]}>{when}</Text>
+        {canceled ? <Badge label="Canceled" tone="out" /> : null}
         <Text style={styles.chevron}>›</Text>
       </View>
-      <Hint>{details.join('  ·  ')}</Hint>
+      <Hint>{canceled ? venue : details.join('  ·  ')}</Hint>
     </Pressable>
   );
 }

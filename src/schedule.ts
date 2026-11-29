@@ -12,7 +12,7 @@ export function gameSchedule(groups: Group[], now = new Date()) {
   const history: ScheduledGame[] = [];
 
   for (const { group, session, start } of games) {
-    const list = start >= currentTime ? upcoming : history;
+    const list = session.canceledAt == null && start >= currentTime ? upcoming : history;
     list.push({ group, session });
   }
 

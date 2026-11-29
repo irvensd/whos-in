@@ -83,7 +83,7 @@ describe('groups', () => {
       status: 'out',
     });
     expect(hostEdit.sessions[0].rsvps[blair.id]).toBe('out');
-    expect(() => applyGroupAction(replied, { type: 'delete-session', actorId: blair.id, sessionId: session.id })).toThrow(/host/);
+    expect(() => applyGroupAction(replied, { type: 'cancel-session', actorId: blair.id, sessionId: session.id })).toThrow(/host/);
     const left = leaveGroup(replied, blair.id);
     expect(left.members.some((member) => member.id === blair.id)).toBe(false);
     expect(left.sessions[0].rsvps[blair.id]).toBeUndefined();

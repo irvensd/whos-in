@@ -44,6 +44,7 @@ export type Session = {
   confirmedCount?: number;
   waitlistCount?: number;
   feeLocked?: number;
+  canceledAt?: number;
   createdAt: number;
 };
 

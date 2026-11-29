@@ -40,7 +40,7 @@ export default function GroupScreen() {
   const runner = canRunWeek(group, profile.id);
   const delegate = weekDelegate(group);
   const { upcoming, history } = gameSchedule([group]);
-  const latestGame = upcoming.at(-1) ?? history[0];
+  const latestGame = upcoming.at(-1) ?? history.find(({ session }) => session.canceledAt == null);
   const shareCode = async () => {
     setFlash(await shareText(groupShareText(group)));
   };

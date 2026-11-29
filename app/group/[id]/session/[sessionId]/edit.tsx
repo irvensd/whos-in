@@ -1,4 +1,5 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useCallback } from 'react';
 import { ScrollView } from 'react-native';
 import { SessionForm } from '../../../../../src/components/SessionForm';
 import { Button, Confirm, Flash, Lede, Screen } from '../../../../../src/components/ui';
@@ -12,6 +13,11 @@ export default function EditSessionScreen() {
   const group = state.groups.find((item) => item.id === id);
   const session = group?.sessions.find((item) => item.id === sessionId);
   const profile = state.profile;
+  const canceled = session?.canceledAt != null;
+
+  useFocusEffect(useCallback(() => {
+    if (canceled) router.dismissTo({ pathname: '/group/[id]/session/[sessionId]', params: { id, sessionId } });
+  }, [canceled, id, router, sessionId]));
 
   if (!group || !session || !profile) {
     return (
@@ -21,6 +27,8 @@ export default function EditSessionScreen() {
       </Screen>
     );
   }
+
+  if (canceled) return null;
 
   if (!canRunWeek(group, profile.id)) {
     return (
@@ -59,17 +67,16 @@ export default function EditSessionScreen() {
           }}
         />
         <Confirm
-          label="Delete day"
-          prompt="Delete this day? Are you sure."
-          confirmLabel="Delete"
-          cancelLabel="Keep it"
+          label="Cancel game"
+          prompt="Cancel this game? It will move to History with its payment records."
+          confirmLabel="Yes, cancel game"
+          cancelLabel="Keep game"
           onConfirm={async () => {
+            setFlash('');
             try {
-              await store.deleteSession(group.id, session.id);
-              setFlash('Day deleted.');
-              router.replace(`/group/${group.id}`);
+              await store.cancelSession(group.id, session.id);
             } catch (error) {
-              setFlash(error instanceof Error ? error.message : 'Could not delete the day.');
+              setFlash(error instanceof Error ? error.message : 'Could not cancel the game.');
             }
           }}
         />

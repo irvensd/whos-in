@@ -8,6 +8,7 @@ import { useApp } from '../../../../../src/context';
 import { canRunWeek, isMember, isOrganizer, sessionShareText } from '../../../../../src/groups';
 import { gameInviteTarget } from '../../../../../src/invites';
 import { formatSessionWhen, replyForTap, sessionStats, waitlistIds } from '../../../../../src/logic';
+import { gameVenue } from '../../../../../src/schedule';
 import { copyText, inviteHref, shareText } from '../../../../../src/share';
 import { colors } from '../../../../../src/theme';
 import type { Member, RsvpChoice, RsvpReply } from '../../../../../src/types';
@@ -64,9 +65,32 @@ export default function TallyScreen() {
     );
   }
 
+  const member = isMember(group, profile.id);
+  if (session.canceledAt != null) {
+    return (
+      <Screen>
+        <Stack.Screen options={{ title: session.venue || group.name }} />
+        <GroupLoadNotice issue={issue} retrying={retrying} retry={retry} cached />
+        <View style={{ gap: 14, paddingTop: 8 }}>
+          <View role="status" accessibilityLiveRegion="polite">
+            <Title>Canceled</Title>
+            <Lede>{formatSessionWhen(session, true)}</Lede>
+            <Hint>{`${gameVenue(group, session)} · ${group.name}`}</Hint>
+          </View>
+          {member ? (
+            <Button
+              label="View payment history"
+              variant="secondary"
+              onPress={() => router.push({ pathname: '/group/[id]/session/[sessionId]/money', params: { id, sessionId } })}
+            />
+          ) : null}
+        </View>
+      </Screen>
+    );
+  }
+
   const stats = sessionStats(session);
   const organizer = isOrganizer(group, profile.id);
-  const member = isMember(group, profile.id);
   const mine = session.rsvps?.[profile.id] || '';
   const dayFull = stats.open === 0;
   const waitlist = waitlistIds(session);

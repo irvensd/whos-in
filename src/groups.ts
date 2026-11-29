@@ -29,7 +29,7 @@ export type GroupDefaults = Pick<Settings, 'defaultVenue' | 'defaultTime' | 'def
 export type GroupCommand =
   | { type: 'create-session'; draft: SessionDraft }
   | { type: 'update-session'; sessionId: string; draft: SessionDraft }
-  | { type: 'delete-session'; sessionId: string }
+  | { type: 'cancel-session'; sessionId: string }
   | { type: 'repeat-session'; sessionId: string }
   | { type: 'rsvp'; sessionId: string; memberId: string; status: RsvpReply; toggle?: boolean }
   | { type: 'record-payment'; sessionId: string; memberId: string; method: ManualPaymentMethod; amountCents: number }
@@ -156,6 +156,7 @@ export function viewGroup(group: Group, memberId: string): Group {
       splitMode: 'even',
       fixedPerPlayer: 0,
       createdAt: session.createdAt,
+      canceledAt: session.canceledAt,
       rsvps: {},
       payments: [],
       inOrder: [],
@@ -185,7 +186,9 @@ export function leaveGroup(group: Group, actorId: string): Group {
   return {
     ...group,
     members: group.members.filter((member) => member.id !== actorId),
-    sessions: group.sessions.map((session) => applyRsvp(session, actorId, '', { toggle: false })),
+    sessions: group.sessions.map((session) =>
+      session.canceledAt == null ? applyRsvp(session, actorId, '', { toggle: false }) : session,
+    ),
   };
 }
 
@@ -239,19 +242,17 @@ export function applyGroupAction(group: Group, action: GroupAction): Group {
   switch (action.type) {
     case 'create-session':
       return createSession(group, action.actorId, action.draft);
-    case 'update-session': {
+    case 'update-session':
       requireWeekRunner(group, action.actorId);
-      const fields = requireValidSessionDraft(action.draft);
-      return {
-        ...group,
-        sessions: group.sessions.map((session) =>
-          session.id === action.sessionId ? applySessionPatch(session, fields) : session,
-        ),
-      };
-    }
-    case 'delete-session':
+      return updateGroupSession(group, action.sessionId, (session) => {
+        if (session.canceledAt != null) throw new GroupError('This game is canceled.', 409);
+        return applySessionPatch(session, requireValidSessionDraft(action.draft));
+      });
+    case 'cancel-session':
       requireWeekRunner(group, action.actorId);
-      return { ...group, sessions: group.sessions.filter((session) => session.id !== action.sessionId) };
+      return updateGroupSession(group, action.sessionId, (session) =>
+        session.canceledAt == null ? { ...session, canceledAt: Date.now() } : session,
+      );
     case 'repeat-session': {
       requireWeekRunner(group, action.actorId);
       const source = group.sessions.find((session) => session.id === action.sessionId);
@@ -443,6 +444,7 @@ function setRsvp(group: Group, action: Extract<GroupAction, { type: 'rsvp' }>): 
   if (!['', 'in', 'out', 'maybe', 'waitlist'].includes(action.status)) throw new GroupError('Choose a valid reply.');
   const targetSession = group.sessions.find((session) => session.id === action.sessionId);
   if (!targetSession) throw new GroupError('That day is not in this group.', 404);
+  if (targetSession.canceledAt != null) throw new GroupError('This game is canceled.', 409);
   return {
     ...group,
     sessions: group.sessions.map((session) =>
@@ -487,7 +489,7 @@ function setDelegate(group: Group, actorId: string, memberId: string): Group {
 export function recordCardPayment(group: Group, memberId: string, sessionId: string, receipt: { id: string; amountCents: number; courtShare?: number }): Group {
   const member = group.members.find((person) => person.id === memberId);
   if (!member || member.guest) throw new GroupError('Card pay is for someone in the app.');
-  return updatePaymentSession(group, sessionId, (session) => {
+  return updateGroupSession(group, sessionId, (session) => {
     const records = paymentRecords(session);
     if (records.some((payment) => payment.id === receipt.id)) return session;
     const payment: PaymentRecord = {
@@ -508,7 +510,7 @@ function recordManualPayment(group: Group, action: Extract<GroupAction, { type: 
   if (!member) throw new GroupError('Choose someone in this group.');
   if (!isManualPaymentMethod(method)) throw new GroupError('Choose a payment method.');
   if (!Number.isSafeInteger(amountCents) || amountCents <= 0) throw new GroupError('Enter a positive payment amount.');
-  return updatePaymentSession(group, sessionId, (session) => {
+  return updateGroupSession(group, sessionId, (session) => {
     const existing = playerPayment(session, memberId);
     if (existing?.method === method && existing.amountCents === amountCents) return session;
     if (existing) throw new GroupError('A payment is already recorded for this player.', 409);
@@ -520,7 +522,7 @@ function recordManualPayment(group: Group, action: Extract<GroupAction, { type: 
 }
 
 function voidManualPayment(group: Group, sessionId: string, paymentId: string): Group {
-  return updatePaymentSession(group, sessionId, (session) => {
+  return updateGroupSession(group, sessionId, (session) => {
     const records = paymentRecords(session);
     const payment = records.find((record) => record.id === paymentId);
     if (!payment || !isManualPaymentMethod(payment.method)) throw new GroupError('Only a manual entry can be voided.');
@@ -532,7 +534,7 @@ function voidManualPayment(group: Group, sessionId: string, paymentId: string): 
   });
 }
 
-function updatePaymentSession(group: Group, sessionId: string, update: (session: Session) => Session): Group {
+function updateGroupSession(group: Group, sessionId: string, update: (session: Session) => Session): Group {
   const session = group.sessions.find((game) => game.id === sessionId);
   if (!session) throw new GroupError('That day is gone.', 404);
   const next = update(session);

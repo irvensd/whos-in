@@ -240,8 +240,8 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     async updateSession(groupId: string, sessionId: string, draft: SessionDraft) {
       return act(groupId, { type: 'update-session', sessionId, draft });
     },
-    async deleteSession(groupId: string, sessionId: string) {
-      return act(groupId, { type: 'delete-session', sessionId });
+    async cancelSession(groupId: string, sessionId: string) {
+      return act(groupId, { type: 'cancel-session', sessionId });
     },
     async repeatSession(groupId: string, sessionId: string) {
       const before = new Set(state.groups.find((group) => group.id === groupId)?.sessions.map((session) => session.id));

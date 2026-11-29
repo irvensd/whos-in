@@ -42,6 +42,7 @@ export default function MoneyScreen() {
     );
   }
 
+  const canceled = session.canceledAt != null;
   const canRecord = canRunWeek(group, profile.id);
   const inIds = inOrderIds(session);
   const inPlayers = inIds.map((playerId) => playerById(group.members, playerId)).filter((player) => player !== null);
@@ -51,7 +52,7 @@ export default function MoneyScreen() {
   const shareAmount = '$' + formatMoney(fee);
   const paid = playerPayment(session, profile.id);
   const iAmIn = inIds.includes(profile.id);
-  const canPay = iAmIn && !paid && fee > 0;
+  const canPay = !canceled && iAmIn && !paid && fee > 0;
   const charge = playerCharge(fee);
   const venmo = venmoPayUrl(group.settings.venmo, fee, formatSessionWhen(session) + ' pickleball');
   const cashapp = cashAppPayUrl(group.settings.cashapp, fee);
@@ -82,7 +83,9 @@ export default function MoneyScreen() {
   return (
     <Screen>
       <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 8, paddingBottom: 40, gap: 14 }}>
-        {paid ? (
+        {canceled ? (
+          <Hero kicker="Money" title="Canceled" subtitle={formatSessionWhen(session, true)} />
+        ) : paid ? (
           <Hero kicker="Your payment" title={paid.amountCents == null ? 'Paid' : dollars(paid.amountCents)} subtitle={paymentMethod(paid)} />
         ) : inIds.length ? (
           <Hero kicker={iAmIn ? 'Your court share' : 'Each player'} title={fee > 0 ? shareAmount : 'No fee'} subtitle={shareLine} />
@@ -110,48 +113,56 @@ export default function MoneyScreen() {
           </Card>
         ) : null}
         {canPay && !venmo && !cashapp && !cards ? <Hint>Ask the host how to pay.</Hint> : null}
-        {!venmo && !cashapp && isCreator(group, profile.id) ? (
+        {!canceled && !venmo && !cashapp && isCreator(group, profile.id) ? (
           <Button label="Set up payment links" variant="ghost" onPress={() => router.push({ pathname: '/group/[id]/settings', params: { id: group.id } })} />
         ) : null}
 
-        <Card>
-          <Text style={textStyles.cardTitle}>Collection</Text>
-          <Hint>
-            {inIds.length === 0 ? 'Nobody is marked in.' : fee <= 0 ? 'There is no court fee.' :
-              paidCount(session) + ' of ' + inIds.length + ' paid' + (unpaid ? ' · ' + unpaid + (unpaid === 1 ? ' still owes.' : ' still owe.') : '.')}
-          </Hint>
-          {inPlayers.map((player) => {
-            const entry = playerPayment(session, player.id);
-            return (
-              <View key={player.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                <Avatar name={player.name} />
-                <View style={{ flex: 1 }}>
-                  <Text style={textStyles.strong}>{player.name}</Text>
-                  {player.guest ? <Hint>Guest</Hint> : null}
-                </View>
-                <Text style={[textStyles.strong, { color: entry ? colors.inInk : colors.muted }]}>
-                  {entry ? 'Paid' : fee > 0 ? 'Owes ' + shareAmount : 'No fee'}
-                </Text>
-              </View>
-            );
-          })}
-          {canRecord && eligible.length > 0 && !recording ? (
-            <Button label="Record payment" variant="secondary" onPress={() => setRecording(true)} />
-          ) : null}
-          {canRecord && recording ? (
-            <RecordPaymentForm
-              key={session.id}
-              players={eligible}
-              fee={fee}
-              onCancel={() => setRecording(false)}
-              onRecord={async (memberId, method, amountCents) => {
-                await store.recordPayment(group.id, session.id, memberId, method, amountCents);
-                setRecording(false);
-                setFlash('Payment recorded.');
-              }}
-            />
-          ) : null}
-        </Card>
+        {!canceled || (canRecord && eligible.length > 0) ? (
+          <Card>
+            <Text style={textStyles.cardTitle}>{canceled ? 'Manual payments' : 'Collection'}</Text>
+            {canceled ? (
+              <Hint>Record payments you already received for this game.</Hint>
+            ) : (
+              <>
+                <Hint>
+                  {inIds.length === 0 ? 'Nobody is marked in.' : fee <= 0 ? 'There is no court fee.' :
+                    paidCount(session) + ' of ' + inIds.length + ' paid' + (unpaid ? ' · ' + unpaid + (unpaid === 1 ? ' still owes.' : ' still owe.') : '.')}
+                </Hint>
+                {inPlayers.map((player) => {
+                  const entry = playerPayment(session, player.id);
+                  return (
+                    <View key={player.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                      <Avatar name={player.name} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={textStyles.strong}>{player.name}</Text>
+                        {player.guest ? <Hint>Guest</Hint> : null}
+                      </View>
+                      <Text style={[textStyles.strong, { color: entry ? colors.inInk : colors.muted }]}>
+                        {entry ? 'Paid' : fee > 0 ? 'Owes ' + shareAmount : 'No fee'}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </>
+            )}
+            {canRecord && eligible.length > 0 && !recording ? (
+              <Button label="Record payment" variant="secondary" onPress={() => setRecording(true)} />
+            ) : null}
+            {canRecord && recording ? (
+              <RecordPaymentForm
+                key={session.id}
+                players={eligible}
+                fee={canceled ? 0 : fee}
+                onCancel={() => setRecording(false)}
+                onRecord={async (memberId, method, amountCents) => {
+                  await store.recordPayment(group.id, session.id, memberId, method, amountCents);
+                  setRecording(false);
+                  setFlash('Payment recorded.');
+                }}
+              />
+            ) : null}
+          </Card>
+        ) : null}
 
         <Card>
           <Text style={textStyles.cardTitle}>Payment history</Text>

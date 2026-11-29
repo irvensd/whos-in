@@ -13,11 +13,12 @@ function game(id: string, date: string, time: string, rsvps: Session['rsvps'] = 
   };
 }
 
-it('puts the earliest upcoming game first and moves older starts into History', () => {
+it('puts the earliest upcoming game first and moves past and canceled games into History', () => {
   const now = new Date(2026, 10, 28, 15, 9);
   const groups = [
     createGroup({ name: 'League', owner, sessions: [
       game('tomorrow', '2026-11-29', '12:00', { alex: 'in' }),
+      { ...game('canceled', '2026-12-01', '18:00', { alex: 'in' }), canceledAt: now.getTime() },
       game('last_week', '2026-11-21', '15:00'),
     ] }),
     createGroup({ name: 'Regular game', owner, sessions: [
@@ -28,7 +29,7 @@ it('puts the earliest upcoming game first and moves older starts into History', 
   ];
   const { upcoming, history } = gameSchedule(groups, now);
   expect(upcoming.map(({ session }) => session.id)).toEqual(['today_now', 'today_later', 'tomorrow']);
-  expect(history.map(({ session }) => session.id)).toEqual(['today_earlier', 'last_week']);
+  expect(history.map(({ session }) => session.id)).toEqual(['canceled', 'today_earlier', 'last_week']);
   expect(upcoming[0].group.name).toBe('Regular game');
   expect(playerRsvpLabel(upcoming[0].session, owner.id)).toBe('No reply');
 });
