@@ -36,13 +36,14 @@ export default function RootLayout() {
         <Stack.Screen name="index" options={{ headerShown: false, title: 'Home', headerBackTitle: 'Home' }} />
         <Stack.Screen name="you" options={{ title: 'You' }} />
         <Stack.Screen name="new-group" options={{ title: 'New group' }} />
+        <Stack.Screen name="history" options={{ title: 'History' }} />
         <Stack.Screen name="search" options={{ title: 'Search groups' }} />
         <Stack.Screen name="invite" options={{ title: 'Invite' }} />
         <Stack.Screen name="join/index" options={{ title: 'Join a group' }} />
         <Stack.Screen name="join/[code]" options={{ title: 'Join a group' }} />
         <Stack.Screen name="group/[id]/index" options={{ title: 'Group' }} />
         <Stack.Screen name="group/[id]/settings" options={{ title: 'Group settings' }} />
-        <Stack.Screen name="group/[id]/new" options={{ title: 'New day' }} />
+        <Stack.Screen name="group/[id]/new" options={{ title: 'Schedule game' }} />
         <Stack.Screen name="group/[id]/session/[sessionId]/index" options={{ title: 'Day' }} />
         <Stack.Screen name="group/[id]/session/[sessionId]/edit" options={{ title: 'Edit day' }} />
         <Stack.Screen name="group/[id]/session/[sessionId]/money" options={{ title: 'Money' }} />

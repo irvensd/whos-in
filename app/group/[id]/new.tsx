@@ -25,7 +25,7 @@ export default function NewGroupSessionScreen() {
   if (!canRunWeek(group, profile.id)) {
     return (
       <Screen>
-        <Lede>Only the host can start a day. They can hand courts and payment to someone for this week.</Lede>
+        <Lede>The host or this week’s delegate can schedule a game.</Lede>
         <Button label="Back" onPress={() => router.back()} />
       </Screen>
     );
@@ -38,14 +38,14 @@ export default function NewGroupSessionScreen() {
         <Flash text={flash} />
         <SessionForm
           initial={newSessionDraft({ ...group.settings, defaultVenue: group.venue || group.settings.defaultVenue })}
-          submitLabel="Create day"
+          submitLabel="Schedule game"
           onSubmit={async (draft) => {
             try {
               const created = await store.createSession(group.id, draft);
-              setFlash('The day is up.');
+              setFlash('Game scheduled.');
               router.replace(`/group/${group.id}/session/${created.id}`);
             } catch (error) {
-              setFlash(error instanceof Error ? error.message : 'Could not create the day.');
+              setFlash(error instanceof Error ? error.message : 'Could not schedule the game.');
             }
           }}
         />

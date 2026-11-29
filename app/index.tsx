@@ -2,18 +2,24 @@ import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { GameCard } from '../src/components/GameCard';
+import { RsvpButtons } from '../src/components/RsvpButtons';
 import { DemoAccountSwitcher, SignInForm } from '../src/components/SignInForm';
-import { Flash, Hero, Hint, Screen, SectionLabel, textStyles } from '../src/components/ui';
+import { Button, Card, Flash, Hero, Hint, Row, Screen, SectionLabel, textStyles } from '../src/components/ui';
 import { useApp } from '../src/context';
 import { demoPeople } from '../src/demo';
-import { formatSessionWhen, formatWeekday, sessionStats, todayISO, waitlistPosition } from '../src/logic';
+import { canRunWeek, isOrganizer } from '../src/groups';
+import { formatSessionWhen, formatWeekday, replyForTap, sessionStats } from '../src/logic';
+import { gameSchedule, gameVenue, playerRsvpLabel, type ScheduledGame } from '../src/schedule';
 import { colors } from '../src/theme';
-import type { Group, Session } from '../src/types';
+import type { RsvpChoice } from '../src/types';
 
 export default function HomeScreen() {
   const router = useRouter();
   const { store, state, ready, online, demoMode, flash, setFlash, refresh } = useApp();
   const [refreshing, setRefreshing] = useState(false);
+  const [savingReply, setSavingReply] = useState(false);
+  const [choosingGroup, setChoosingGroup] = useState(false);
 
   if (!ready) {
     return (
@@ -37,8 +43,31 @@ export default function HomeScreen() {
   }
 
   const guide = demoMode ? demoPeople.find((person) => person.profile.id === profile.id)?.note : null;
-  const days = replyDays(state.groups, profile.id, 'in');
-  const waiting = replyDays(state.groups, profile.id, 'waitlist');
+  const { upcoming } = gameSchedule(state.groups);
+  const [next, ...later] = upcoming;
+  const playing = later.filter(({ session }) => session.rsvps?.[profile.id] === 'in');
+  const waiting = later.filter(({ session }) => session.rsvps?.[profile.id] === 'waitlist');
+  const schedulingGroups = state.groups.filter((group) => canRunWeek(group, profile.id));
+
+  function openSchedule(groupId: string) {
+    setChoosingGroup(false);
+    router.push({ pathname: '/group/[id]/new', params: { id: groupId } });
+  }
+
+  async function reply(game: ScheduledGame, choice: RsvpChoice) {
+    if (!profile || savingReply) return;
+    const { group, session } = game;
+    const status = replyForTap(session.rsvps?.[profile.id] || '', choice);
+    setSavingReply(true);
+    try {
+      await store.setRsvp(group.id, session.id, profile.id, status, { toggle: false });
+      setFlash('');
+    } catch (error) {
+      setFlash(error instanceof Error ? error.message : 'Could not save that reply.');
+    } finally {
+      setSavingReply(false);
+    }
+  }
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.canvas }} edges={['top']}>
@@ -46,7 +75,7 @@ export default function HomeScreen() {
         <ScrollView
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ paddingTop: 12, paddingBottom: 36, gap: 16 }}
+          contentContainerStyle={styles.content}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -82,36 +111,42 @@ export default function HomeScreen() {
           </View>
           <Flash text={flash} />
           {!online ? <Hint>Other phones can't see changes until the group server is reachable.</Hint> : null}
-          <View style={{ gap: 10 }}>
-            <SectionLabel>Playing</SectionLabel>
-            {days.length === 0 ? (
-              <Hint>You're not in on a day yet.</Hint>
-            ) : (
-              days.map(({ group, session }, index) => (
-                <DayCard
-                  key={session.id}
-                  group={group}
-                  session={session}
-                  lead={index === 0}
-                  status={session.waitlistPromotions?.[profile.id] ? 'Spot confirmed' : undefined}
-                  onOpen={() => router.push(`/group/${group.id}/session/${session.id}`)}
-                />
-              ))
-            )}
-          </View>
+          {next ? (
+            <NextGame game={next} viewerId={profile.id} saving={savingReply} onReply={(choice) => reply(next, choice)} />
+          ) : (
+            <Hero kicker="Next game" title="Nothing scheduled" />
+          )}
+          <Row>
+            {schedulingGroups.length > 0 ? (
+              <Button
+                label="Schedule game"
+                accessibilityState={schedulingGroups.length > 1 ? { expanded: choosingGroup } : undefined}
+                onPress={() => {
+                  if (schedulingGroups.length === 1) openSchedule(schedulingGroups[0].id);
+                  else setChoosingGroup((visible) => !visible);
+                }}
+              />
+            ) : null}
+            <Button label="History" variant="secondary" onPress={() => router.push('/history')} />
+          </Row>
+          {choosingGroup && schedulingGroups.length > 1 ? (
+            <Card>
+              <SectionLabel>Choose a group</SectionLabel>
+              {schedulingGroups.map((group) => (
+                <Button key={group.id} label={group.name} variant="secondary" onPress={() => openSchedule(group.id)} />
+              ))}
+            </Card>
+          ) : null}
+          {playing.length > 0 ? (
+            <View style={{ gap: 10 }}>
+              <SectionLabel>Playing</SectionLabel>
+              {playing.map((game) => <GameCard key={`${game.group.id}/${game.session.id}`} {...game} viewerId={profile.id} showGroup />)}
+            </View>
+          ) : null}
           {waiting.length > 0 ? (
             <View style={{ gap: 10 }}>
               <SectionLabel>Waitlisted</SectionLabel>
-              {waiting.map(({ group, session }) => (
-                <DayCard
-                  key={session.id}
-                  group={group}
-                  session={session}
-                  lead={false}
-                  status={`Waitlist #${waitlistPosition(session, profile.id)}`}
-                  onOpen={() => router.push(`/group/${group.id}/session/${session.id}`)}
-                />
-              ))}
+              {waiting.map((game) => <GameCard key={`${game.group.id}/${game.session.id}`} {...game} viewerId={profile.id} showGroup />)}
             </View>
           ) : null}
           <View style={{ gap: 10 }}>
@@ -120,7 +155,7 @@ export default function HomeScreen() {
               <Hint>Start one, or join with a code.</Hint>
             ) : (
               state.groups.map((group) => {
-                const next = nextSession(group.sessions);
+                const nextInGroup = upcoming.find((game) => game.group.id === group.id)?.session;
                 return (
                   <Pressable
                     key={group.id}
@@ -133,7 +168,7 @@ export default function HomeScreen() {
                       <Text style={[textStyles.cardTitle, { flex: 1 }]}>{group.name}</Text>
                       <Text style={styles.chevron}>›</Text>
                     </View>
-                    <Text style={styles.cardMeta}>{next ? formatWeekday(next.date) : 'No day yet'}</Text>
+                    <Text style={styles.cardMeta}>{nextInGroup ? formatWeekday(nextInGroup.date) : 'No upcoming game'}</Text>
                     {group.venue ? <Text style={styles.cardMeta}>{group.venue}</Text> : null}
                   </Pressable>
                 );
@@ -159,81 +194,56 @@ export default function HomeScreen() {
   );
 }
 
-function byWhen(a: Session, b: Session) {
-  return `${a.date}T${a.time || ''}`.localeCompare(`${b.date}T${b.time || ''}`);
-}
-
-function nextSession(sessions: Session[]): Session | null {
-  const today = todayISO();
-  const future = sessions.filter((session) => (session.date || '') >= today).sort(byWhen);
-  return future[0] || null;
-}
-
-function replyDays(groups: Group[], youId: string, reply: 'in' | 'waitlist') {
-  const today = todayISO();
-  return groups
-    .flatMap((group) =>
-      group.sessions
-        .filter((session) => (session.date || '') >= today && session.rsvps?.[youId] === reply)
-        .map((session) => ({ group, session })),
-    )
-    .sort((a, b) => byWhen(a.session, b.session));
-}
-
-function DayCard({
-  group,
-  session,
-  lead,
-  status,
-  onOpen,
-}: {
-  group: Group;
-  session: Session;
-  lead: boolean;
-  status?: string;
-  onOpen: () => void;
+function NextGame({ game: { group, session }, viewerId, saving, onReply }: {
+  game: ScheduledGame;
+  viewerId: string;
+  saving: boolean;
+  onReply: (choice: RsvpChoice) => void;
 }) {
+  const router = useRouter();
   const stats = sessionStats(session);
-  const when = formatSessionWhen(session);
-  const detail = [session.venue, `${stats.in} of ${stats.cap} in`, status].filter(Boolean).join('  ·  ');
+  const params = { id: group.id, sessionId: session.id };
+  const pathname = '/group/[id]/session/[sessionId]';
+
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={[`Open ${when}`, group.name, status].filter(Boolean).join(', ')}
-      onPress={onOpen}
-      style={({ pressed }) => [lead ? null : styles.dayCard, pressed && styles.pressed]}
-    >
-      {lead ? (
-        <Hero kicker={group.name} title={when} subtitle={detail}>
-          <Text style={styles.open}>Open ›</Text>
-        </Hero>
-      ) : (
-        <>
-          <View style={styles.cardTop}>
-            <Text style={[textStyles.cardTitle, { flex: 1 }]}>{group.name}</Text>
-            <Text style={styles.chevron}>›</Text>
-          </View>
-          <Text style={styles.when}>{when}</Text>
-          {detail ? <Text style={styles.cardMeta}>{detail}</Text> : null}
-        </>
-      )}
-    </Pressable>
+    <Hero kicker="Next game" title={formatSessionWhen(session)} subtitle={`${gameVenue(group, session)}  ·  ${group.name}`}>
+      <View style={styles.gameStats}>
+        <View style={styles.gameStat}>
+          <Text style={styles.statLabel}>Available spots</Text>
+          <Text style={styles.statValue}>{`${stats.open} of ${stats.cap}`}</Text>
+        </View>
+        <View style={styles.gameStat} role="status" accessibilityLiveRegion="polite">
+          <Text style={styles.statLabel}>My RSVP</Text>
+          <Text style={styles.statValue}>{playerRsvpLabel(session, viewerId)}</Text>
+        </View>
+      </View>
+      <RsvpButtons status={session.rsvps?.[viewerId] || ''} full={stats.open === 0} disabled={saving} onReply={onReply} onDark />
+      <View style={styles.gameActions}>
+        <Pressable accessibilityRole="button" onPress={() => router.push({ pathname, params })} style={styles.gameAction}>
+          <Text style={styles.gameActionLabel}>Game details ›</Text>
+        </Pressable>
+        {isOrganizer(group, viewerId) && stats.waitlist > 0 ? (
+          <Pressable accessibilityRole="button" onPress={() => router.push({ pathname, params: { ...params, roster: 'waitlist' } })} style={styles.gameAction}>
+            <Text style={styles.gameActionLabel}>{`Waitlist · ${stats.waitlist} ›`}</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    </Hero>
   );
 }
 
 const styles = StyleSheet.create({
+  content: { alignSelf: 'center', width: '100%', maxWidth: 720, paddingTop: 12, paddingBottom: 36, gap: 16 },
   nameRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   name: { ...textStyles.strong, fontSize: 22, letterSpacing: -0.5 },
   nameYou: { ...textStyles.strong, fontSize: 22, letterSpacing: -0.5, color: colors.faint },
-  dayCard: {
-    backgroundColor: colors.card,
-    borderRadius: 20,
-    padding: 16,
-    gap: 4,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.line,
-  },
-  when: { ...textStyles.strong, fontSize: 16 },
+  gameStats: { flexDirection: 'row', gap: 16, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(255,255,255,0.24)', paddingTop: 12 },
+  gameStat: { flex: 1, gap: 3 },
+  statLabel: { ...textStyles.strong, fontSize: 13, color: 'rgba(255,255,255,0.76)' },
+  statValue: { ...textStyles.cardTitle, color: colors.white },
+  gameActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 },
+  gameAction: { minHeight: 44, justifyContent: 'center' },
+  gameActionLabel: { ...textStyles.strong, color: colors.lime },
   groupCard: {
     backgroundColor: colors.card,
     borderRadius: 20,
@@ -245,6 +255,5 @@ const styles = StyleSheet.create({
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   cardMeta: { ...textStyles.strong, color: colors.muted, fontWeight: '500' },
   chevron: { ...textStyles.cardTitle, color: colors.faint },
-  open: { ...textStyles.strong, color: colors.lime },
   pressed: { opacity: 0.72 },
 });

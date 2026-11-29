@@ -3,6 +3,7 @@ import type {
   AppState,
   Player,
   RosterImport,
+  RsvpChoice,
   RsvpReply,
   Session,
   SessionDraft,
@@ -80,6 +81,10 @@ export function waitlistIds(session: Session): string[] {
 
 export function waitlistPosition(session: Session, memberId: string): number | null {
   return waitlistIds(session).indexOf(memberId) + 1 || null;
+}
+
+export function replyForTap(current: RsvpReply, choice: RsvpChoice): RsvpReply {
+  return current === choice || (current === 'waitlist' && choice === 'in') ? '' : choice;
 }
 
 export function inOrderIds(session: Session): string[] {
@@ -293,18 +298,19 @@ export function formatTimeShort(hhmm: string): string {
   return `${hour12}:${String(minutes).padStart(2, '0')} ${suffix}`;
 }
 
-export function formatWeekday(dateStr: string): string {
+export function formatWeekday(dateStr: string, includeYear = false): string {
   const date = parseISODate(dateStr);
   if (!dateStr) return '';
   return date.toLocaleDateString('en-US', {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
+    year: includeYear ? 'numeric' : undefined,
   });
 }
 
-export function formatSessionWhen(session: Pick<Session, 'date' | 'time'>): string {
-  const day = formatWeekday(session.date);
+export function formatSessionWhen(session: Pick<Session, 'date' | 'time'>, includeYear = false): string {
+  const day = formatWeekday(session.date, includeYear);
   const time = formatTimeShort(session.time);
   return [day, time].filter(Boolean).join(' ');
 }

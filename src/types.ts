@@ -1,4 +1,5 @@
-export type RsvpStatus = 'in' | 'out' | 'maybe' | 'waitlist';
+export type RsvpChoice = 'in' | 'out' | 'maybe';
+export type RsvpStatus = RsvpChoice | 'waitlist';
 export type RsvpReply = RsvpStatus | '';
 export type SplitMode = 'even' | 'fixed';
 export type ManualPaymentMethod = 'cash' | 'venmo' | 'cashapp' | 'other';

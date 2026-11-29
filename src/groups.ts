@@ -11,9 +11,9 @@ import {
   normalizeHandle,
   repeatSession,
   sessionStats,
-  upcomingSession,
   validateSessionDraft,
 } from './logic';
+import { gameSchedule } from './schedule';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -194,10 +194,6 @@ export function joinOpenGroup(group: Group, person: Profile): Group {
     throw new GroupError('This group is private.', 403);
   }
   return joinGroup(group, person);
-}
-
-export function sessionsByDay(sessions: Session[]): Session[] {
-  return [...sessions].sort((a, b) => `${a.date}T${a.time || ''}`.localeCompare(`${b.date}T${b.time || ''}`));
 }
 
 export function findByCode(groups: Group[], code: string): Group {
@@ -397,7 +393,7 @@ export function sessionShareText(group: Group, session: Session, inviteLink: str
 }
 
 function toSummary(group: Group): GroupSummary {
-  const next = upcomingSession(group.sessions);
+  const next = gameSchedule([group]).upcoming[0]?.session;
   return {
     id: group.id,
     name: group.name,

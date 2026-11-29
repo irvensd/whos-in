@@ -1,11 +1,12 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { GameCard } from '../../../src/components/GameCard';
 import { GroupLoadNotice, GroupLoadScreen } from '../../../src/components/GroupLoadNotice';
-import { Button, Confirm, Field, Flash, Hint, Lede, Screen, SectionLabel, textStyles } from '../../../src/components/ui';
+import { Button, Confirm, Field, Flash, Hint, Lede, Row, Screen, SectionLabel, textStyles } from '../../../src/components/ui';
 import { useApp } from '../../../src/context';
-import { canRunWeek, creatorId, groupShareText, isCreator, isMember, isOrganizer, sessionsByDay, weekDelegate } from '../../../src/groups';
-import { formatSessionWhen, sessionStats, waitlistPosition } from '../../../src/logic';
+import { canRunWeek, creatorId, groupShareText, isCreator, isMember, isOrganizer, weekDelegate } from '../../../src/groups';
+import { gameSchedule } from '../../../src/schedule';
 import { shareText } from '../../../src/share';
 import { colors } from '../../../src/theme';
 import type { Group } from '../../../src/types';
@@ -38,7 +39,8 @@ export default function GroupScreen() {
   const creator = isCreator(group, profile.id);
   const runner = canRunWeek(group, profile.id);
   const delegate = weekDelegate(group);
-  const days = sessionsByDay(group.sessions);
+  const { upcoming, history } = gameSchedule([group]);
+  const latestGame = upcoming.at(-1) ?? history[0];
   const shareCode = async () => {
     setFlash(await shareText(groupShareText(group)));
   };
@@ -49,44 +51,22 @@ export default function GroupScreen() {
       <GroupLoadNotice issue={issue} retrying={retrying} retry={retry} cached />
       <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 8, paddingBottom: 40, gap: 14 }}>
         <Flash text={flash} />
+        {group.venue ? <Hint>{`Home court · ${group.venue}`}</Hint> : null}
+        <Row>
+          {runner ? <Button label="Schedule game" onPress={() => router.push({ pathname: '/group/[id]/new', params: { id: group.id } })} /> : null}
+          <Button label="History" variant="secondary" onPress={() => router.push({ pathname: '/history', params: { groupId: group.id } })} />
+        </Row>
         {member && group.visibility === 'private' ? (
           <Pressable accessibilityRole="button" accessibilityLabel={`Share code ${group.code}`} hitSlop={8} onPress={shareCode}>
             <Text style={textStyles.strong}>{group.code} · Share</Text>
           </Pressable>
         ) : null}
-        {group.venue ? <Hint>{`Home court · ${group.venue}`}</Hint> : null}
         <View style={{ gap: 10 }}>
-          <SectionLabel>Days</SectionLabel>
-          {days.length === 0 ? (
-            <Hint>No days yet.</Hint>
+          <SectionLabel>Upcoming games</SectionLabel>
+          {upcoming.length === 0 ? (
+            <Hint>No upcoming games.</Hint>
           ) : (
-            days.map((session) => {
-              const stats = sessionStats(session);
-              const mine = session.rsvps?.[profile.id] || '';
-              const position = waitlistPosition(session, profile.id);
-              const when = formatSessionWhen(session);
-              const reply =
-                position ? `Waitlist #${position}` :
-                mine === 'in' ? (session.waitlistPromotions?.[profile.id] ? 'Spot confirmed' : 'In') :
-                mine === 'out' ? 'Out' :
-                mine === 'maybe' ? 'Maybe' :
-                stats.open === 0 ? 'Day is full' : 'In or out';
-              return (
-                <Pressable
-                  key={session.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Open ${when}, ${reply}`}
-                  onPress={() => router.push(`/group/${group.id}/session/${session.id}`)}
-                  style={({ pressed }) => [styles.dayCard, mine === 'in' && styles.playing, pressed && styles.pressed]}
-                >
-                  <View style={styles.cardTop}>
-                    <Text style={[textStyles.cardTitle, { flex: 1 }]}>{when}</Text>
-                    <Text style={styles.chevron}>›</Text>
-                  </View>
-                  <Hint>{[session.venue, `${stats.in} of ${stats.cap} in`, reply].filter(Boolean).join('  ·  ')}</Hint>
-                </Pressable>
-              );
-            })
+            upcoming.map((game) => <GameCard key={game.session.id} {...game} viewerId={member ? profile.id : undefined} />)
           )}
         </View>
         {delegate && delegate.id === profile.id ? (
@@ -94,28 +74,22 @@ export default function GroupScreen() {
         ) : delegate ? (
           <Hint>{`${delegate.name} has this week, until Sunday.`}</Hint>
         ) : null}
-        {runner ? (
-          <View style={{ gap: 14 }}>
-            <Button label="New day" onPress={() => router.push(`/group/${group.id}/new`)} />
-            <Pressable
-              accessibilityRole="button"
-              disabled={!group.sessions.length}
-              onPress={async () => {
-                const source = days[days.length - 1];
-                if (!source) return;
-                try {
-                  const created = await store.repeatSession(group.id, source.id);
-                  if (!created) return;
-                  setFlash('Next week is on the list. Replies start empty.');
-                  router.push(`/group/${group.id}/session/${created.id}`);
-                } catch (error) {
-                  setFlash(error instanceof Error ? error.message : 'Could not repeat that day.');
-                }
-              }}
-            >
-              <Text style={{ ...textStyles.strong, color: group.sessions.length ? colors.faint : colors.line }}>Repeat last</Text>
-            </Pressable>
-          </View>
+        {runner && latestGame ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={async () => {
+              try {
+                const created = await store.repeatSession(group.id, latestGame.session.id);
+                if (!created) return;
+                setFlash('Game repeated. Replies start empty.');
+                router.push(`/group/${group.id}/session/${created.id}`);
+              } catch (error) {
+                setFlash(error instanceof Error ? error.message : 'Could not repeat that game.');
+              }
+            }}
+          >
+            <Text style={textStyles.strong}>Repeat last</Text>
+          </Pressable>
         ) : group.visibility === 'public' && !member ? (
           <Button
             label="Join group"
@@ -179,21 +153,6 @@ export default function GroupScreen() {
     </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  dayCard: {
-    backgroundColor: colors.card,
-    borderRadius: 20,
-    padding: 16,
-    gap: 4,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.line,
-  },
-  playing: { borderLeftWidth: 4, borderLeftColor: colors.in },
-  cardTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  chevron: { ...textStyles.cardTitle, color: colors.faint },
-  pressed: { opacity: 0.72 },
-});
 
 function PeopleList({
   group,

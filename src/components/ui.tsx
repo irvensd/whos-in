@@ -7,6 +7,7 @@ import {
   Text,
   TextInput,
   View,
+  type AccessibilityState,
   type StyleProp,
   type TextStyle,
   type ViewStyle,
@@ -88,17 +89,20 @@ export function Button({
   onPress,
   variant = 'primary',
   disabled,
+  accessibilityState,
   style,
 }: {
   label: string;
   onPress: () => void;
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'accent';
   disabled?: boolean;
+  accessibilityState?: AccessibilityState;
   style?: StyleProp<ViewStyle>;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityState={accessibilityState}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [
@@ -298,26 +302,31 @@ export function Segment({ children }: { children: ReactNode }) {
 
 export function Chip({
   label,
+  accessibilityLabel,
   on,
   tone,
   onPress,
   disabled,
+  style,
 }: {
   label: string;
+  accessibilityLabel?: string;
   on: boolean;
   tone: 'in' | 'out' | 'maybe' | 'wait';
   onPress: () => void;
   disabled?: boolean;
+  style?: StyleProp<ViewStyle>;
 }) {
   const onStyle =
     tone === 'in' ? styles.chipInOn : tone === 'out' ? styles.chipOutOn : tone === 'maybe' ? styles.chipMaybeOn : styles.chipWaitOn;
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ selected: on, disabled: Boolean(disabled) }}
       disabled={disabled}
       onPress={onPress}
-      style={[styles.chip, on && onStyle, disabled && styles.chipDisabled]}
+      style={[styles.chip, on && onStyle, disabled && styles.chipDisabled, style]}
     >
       <Text style={[styles.chipLabel, on && styles.chipLabelOn]}>{label}</Text>
     </Pressable>

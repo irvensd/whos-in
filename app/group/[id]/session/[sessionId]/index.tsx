@@ -2,20 +2,28 @@ import { Link, Redirect, Stack, useLocalSearchParams, useRouter, type Href } fro
 import { useState } from 'react';
 import { Platform, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 import { GroupLoadNotice, GroupLoadScreen } from '../../../../../src/components/GroupLoadNotice';
-import { Button, Chip, Field, Flash, Hint, Lede, Row, Screen, SectionLabel, Segment, textStyles, Title } from '../../../../../src/components/ui';
+import { RsvpButtons } from '../../../../../src/components/RsvpButtons';
+import { Button, Chip, Field, Flash, Hint, Lede, Screen, SectionLabel, Segment, textStyles, Title } from '../../../../../src/components/ui';
 import { useApp } from '../../../../../src/context';
 import { canRunWeek, isMember, isOrganizer, sessionShareText } from '../../../../../src/groups';
 import { gameInviteTarget } from '../../../../../src/invites';
-import { formatSessionWhen, sessionStats, waitlistIds } from '../../../../../src/logic';
+import { formatSessionWhen, replyForTap, sessionStats, waitlistIds } from '../../../../../src/logic';
 import { copyText, inviteHref, shareText } from '../../../../../src/share';
 import { colors } from '../../../../../src/theme';
-import type { Member, RsvpReply } from '../../../../../src/types';
+import type { Member, RsvpChoice, RsvpReply } from '../../../../../src/types';
 import { useGroupView } from '../../../../../src/use-group-view';
 
 const choices = [
   { value: 'in', label: 'In', tone: 'in' },
   { value: 'out', label: 'Out', tone: 'out' },
   { value: 'maybe', label: 'Maybe', tone: 'maybe' },
+] as const;
+
+const rosterFilters = [
+  { value: 'all', label: 'All', empty: 'No players yet.' },
+  { value: 'in', label: 'In', empty: 'No players are in yet.' },
+  { value: 'waitlist', label: 'Waitlisted', empty: 'No one is waitlisted.' },
+  { value: 'no-reply', label: 'No reply', empty: 'Everyone has replied.' },
 ] as const;
 
 function replyWord(status: RsvpReply, position?: number) {
@@ -27,7 +35,7 @@ function replyWord(status: RsvpReply, position?: number) {
 }
 
 export default function TallyScreen() {
-  const { id, sessionId } = useLocalSearchParams<{ id: string; sessionId: string }>();
+  const { id, sessionId, roster: requestedFilter } = useLocalSearchParams<{ id: string; sessionId: string; roster?: string }>();
   const router = useRouter();
   const { store, state, ready, flash, setFlash } = useApp();
   const [query, setQuery] = useState('');
@@ -65,12 +73,15 @@ export default function TallyScreen() {
   const positions = new Map(waitlist.map((personId, index) => [personId, index + 1]));
   const myPosition = positions.get(profile.id);
   const promoted = mine === 'in' && session.waitlistPromotions?.[profile.id];
-  const waitlistAction = mine === 'waitlist' || (dayFull && mine !== 'in');
   const attendanceMessage = promoted ? 'A spot opened. You’re in!' : myPosition ? `You’re #${myPosition} on the waitlist.` : '';
   const inviteLink = showInvite ? inviteHref(gameInviteTarget(group, session)) : '';
   const needle = query.trim().toLowerCase();
-  const roster = group.members
-    .filter((person) => !needle || person.name.toLowerCase().includes(needle));
+  const filter = rosterFilters.find((option) => organizer && option.value === requestedFilter) ?? rosterFilters[0];
+  const roster = group.members.filter((person) => {
+    if (needle && !person.name.toLowerCase().includes(needle)) return false;
+    const status = session.rsvps?.[person.id] || '';
+    return filter.value === 'all' || (filter.value === 'no-reply' ? !status : status === filter.value);
+  });
   const byId = new Map(roster.map((person) => [person.id, person]));
   const waiting = waitlist.flatMap((personId) => byId.get(personId) ?? []);
   const otherPlayers = roster
@@ -81,11 +92,11 @@ export default function TallyScreen() {
     { key: 'players', title: 'Players', data: otherPlayers },
   ].filter((section) => section.data.length > 0);
 
-  async function reply(personId: string, choice: (typeof choices)[number]['value']) {
+  async function reply(personId: string, choice: RsvpChoice) {
     if (!group || !session || !profile || saving) return;
     const current = session.rsvps?.[personId] || '';
     const ownReply = personId === profile.id;
-    const status = current === choice || (current === 'waitlist' && choice === 'in') ? '' : choice;
+    const status = replyForTap(current, choice);
     if (!member && choice === 'out') {
       setFlash('You stayed out.');
       return;
@@ -134,17 +145,7 @@ export default function TallyScreen() {
               <Lede>{[session.venue, `${stats.in} of ${stats.cap}`].filter(Boolean).join('  ·  ')}</Lede>
             </View>
             <View>
-              <Row>
-                <Button
-                  label={mine === 'waitlist' ? 'Leave waitlist' : waitlistAction ? 'Join waitlist' : 'In'}
-                  variant={mine === 'in' ? 'accent' : mine === 'waitlist' ? 'secondary' : 'primary'}
-                  style={[styles.replyButton, waitlistAction && styles.waitlistButton]}
-                  disabled={saving}
-                  onPress={() => reply(profile.id, 'in')}
-                />
-                <Button label="Out" variant={mine === 'out' ? 'primary' : 'secondary'} style={styles.replyButton} disabled={saving} onPress={() => reply(profile.id, 'out')} />
-                <Button label="Maybe" variant={mine === 'maybe' ? 'primary' : 'secondary'} style={styles.replyButton} disabled={saving} onPress={() => reply(profile.id, 'maybe')} />
-              </Row>
+              <RsvpButtons status={mine} full={dayFull} disabled={saving} onReply={(choice) => reply(profile.id, choice)} />
               <View role="status" accessibilityLiveRegion="polite">
                 {attendanceMessage ? (
                   <View style={[styles.attendanceNotice, promoted && styles.confirmedNotice]}>
@@ -192,6 +193,27 @@ export default function TallyScreen() {
                 <Button label="Copy invite" variant="secondary" onPress={async () => setFlash(await copyText(sessionShareText(group, session, inviteLink)))} />
               </View>
             ) : null}
+            {organizer ? (
+              <View style={styles.rosterControls}>
+                <SectionLabel>Roster</SectionLabel>
+                <View style={styles.rosterFilters}>
+                  {rosterFilters.map((option) => (
+                    <Chip
+                      key={option.value}
+                      label={option.label}
+                      accessibilityLabel={option.value === 'all' ? 'Show all players' : `Filter roster by ${option.label}`}
+                      on={filter.value === option.value}
+                      tone="in"
+                      style={styles.rosterFilter}
+                      onPress={() => {
+                        setEditingId(null);
+                        router.setParams({ roster: option.value });
+                      }}
+                    />
+                  ))}
+                </View>
+              </View>
+            ) : null}
             {group.members.length > 8 ? <Field label="Find someone" value={query} onChangeText={setQuery} placeholder="Name" /> : null}
             {organizer ? <Hint>Tap a name to set their reply.</Hint> : null}
           </View>
@@ -199,7 +221,7 @@ export default function TallyScreen() {
         ListEmptyComponent={
           <View>
             {!member && stats.waitlist > 0 ? <SectionLabel>{`Waitlist · ${stats.waitlist}`}</SectionLabel> : null}
-            <Hint>{!member ? 'Join the group to see the players and waitlist.' : needle ? 'No one by that name.' : 'No one in this group yet.'}</Hint>
+            <Hint>{!member ? 'Join the group to see the players and waitlist.' : needle ? 'No players match this search.' : filter.empty}</Hint>
           </View>
         }
         renderItem={({ item: person }) => {
@@ -246,8 +268,9 @@ export default function TallyScreen() {
 }
 
 const styles = StyleSheet.create({
-  replyButton: { paddingHorizontal: 8 },
-  waitlistButton: { flex: 2 },
+  rosterControls: { gap: 6 },
+  rosterFilters: { flexDirection: 'row', flexWrap: 'wrap', padding: 4, gap: 4, borderRadius: 14, backgroundColor: colors.wash },
+  rosterFilter: { flex: 0, minHeight: 44, paddingHorizontal: 12 },
   attendanceNotice: {
     marginTop: 10,
     padding: 12,
