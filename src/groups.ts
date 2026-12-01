@@ -476,9 +476,7 @@ function requireMember(group: Group, actorId: string): Member {
 
 function setDelegate(group: Group, actorId: string, memberId: string): Group {
   requireCreator(group, actorId);
-  if (!memberId) {
-    return { ...group, settings: { ...group.settings, delegateId: '', delegateWeek: '' } };
-  }
+  if (!memberId) throw new GroupError('This week stays with them until Sunday.', 403);
   if (memberId === creatorId(group)) throw new GroupError('Pick someone else in the group.');
   const member = group.members.find((person) => person.id === memberId && !person.guest);
   if (!member) throw new GroupError('Pick someone in the group who has the app.');

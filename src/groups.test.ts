@@ -126,6 +126,7 @@ describe('groups', () => {
     group = applyGroupAction(group, { type: 'create-session', actorId: blair.id, draft: draft() });
     expect(group.sessions).toHaveLength(1);
     expect(() => applyGroupAction(group, { type: 'set-delegate', actorId: blair.id, memberId: alex.id })).toThrow(/created/);
+    expect(() => applyGroupAction(group, { type: 'set-delegate', actorId: alex.id, memberId: '' })).toThrow(/Sunday/);
     expect(() => applyGroupAction(group, { type: 'create-session', actorId: alex.id, draft: draft() })).toThrow(/Blair has this week/);
     const sessionId = group.sessions[0].id;
     group = applyGroupAction(group, { type: 'rsvp', actorId: blair.id, sessionId, memberId: blair.id, status: 'in' });

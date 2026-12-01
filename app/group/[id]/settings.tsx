@@ -58,7 +58,7 @@ export default function GroupSettingsScreen() {
       await store.setDelegate(group.id, memberId);
       setPicking(false);
       setQuery('');
-      setFlash(memberId ? 'Open the app as them to see this week.' : 'You are handling this week.');
+      setFlash('Open the app as them to see this week.');
     } catch (error) {
       setFlash(error instanceof Error ? error.message : 'Could not update this week.');
     }
@@ -126,10 +126,7 @@ export default function GroupSettingsScreen() {
               ? "You can't start a day or mark payments until Sunday. They can't change public or private, or hand the week to anyone else."
               : 'Hand the week to someone else when you want them to schedule and mark payments.'}
           </Hint>
-          <Row>
-            {delegate ? <Button label="I'll handle it" variant="secondary" onPress={() => saveDelegate('')} /> : null}
-            <Button label={picking ? 'Close' : 'Choose someone'} variant={delegate ? 'ghost' : 'primary'} onPress={() => setPicking((open) => !open)} />
-          </Row>
+          <Button label={picking ? 'Close' : 'Choose someone'} variant={delegate ? 'ghost' : 'primary'} onPress={() => setPicking((open) => !open)} />
         </Card>
 
         {picking ? (

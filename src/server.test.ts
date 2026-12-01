@@ -338,8 +338,9 @@ describe('group server', () => {
       await expect(sync.act(group.id, { type: 'update-settings', settings: { venmo: 'blair' } }, player.token)).rejects.toMatchObject({ status: 403 });
       await expect(sync.act(group.id, { type: 'set-visibility', visibility: 'public' }, player.token)).rejects.toMatchObject({ status: 403 });
       await expect(sync.act(group.id, { type: 'set-delegate', memberId: '' }, player.token)).rejects.toMatchObject({ status: 403 });
-      await sync.act(group.id, { type: 'set-delegate', memberId: '' }, host.token);
-      await expect(sync.act(group.id, { type: 'cancel-session', sessionId: game.id }, player.token)).rejects.toMatchObject({ status: 403 });
+      await expect(sync.act(group.id, { type: 'set-delegate', memberId: '' }, host.token)).rejects.toMatchObject({ status: 403 });
+      const canceled = await sync.act(group.id, { type: 'cancel-session', sessionId: game.id }, player.token);
+      expect(canceled.sessions.find((session) => session.id === game.id)?.canceledAt).toEqual(expect.any(Number));
 
       const profile = await sync.saveAccount({ name: 'Blair B', venmo: '@blair', cashapp: '' }, player.token);
       expect(profile).toMatchObject({ id: player.profile.id, name: 'Blair B', venmo: 'blair' });
