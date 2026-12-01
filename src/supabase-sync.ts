@@ -1,0 +1,259 @@
+import {
+  applyGroupAction,
+  createGroup,
+  createGroupCode,
+  groupFromLegacy,
+  isMember,
+  joinGroup,
+  joinOpenGroup,
+  leaveGroup,
+  searchGroups,
+  viewGroup,
+  type GroupCommand,
+} from './groups';
+import { normalizeHandle } from './logic';
+import { SyncError, type SyncClient } from './sync-client';
+import { supabase } from './supabase';
+import type { AccountSession, AppState, Group, Profile, ProfileUpdate } from './types';
+
+type StoredGroup = { body: Group; updated_at: string; member_count: number };
+
+const versions = new Map<string, string>();
+
+function remember(row: StoredGroup) {
+  versions.set(row.body.id, row.updated_at);
+  return row.body;
+}
+
+function offline(error: { message?: string }) {
+  return /network|fetch|failed to fetch/i.test(error.message || '');
+}
+
+function fail(error: { message: string; code?: string }): never {
+  if (offline(error)) throw new SyncError("Can't reach Who's In, so other phones can't see this yet.");
+  const status = error.code === '42501' ? 403 : error.code === '28000' ? 401 : error.code === '40001' ? 409 : 400;
+  throw new SyncError(error.message, status);
+}
+
+async function profile(): Promise<Profile> {
+  const { data: userData, error: userError } = await supabase.auth.getUser();
+  if (userError || !userData.user) throw new SyncError('Sign in to continue.', 401);
+  const user = userData.user;
+  const name = String(user.user_metadata?.name || user.email?.split('@')[0] || '').trim();
+  const { data, error } = await supabase.from('profiles').select('id, name, venmo, cashapp').eq('id', user.id).maybeSingle();
+  if (error) fail(error);
+  if (!data) {
+    const { error: insertError } = await supabase.from('profiles').insert({ id: user.id, name, venmo: '', cashapp: '' });
+    if (insertError) fail(insertError);
+    return { id: user.id, name, venmo: '', cashapp: '', email: user.email };
+  }
+  return { id: data.id, name: data.name, venmo: data.venmo, cashapp: data.cashapp, email: user.email };
+}
+
+async function visible(): Promise<StoredGroup[]> {
+  const { data, error } = await supabase.rpc('visible_groups');
+  if (error) fail(error);
+  const rows = (data || []) as StoredGroup[];
+  rows.forEach(remember);
+  return rows;
+}
+
+async function commit(group: Group, expected: string | null, attempt = 0): Promise<Group> {
+  const { data, error } = await supabase.rpc('save_group', { next_body: group, expected_at: expected });
+  if (error) {
+    if (error.code === '23505' && attempt < 4) {
+      return commit({ ...group, code: createGroupCode() }, expected, attempt + 1);
+    }
+    fail(error);
+  }
+  return remember(data as StoredGroup);
+}
+
+async function saveAfter(load: () => Promise<{ row: StoredGroup; next: Group }>): Promise<Group> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const { row, next } = await load();
+    try {
+      return await commit(next, row.updated_at);
+    } catch (error) {
+      if (!(error instanceof SyncError) || error.status !== 409 || attempt === 1) throw error;
+    }
+  }
+  throw new SyncError('Someone else updated this group. Try again.', 409);
+}
+
+async function change(groupId: string, update: (current: Group) => Group): Promise<Group> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const rows = await visible();
+    const current = rows.find((row) => row.body.id === groupId);
+    if (!current || !isMember(current.body, (await profile()).id)) {
+      throw new SyncError('This group is private.', 403);
+    }
+    const next = update(current.body);
+    try {
+      return await commit(next, current.updated_at);
+    } catch (error) {
+      if (!(error instanceof SyncError) || error.status !== 409 || attempt === 1) throw error;
+    }
+  }
+  throw new SyncError('Someone else updated this group. Try again.', 409);
+}
+
+function sessionFrom(data: { session: { access_token: string; expires_at?: number } | null }, person: Profile): AccountSession {
+  const session = data.session;
+  if (!session?.access_token || !session.expires_at) {
+    throw new SyncError('Check your email to finish creating the account.');
+  }
+  return { profile: person, token: session.access_token, expiresAt: session.expires_at * 1000 };
+}
+
+function importId(ownerId: string, legacy: AppState): string {
+  const raw = JSON.stringify([ownerId, legacy]);
+  let hash = 5381;
+  for (let index = 0; index < raw.length; index += 1) hash = (hash << 5) + hash + raw.charCodeAt(index);
+  return `g_import_${(hash >>> 0).toString(16)}`;
+}
+
+export function supabaseSync(): SyncClient {
+  return {
+    async list() {
+      const person = await profile();
+      return (await visible()).filter((row) => isMember(row.body, person.id)).map((row) => row.body);
+    },
+    async search(query) {
+      const person = await profile();
+      const groups = (await visible()).map((row) => {
+        if (isMember(row.body, person.id) || row.body.members.length > 0) return row.body;
+        return {
+          ...row.body,
+          members: Array.from({ length: row.member_count }, () => ({
+            id: '',
+            name: '',
+            level: '',
+            venmo: '',
+            cashapp: '',
+            role: 'player' as const,
+            guest: true,
+          })),
+        };
+      });
+      return searchGroups(groups, query, person.id);
+    },
+    async open(groupId) {
+      const person = await profile();
+      const row = (await visible()).find((item) => item.body.id === groupId);
+      if (!row) throw new SyncError('This group is private.', 403);
+      return viewGroup(row.body, person.id);
+    },
+    async createGroup(input) {
+      const person = await profile();
+      const group = createGroup({ owner: person, name: input.name, venue: input.venue, visibility: input.visibility });
+      return commit(group, null);
+    },
+    async importLegacy(legacy) {
+      const person = await profile();
+      const imported = groupFromLegacy(person, legacy);
+      imported.id = importId(person.id, legacy);
+      const existing = (await visible()).find((row) => row.body.id === imported.id && isMember(row.body, person.id));
+      return existing ? existing.body : commit(imported, null);
+    },
+    async join(code, _token, sessionId) {
+      const person = await profile();
+      return saveAfter(async () => {
+        const { data, error } = await supabase.rpc('group_by_code', { invite_code: code });
+        if (error) fail(error);
+        const row = data as StoredGroup;
+        remember(row);
+        if (sessionId !== undefined && !row.body.sessions.some((session) => session.id === sessionId)) {
+          throw new SyncError('That game is not in this group.', 404);
+        }
+        return { row, next: joinGroup(row.body, person) };
+      });
+    },
+    async joinOpen(groupId) {
+      const person = await profile();
+      return saveAfter(async () => {
+        const { data, error } = await supabase.rpc('group_for_join', { target_id: groupId });
+        if (error) fail(error);
+        const row = data as StoredGroup;
+        remember(row);
+        return { row, next: joinOpenGroup(row.body, person) };
+      });
+    },
+    async leave(groupId) {
+      const person = await profile();
+      await change(groupId, (group) => leaveGroup(group, person.id));
+    },
+    async act(groupId, action: Exclude<GroupCommand, { type: 'leave' }>) {
+      const person = await profile();
+      return change(groupId, (group) => applyGroupAction(group, { ...action, actorId: person.id }));
+    },
+    async startCheckout() {
+      throw new SyncError('Card payments are not connected yet.');
+    },
+    async confirmCheckout() {
+      throw new SyncError('Card payments are not connected yet.');
+    },
+    async signUp(input) {
+      const { data, error } = await supabase.auth.signUp({
+        email: input.email.trim(),
+        password: input.password,
+        options: { data: { name: input.name.trim() } },
+      });
+      if (error) fail(error);
+      if (!data.user || !data.session) throw new SyncError('Check your email to finish creating the account.');
+      const person = await profile();
+      return sessionFrom(data, { ...person, name: input.name.trim() || person.name });
+    },
+    async signIn(email, password) {
+      const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+      if (error) {
+        if (offline(error)) fail(error);
+        throw new SyncError("That email and password don't match.", 401);
+      }
+      return sessionFrom(data, await profile());
+    },
+    async signOut() {
+      const { error } = await supabase.auth.signOut();
+      if (error && !offline(error)) fail(error);
+    },
+    async sessionProfile() {
+      return profile();
+    },
+    async notificationsEnabled() {
+      return false;
+    },
+    async setNotificationToken() {
+      return false;
+    },
+    async saveAccount(update: ProfileUpdate) {
+      const person = await profile();
+      const name = update.name.trim();
+      if (!name) throw new SyncError('Add your name first.');
+      const next = { ...person, name, venmo: normalizeHandle(update.venmo), cashapp: normalizeHandle(update.cashapp) };
+      const { error } = await supabase.from('profiles').update({
+        name: next.name,
+        venmo: next.venmo,
+        cashapp: next.cashapp,
+        updated_at: new Date().toISOString(),
+      }).eq('id', person.id);
+      if (error) fail(error);
+      const mine = (await visible()).filter((row) => isMember(row.body, person.id));
+      for (const row of mine) {
+        await commit(applyGroupAction(row.body, {
+          type: 'update-self',
+          actorId: person.id,
+          name: next.name,
+          venmo: next.venmo,
+          cashapp: next.cashapp,
+        }), row.updated_at);
+      }
+      return next;
+    },
+    async demoAvailable() {
+      return false;
+    },
+    async cardsConnected() {
+      return false;
+    },
+  };
+}

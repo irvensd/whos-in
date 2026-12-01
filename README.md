@@ -32,7 +32,16 @@ In a second terminal, start Expo.
 npx expo start
 ```
 
-The group server listens on port 8787. For a deployed app, point `EXPO_PUBLIC_SYNC_URL` to the HTTPS address of the group server and keep `server/data.json` on a persistent volume. Deploy the updated client and server together. Users upgrading from a build that stored only a profile will sign in again with their existing accounts.
+Accounts and groups are stored in the Supabase project `whos-in`. Copy `.env.example` to `.env.local` and set:
+
+```bash
+EXPO_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+EXPO_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
+```
+
+Restart Expo after changing those values. Sign-up and sign-in go through Supabase Auth. Games, replies, and payments are saved in Postgres, so phones do not need the laptop group server. Card checkout and push alerts stay off on this path.
+
+The group server listens on port 8787 when Supabase is not configured. For a deployed app that still uses it, point `EXPO_PUBLIC_SYNC_URL` to the HTTPS address of the group server and keep `server/data.json` on a persistent volume. Deploy the updated client and server together. Users upgrading from a build that stored only a profile will sign in again with their existing accounts.
 
 Set `EXPO_PUBLIC_INVITE_WEB_URL` to the deployed Expo web app's HTTPS base URL when building a native app for sharing invites in text messages. The web app uses its own address by default. Local development can use the Expo deep link.
 

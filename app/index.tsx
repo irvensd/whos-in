@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GameCard } from '../src/components/GameCard';
+import { HomeHeader, QuickActions, Welcome } from '../src/components/HomeStart';
 import { RsvpButtons } from '../src/components/RsvpButtons';
 import { DemoAccountSwitcher, SignInForm } from '../src/components/SignInForm';
 import { Button, Card, Flash, Hero, Hint, Row, Screen, SectionLabel, textStyles } from '../src/components/ui';
@@ -88,35 +89,22 @@ export default function HomeScreen() {
             />
           }
         >
-          <View style={styles.nameRow}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`${profile.name}, You`} onPress={() => router.push('/you')} hitSlop={8}>
-              <Text style={styles.name}>
-                {profile.name}
-                <Text style={styles.nameYou}> · You</Text>
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              onPress={async () => {
-                try {
-                  await store.signOut();
-                  setFlash('');
-                } catch (error) {
-                  setFlash(error instanceof Error ? error.message : 'Could not finish signing out.');
-                }
-              }}
-            >
-              <Text style={{ ...textStyles.strong, color: colors.faint }}>Sign out</Text>
-            </Pressable>
-          </View>
+          <HomeHeader name={profile.name} onProfile={() => router.push('/you')} />
           <Flash text={flash} />
-          {!online ? <Hint>Other phones can't see changes until the group server is reachable.</Hint> : null}
-          {next ? (
+          {!online ? <Hint>Other phones can't see changes until Who's In is reachable.</Hint> : null}
+          {state.groups.length === 0 ? (
+            <Welcome
+              onCreate={() => router.push('/new-group')}
+              onJoin={() => router.push('/join')}
+              onBrowse={() => router.push('/search')}
+            />
+          ) : null}
+          {state.groups.length === 0 ? null : next ? (
             <NextGame game={next} viewerId={profile.id} saving={savingReply} onReply={(choice) => reply(next, choice)} />
           ) : (
             <Hero kicker="Next game" title="Nothing scheduled" />
           )}
-          <Row>
+          {state.groups.length === 0 ? null : <Row>
             {schedulingGroups.length > 0 ? (
               <Button
                 label="Schedule game"
@@ -128,7 +116,7 @@ export default function HomeScreen() {
               />
             ) : null}
             <Button label="History" variant="secondary" onPress={() => router.push('/history')} />
-          </Row>
+          </Row>}
           {choosingGroup && schedulingGroups.length > 1 ? (
             <Card>
               <SectionLabel>Choose a group</SectionLabel>
@@ -149,12 +137,9 @@ export default function HomeScreen() {
               {waiting.map((game) => <GameCard key={`${game.group.id}/${game.session.id}`} {...game} viewerId={profile.id} showGroup />)}
             </View>
           ) : null}
-          <View style={{ gap: 10 }}>
+          {state.groups.length === 0 ? null : <View style={{ gap: 10 }}>
             <SectionLabel>Groups</SectionLabel>
-            {state.groups.length === 0 ? (
-              <Hint>Start one, or join with a code.</Hint>
-            ) : (
-              state.groups.map((group) => {
+            {state.groups.map((group) => {
                 const nextInGroup = upcoming.find((game) => game.group.id === group.id)?.session;
                 return (
                   <Pressable
@@ -172,20 +157,13 @@ export default function HomeScreen() {
                     {group.venue ? <Text style={styles.cardMeta}>{group.venue}</Text> : null}
                   </Pressable>
                 );
-              })
-            )}
-          </View>
-          <View style={{ flexDirection: 'row', gap: 22 }}>
-            <Pressable accessibilityRole="button" onPress={() => router.push('/new-group')}>
-              <Text style={textStyles.strong}>New group</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" onPress={() => router.push('/join')}>
-              <Text style={textStyles.strong}>Join</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" onPress={() => router.push('/search')}>
-              <Text style={textStyles.strong}>Search</Text>
-            </Pressable>
-          </View>
+              })}
+            <QuickActions
+              onCreate={() => router.push('/new-group')}
+              onJoin={() => router.push('/join')}
+              onBrowse={() => router.push('/search')}
+            />
+          </View>}
           {demoMode ? <DemoAccountSwitcher currentId={profile.id} /> : null}
           {guide ? <Hint>{guide}</Hint> : null}
         </ScrollView>
@@ -234,9 +212,6 @@ function NextGame({ game: { group, session }, viewerId, saving, onReply }: {
 
 const styles = StyleSheet.create({
   content: { alignSelf: 'center', width: '100%', maxWidth: 720, paddingTop: 12, paddingBottom: 36, gap: 16 },
-  nameRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  name: { ...textStyles.strong, fontSize: 22, letterSpacing: -0.5 },
-  nameYou: { ...textStyles.strong, fontSize: 22, letterSpacing: -0.5, color: colors.faint },
   gameStats: { flexDirection: 'row', gap: 16, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(255,255,255,0.24)', paddingTop: 12 },
   gameStat: { flex: 1, gap: 3 },
   statLabel: { ...textStyles.strong, fontSize: 13, color: 'rgba(255,255,255,0.76)' },

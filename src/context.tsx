@@ -3,6 +3,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { emptyLocal } from './groups';
 import { accountSessionStorage } from './session-storage';
 import { createStore, type Store } from './store';
+import { supabaseSync } from './supabase-sync';
+import { supabaseConfigured } from './supabase';
 import { httpSync } from './sync-client';
 import { syncBaseUrl } from './sync';
 import type { LocalState } from './types';
@@ -22,8 +24,9 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const store = useMemo(() => {
-    const server = syncBaseUrl();
-    return createStore(AsyncStorage, httpSync(server), accountSessionStorage(server));
+    const server = supabaseConfigured() ? process.env.EXPO_PUBLIC_SUPABASE_URL || '' : syncBaseUrl();
+    const client = supabaseConfigured() ? supabaseSync() : httpSync(server);
+    return createStore(AsyncStorage, client, accountSessionStorage(server));
   }, []);
   const [state, setState] = useState<LocalState>(emptyLocal());
   const [ready, setReady] = useState(false);
