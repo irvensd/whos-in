@@ -115,24 +115,13 @@ export default function GroupSettingsScreen() {
         <Card>
           <Text style={textStyles.cardTitle}>{delegate ? delegate.name : 'You'}</Text>
           <Hint>{delegate ? 'Has this week, until Sunday.' : 'You have this week.'}</Hint>
-          <View style={{ gap: 6 }}>
-            <Text style={textStyles.strong}>{delegate ? `What ${delegate.name} can do` : 'What you can do'}</Text>
-            <Hint>Start a day, and repeat last week.</Hint>
-            <Hint>Set the courts, the time, and the fee.</Hint>
-            <Hint>Open Money and mark who has paid.</Hint>
-          </View>
-          <Hint>
-            {delegate
-              ? "You can't start a day or mark payments until Sunday. They can't change public or private, or hand the week to anyone else."
-              : 'Hand the week to someone else when you want them to schedule and mark payments.'}
-          </Hint>
           <Button label={picking ? 'Close' : 'Choose someone'} variant={delegate ? 'ghost' : 'primary'} onPress={() => setPicking((open) => !open)} />
         </Card>
 
         {picking ? (
           <>
             <Field label="Their name" value={query} onChangeText={setQuery} placeholder="Robin" />
-            {!needle ? <Hint>Type a name. People stay hidden until you do. Try Robin.</Hint> : null}
+            {!needle ? <Hint>Type a name.</Hint> : null}
             {matches.map((person) => (
               <Pressable
                 key={person.id}
@@ -151,7 +140,7 @@ export default function GroupSettingsScreen() {
                 </Card>
               </Pressable>
             ))}
-            {needle && !matches.length ? <Hint>No one in the app by that name. Someone without the app can't take this week.</Hint> : null}
+            {needle && !matches.length ? <Hint>No one in the app by that name.</Hint> : null}
           </>
         ) : null}
       </ScrollView>

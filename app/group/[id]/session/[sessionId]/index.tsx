@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Platform, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 import { GroupLoadNotice, GroupLoadScreen } from '../../../../../src/components/GroupLoadNotice';
 import { RsvpButtons } from '../../../../../src/components/RsvpButtons';
-import { Button, Chip, Field, Flash, Hint, Lede, Screen, SectionLabel, Segment, textStyles, Title } from '../../../../../src/components/ui';
+import { Avatar, Button, Chip, Field, Flash, Hint, Lede, Screen, SectionLabel, Segment, textStyles, Title } from '../../../../../src/components/ui';
 import { useApp } from '../../../../../src/context';
 import { canRunWeek, isMember, isOrganizer, sessionShareText } from '../../../../../src/groups';
 import { gameInviteTarget } from '../../../../../src/invites';
@@ -261,6 +261,7 @@ export default function TallyScreen() {
                 onPress={() => setEditingId(open ? null : person.id)}
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  <Avatar name={person.name} />
                   <Text style={[textStyles.strong, { flex: 1 }]}>{yours ? `${person.name} · You` : person.name}</Text>
                   {word ? <Text style={{ ...textStyles.strong, color: word.color }}>{word.label}</Text> : null}
                 </View>

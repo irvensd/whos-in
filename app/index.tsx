@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -9,9 +10,9 @@ import { DemoAccountSwitcher, SignInForm } from '../src/components/SignInForm';
 import { Button, Card, Flash, Hero, Hint, Row, Screen, SectionLabel, textStyles } from '../src/components/ui';
 import { useApp } from '../src/context';
 import { demoPeople } from '../src/demo';
-import { canRunWeek, isOrganizer } from '../src/groups';
+import { canRunWeek } from '../src/groups';
 import { formatSessionWhen, formatWeekday, replyForTap, sessionStats } from '../src/logic';
-import { gameSchedule, gameVenue, playerRsvpLabel, type ScheduledGame } from '../src/schedule';
+import { gameSchedule, gameVenue, type ScheduledGame } from '../src/schedule';
 import { colors } from '../src/theme';
 import type { RsvpChoice } from '../src/types';
 
@@ -151,7 +152,7 @@ export default function HomeScreen() {
                   >
                     <View style={styles.cardTop}>
                       <Text style={[textStyles.cardTitle, { flex: 1 }]}>{group.name}</Text>
-                      <Text style={styles.chevron}>›</Text>
+                      <Ionicons name="chevron-forward" size={20} color={colors.faint} />
                     </View>
                     <Text style={styles.cardMeta}>{nextInGroup ? formatWeekday(nextInGroup.date) : 'No upcoming game'}</Text>
                     {group.venue ? <Text style={styles.cardMeta}>{group.venue}</Text> : null}
@@ -179,46 +180,24 @@ function NextGame({ game: { group, session }, viewerId, saving, onReply }: {
   onReply: (choice: RsvpChoice) => void;
 }) {
   const router = useRouter();
-  const stats = sessionStats(session);
-  const params = { id: group.id, sessionId: session.id };
-  const pathname = '/group/[id]/session/[sessionId]';
+  const when = formatSessionWhen(session);
+  const venue = gameVenue(group, session);
 
   return (
-    <Hero kicker="Next game" title={formatSessionWhen(session)} subtitle={`${gameVenue(group, session)}  ·  ${group.name}`}>
-      <View style={styles.gameStats}>
-        <View style={styles.gameStat}>
-          <Text style={styles.statLabel}>Available spots</Text>
-          <Text style={styles.statValue}>{`${stats.open} of ${stats.cap}`}</Text>
-        </View>
-        <View style={styles.gameStat} role="status" accessibilityLiveRegion="polite">
-          <Text style={styles.statLabel}>My RSVP</Text>
-          <Text style={styles.statValue}>{playerRsvpLabel(session, viewerId)}</Text>
-        </View>
-      </View>
-      <RsvpButtons status={session.rsvps?.[viewerId] || ''} full={stats.open === 0} disabled={saving} onReply={onReply} onDark />
-      <View style={styles.gameActions}>
-        <Pressable accessibilityRole="button" onPress={() => router.push({ pathname, params })} style={styles.gameAction}>
-          <Text style={styles.gameActionLabel}>Game details ›</Text>
-        </Pressable>
-        {isOrganizer(group, viewerId) && stats.waitlist > 0 ? (
-          <Pressable accessibilityRole="button" onPress={() => router.push({ pathname, params: { ...params, roster: 'waitlist' } })} style={styles.gameAction}>
-            <Text style={styles.gameActionLabel}>{`Waitlist · ${stats.waitlist} ›`}</Text>
-          </Pressable>
-        ) : null}
-      </View>
+    <Hero
+      kicker="Next game"
+      title={when}
+      subtitle={venue}
+      accessibilityLabel={`Open ${when}, ${venue}`}
+      onPress={() => router.push({ pathname: '/group/[id]/session/[sessionId]', params: { id: group.id, sessionId: session.id } })}
+    >
+      <RsvpButtons status={session.rsvps?.[viewerId] || ''} full={sessionStats(session).open === 0} disabled={saving} onReply={onReply} onDark />
     </Hero>
   );
 }
 
 const styles = StyleSheet.create({
   content: { alignSelf: 'center', width: '100%', maxWidth: 720, paddingTop: 12, paddingBottom: 36, gap: 16 },
-  gameStats: { flexDirection: 'row', gap: 16, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(255,255,255,0.24)', paddingTop: 12 },
-  gameStat: { flex: 1, gap: 3 },
-  statLabel: { ...textStyles.strong, fontSize: 13, color: 'rgba(255,255,255,0.76)' },
-  statValue: { ...textStyles.cardTitle, color: colors.white },
-  gameActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 },
-  gameAction: { minHeight: 44, justifyContent: 'center' },
-  gameActionLabel: { ...textStyles.strong, color: colors.lime },
   groupCard: {
     backgroundColor: colors.card,
     borderRadius: 20,
@@ -229,6 +208,5 @@ const styles = StyleSheet.create({
   },
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   cardMeta: { ...textStyles.strong, color: colors.muted, fontWeight: '500' },
-  chevron: { ...textStyles.cardTitle, color: colors.faint },
   pressed: { opacity: 0.72 },
 });

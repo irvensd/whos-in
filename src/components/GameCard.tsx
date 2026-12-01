@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatSessionWhen, sessionStats } from '../logic';
@@ -31,7 +32,7 @@ export function GameCard({ group, session, viewerId, showGroup, historical }: Sc
       <View style={styles.top}>
         <Text style={[textStyles.cardTitle, { flex: 1 }]}>{when}</Text>
         {canceled ? <Badge label="Canceled" tone="out" /> : null}
-        <Text style={styles.chevron}>›</Text>
+        <Ionicons name="chevron-forward" size={20} color={colors.faint} />
       </View>
       <Hint>{canceled ? venue : details.join('  ·  ')}</Hint>
     </Pressable>
@@ -42,6 +43,5 @@ const styles = StyleSheet.create({
   card: { backgroundColor: colors.card, borderRadius: 20, padding: 14, gap: 4, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
   playing: { borderLeftWidth: 4, borderLeftColor: colors.in },
   top: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  chevron: { ...textStyles.cardTitle, color: colors.faint },
   pressed: { opacity: 0.72 },
 });

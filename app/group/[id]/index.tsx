@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GameCard } from '../../../src/components/GameCard';
 import { GroupLoadNotice, GroupLoadScreen } from '../../../src/components/GroupLoadNotice';
-import { Button, Confirm, Field, Flash, Hint, Lede, Row, Screen, SectionLabel, textStyles } from '../../../src/components/ui';
+import { Avatar, Button, Confirm, Field, Flash, Hint, Lede, Row, Screen, SectionLabel, textStyles } from '../../../src/components/ui';
 import { useApp } from '../../../src/context';
 import { canRunWeek, creatorId, groupShareText, isCreator, isMember, isOrganizer, weekDelegate } from '../../../src/groups';
 import { gameSchedule } from '../../../src/schedule';
@@ -207,6 +207,7 @@ function PeopleList({
             key={person.id}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }}
           >
+            <Avatar name={person.name} />
             <Text style={[textStyles.strong, { flex: 1 }]}>{person.id === youId ? `${person.name} · You` : person.name}</Text>
             {note ? <Text style={{ ...textStyles.strong, color: colors.faint }}>{note}</Text> : null}
           </View>

@@ -50,18 +50,35 @@ export function Hero({
   title,
   subtitle,
   children,
+  onPress,
+  accessibilityLabel,
 }: {
   kicker: string;
   title: string;
   subtitle?: string;
   children?: ReactNode;
+  onPress?: () => void;
+  accessibilityLabel?: string;
 }) {
+  const passThrough = onPress ? 'none' : 'auto';
   return (
     <View style={styles.hero}>
-      <Text style={styles.heroKicker}>{kicker}</Text>
-      <Text style={styles.heroTitle}>{title}</Text>
-      {subtitle ? <Text style={styles.heroSub}>{subtitle}</Text> : null}
-      {children}
+      {onPress ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={accessibilityLabel ?? [kicker, title, subtitle].filter(Boolean).join(', ')}
+          onPress={onPress}
+          style={({ pressed }) => [
+            StyleSheet.absoluteFill,
+            { borderRadius: 28 },
+            pressed && { backgroundColor: 'rgba(255,255,255,0.06)' },
+          ]}
+        />
+      ) : null}
+      <Text pointerEvents={passThrough} style={styles.heroKicker}>{kicker}</Text>
+      <Text pointerEvents={passThrough} style={styles.heroTitle}>{title}</Text>
+      {subtitle ? <Text pointerEvents={passThrough} style={styles.heroSub}>{subtitle}</Text> : null}
+      {onPress ? <View pointerEvents="box-none">{children}</View> : children}
     </View>
   );
 }
@@ -463,18 +480,18 @@ const styles = StyleSheet.create({
     marginTop: -6,
   },
   avatar: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: colors.wash,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.court,
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarText: {
     ...type,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
-    color: colors.court,
+    color: colors.lime,
     letterSpacing: -0.3,
   },
   flash: {
