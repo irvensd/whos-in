@@ -3,7 +3,7 @@ import { ScrollView } from 'react-native';
 import { SessionForm } from '../../../src/components/SessionForm';
 import { Button, Flash, Lede, Screen } from '../../../src/components/ui';
 import { useApp } from '../../../src/context';
-import { canRunWeek } from '../../../src/groups';
+import { canRunWeek, weekDelegate } from '../../../src/groups';
 import { newSessionDraft } from '../../../src/logic';
 
 export default function NewGroupSessionScreen() {
@@ -22,10 +22,11 @@ export default function NewGroupSessionScreen() {
     );
   }
 
+  const delegate = weekDelegate(group);
   if (!canRunWeek(group, profile.id)) {
     return (
       <Screen>
-        <Lede>The host or this week’s delegate can schedule a game.</Lede>
+        <Lede>{delegate ? `${delegate.name} has this week, until Sunday.` : 'The host schedules the games.'}</Lede>
         <Button label="Back" onPress={() => router.back()} />
       </Screen>
     );

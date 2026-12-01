@@ -121,7 +121,11 @@ export default function GroupSettingsScreen() {
             <Hint>Set the courts, the time, and the fee.</Hint>
             <Hint>Open Money and mark who has paid.</Hint>
           </View>
-          <Hint>You can still do those too. They cannot change public or private, and they cannot hand the week to anyone else.</Hint>
+          <Hint>
+            {delegate
+              ? "You can't start a day or mark payments until Sunday. They can't change public or private, or hand the week to anyone else."
+              : 'Hand the week to someone else when you want them to schedule and mark payments.'}
+          </Hint>
           <Row>
             {delegate ? <Button label="I'll handle it" variant="secondary" onPress={() => saveDelegate('')} /> : null}
             <Button label={picking ? 'Close' : 'Choose someone'} variant={delegate ? 'ghost' : 'primary'} onPress={() => setPicking((open) => !open)} />

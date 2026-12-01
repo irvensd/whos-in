@@ -4,7 +4,7 @@ import { ScrollView } from 'react-native';
 import { SessionForm } from '../../../../../src/components/SessionForm';
 import { Button, Confirm, Flash, Lede, Screen } from '../../../../../src/components/ui';
 import { useApp } from '../../../../../src/context';
-import { canRunWeek } from '../../../../../src/groups';
+import { canRunWeek, weekDelegate } from '../../../../../src/groups';
 
 export default function EditSessionScreen() {
   const { id, sessionId } = useLocalSearchParams<{ id: string; sessionId: string }>();
@@ -30,10 +30,11 @@ export default function EditSessionScreen() {
 
   if (canceled) return null;
 
+  const delegate = weekDelegate(group);
   if (!canRunWeek(group, profile.id)) {
     return (
       <Screen>
-        <Lede>The host sets the courts, the cap, and the fee.</Lede>
+        <Lede>{delegate ? `${delegate.name} has this week, until Sunday.` : 'The host sets the courts, the cap, and the fee.'}</Lede>
         <Button label="Back to the day" onPress={() => router.back()} />
       </Screen>
     );

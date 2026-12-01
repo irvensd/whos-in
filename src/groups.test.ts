@@ -1,5 +1,5 @@
 import { ensureDemoGroups, demoGroups } from './demo';
-import { applyGroupAction, createGroup, groupShareText, joinGroup, joinOpenGroup, leaveGroup, searchGroups, sessionShareText, viewGroup } from './groups';
+import { applyGroupAction, canRunWeek, createGroup, groupShareText, joinGroup, joinOpenGroup, leaveGroup, searchGroups, sessionShareText, viewGroup } from './groups';
 import { gameInviteTarget, readInvite, webInviteUrl } from './invites';
 import { perPlayerFee, sessionStats } from './logic';
 import type { Profile } from './types';
@@ -126,6 +126,22 @@ describe('groups', () => {
     group = applyGroupAction(group, { type: 'create-session', actorId: blair.id, draft: draft() });
     expect(group.sessions).toHaveLength(1);
     expect(() => applyGroupAction(group, { type: 'set-delegate', actorId: blair.id, memberId: alex.id })).toThrow(/created/);
+    expect(() => applyGroupAction(group, { type: 'create-session', actorId: alex.id, draft: draft() })).toThrow(/Blair has this week/);
+    const sessionId = group.sessions[0].id;
+    group = applyGroupAction(group, { type: 'rsvp', actorId: blair.id, sessionId, memberId: blair.id, status: 'in' });
+    group = applyGroupAction(group, { type: 'record-payment', actorId: blair.id, sessionId, memberId: blair.id, method: 'cash', amountCents: 1600 });
+    expect(group.sessions[0].payments).toMatchObject([{ memberId: blair.id, method: 'cash', amountCents: 1600 }]);
+    expect(() => applyGroupAction(group, { type: 'void-payment', actorId: alex.id, sessionId, paymentId: group.sessions[0].payments?.[0].id || '' })).toThrow(/Blair has this week/);
+    const monday = group.settings.delegateWeek?.split('-').map(Number) ?? [];
+    const weekStart = new Date(monday[0], monday[1] - 1, monday[2], 12);
+    const sunday = new Date(weekStart);
+    sunday.setDate(weekStart.getDate() + 6);
+    const nextMonday = new Date(weekStart);
+    nextMonday.setDate(weekStart.getDate() + 7);
+    expect(canRunWeek(group, blair.id, sunday)).toBe(true);
+    expect(canRunWeek(group, alex.id, sunday)).toBe(false);
+    expect(canRunWeek(group, alex.id, nextMonday)).toBe(true);
+    expect(canRunWeek(group, blair.id, nextMonday)).toBe(false);
   });
 
   it('records manual payments for guests and members without changing either RSVP', () => {

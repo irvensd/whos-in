@@ -87,7 +87,9 @@ export function weekDelegate(group: Group, now = new Date()): Member | null {
 }
 
 export function canRunWeek(group: Group, memberId: string, now = new Date()): boolean {
-  return isCreator(group, memberId) || weekDelegate(group, now)?.id === memberId;
+  const delegate = weekDelegate(group, now);
+  if (delegate) return delegate.id === memberId;
+  return isCreator(group, memberId);
 }
 
 export function isMember(group: Group, memberId: string): boolean {
@@ -543,7 +545,10 @@ function updateGroupSession(group: Group, sessionId: string, update: (session: S
 
 function requireWeekRunner(group: Group, actorId: string): Member {
   const member = requireMember(group, actorId);
-  if (!canRunWeek(group, actorId)) throw new GroupError('Only the host can do that this week.', 403);
+  if (!canRunWeek(group, actorId)) {
+    const delegate = weekDelegate(group);
+    throw new GroupError(delegate ? `${delegate.name} has this week.` : 'Only the host can do that this week.', 403);
+  }
   return member;
 }
 
