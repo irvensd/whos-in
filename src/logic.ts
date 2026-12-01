@@ -45,6 +45,11 @@ export function formatMoney(n: number): string {
   return roundMoney(n).toFixed(2);
 }
 
+function shareAmount(amount: number): string {
+  const rounded = roundMoney(amount);
+  return Number.isInteger(rounded) ? `$${rounded}` : `$${formatMoney(rounded)}`;
+}
+
 export type PlayerCharge = {
   courtCents: number;
   cardCents: number;
@@ -313,6 +318,38 @@ export function formatSessionWhen(session: Pick<Session, 'date' | 'time'>, inclu
   const day = formatWeekday(session.date, includeYear);
   const time = formatTimeShort(session.time);
   return [day, time].filter(Boolean).join(' ');
+}
+
+export function isDayBefore(session: Pick<Session, 'date'>, now = new Date()): boolean {
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  return formatISODate(tomorrow) === session.date;
+}
+
+/** One line for the person running the week, on the day before the game. */
+export function nightBeforeSummary(session: Session, now = new Date()): string | null {
+  if (session.canceledAt != null || !isDayBefore(session, now)) return null;
+  const stats = sessionStats(session);
+  const parts = [`${stats.in} in`];
+  if (stats.maybe > 0) parts.push(`${stats.maybe} maybe`);
+  const fee = perPlayerFee(session);
+  if (fee > 0) parts.push(`${shareAmount(fee)} each`);
+  return `${parts.join(', ')}.`;
+}
+
+function joinNames(names: string[]): string {
+  if (names.length <= 1) return names[0] || '';
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
+}
+
+/** A note the host can send to the maybes when the court still has room. */
+export function askMaybesText(session: Session, players: Player[], venue = session.venue): string | null {
+  const names = namesFor(idsByStatus(session, 'maybe'), players);
+  const open = sessionStats(session).open;
+  if (!names.length || open <= 0) return null;
+  const spots = open === 1 ? '1 spot left' : `${open} spots left`;
+  const where = venue.trim() || 'the court';
+  return `${joinNames(names)}: ${spots} ${formatSessionWhen(session)} at ${where}. Are you in?`;
 }
 
 export function inviteText(session: Session): string {

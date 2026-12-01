@@ -44,6 +44,8 @@ export type Session = {
   confirmedCount?: number;
   waitlistCount?: number;
   feeLocked?: number;
+  /** This day is at the group's indoor court. */
+  indoors?: boolean;
   canceledAt?: number;
   createdAt: number;
 };
@@ -54,6 +56,7 @@ export type Settings = {
   defaultCourts: number;
   venmo: string;
   cashapp: string;
+  backupVenue?: string;
   delegateId?: string;
   delegateWeek?: string;
 };

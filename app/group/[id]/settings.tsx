@@ -14,6 +14,8 @@ export default function GroupSettingsScreen() {
   const [query, setQuery] = useState('');
   const [paymentLinks, setPaymentLinks] = useState<{ venmo: string; cashapp: string } | null>(null);
   const [savingLinks, setSavingLinks] = useState(false);
+  const [backupDraft, setBackupDraft] = useState<string | null>(null);
+  const [savingBackup, setSavingBackup] = useState(false);
   const group = state.groups.find((item) => item.id === id);
   const profile = state.profile;
 
@@ -37,6 +39,7 @@ export default function GroupSettingsScreen() {
 
   const delegate = weekDelegate(group);
   const { venmo, cashapp } = paymentLinks ?? group.settings;
+  const backupVenue = backupDraft ?? group.settings.backupVenue ?? '';
   const needle = query.trim().toLowerCase();
   const matches = needle
     ? group.members
@@ -61,6 +64,19 @@ export default function GroupSettingsScreen() {
       setFlash('Open the app as them to see this week.');
     } catch (error) {
       setFlash(error instanceof Error ? error.message : 'Could not update this week.');
+    }
+  };
+
+  const saveBackup = async () => {
+    setSavingBackup(true);
+    try {
+      await store.updateSettings(group.id, { backupVenue });
+      setBackupDraft(null);
+      setFlash('Indoor court saved.');
+    } catch (error) {
+      setFlash(error instanceof Error ? error.message : 'Could not save the indoor court.');
+    } finally {
+      setSavingBackup(false);
     }
   };
 
@@ -102,6 +118,13 @@ export default function GroupSettingsScreen() {
             <Button label="Private" variant={group.visibility === 'private' ? 'primary' : 'ghost'} onPress={() => saveVisibility('private')} />
             <Button label="Public" variant={group.visibility === 'public' ? 'primary' : 'ghost'} onPress={() => saveVisibility('public')} />
           </Row>
+        </Card>
+
+        <Card>
+          <Text style={textStyles.cardTitle}>Indoor court</Text>
+          <Hint>Where the game goes when it rains.</Hint>
+          <Field label="Indoor court" value={backupVenue} onChangeText={setBackupDraft} placeholder="Life Time" />
+          <Button label={savingBackup ? 'Saving…' : 'Save indoor court'} disabled={savingBackup || backupVenue === (group.settings.backupVenue ?? '')} onPress={saveBackup} />
         </Card>
 
         <Card>

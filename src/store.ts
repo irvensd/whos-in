@@ -284,6 +284,9 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     async updateSettings(groupId: string, settings: Partial<GroupDefaults>) {
       return act(groupId, { type: 'update-settings', settings });
     },
+    async moveIndoors(groupId: string, sessionId: string) {
+      return act(groupId, { type: 'move-indoors', sessionId });
+    },
     async saveProfile(update: ProfileUpdate) {
       const profile = await withSession((token) => client.saveAccount(update, token));
       const { id: actorId, name, venmo, cashapp } = profile;

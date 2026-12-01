@@ -11,8 +11,9 @@ import { Button, Card, Flash, Hero, Hint, Row, Screen, SectionLabel, textStyles 
 import { useApp } from '../src/context';
 import { demoPeople } from '../src/demo';
 import { canRunWeek } from '../src/groups';
-import { formatSessionWhen, formatWeekday, replyForTap, sessionStats } from '../src/logic';
-import { gameSchedule, gameVenue, type ScheduledGame } from '../src/schedule';
+import { askMaybesText, formatSessionWhen, formatWeekday, nightBeforeSummary, replyForTap, sessionStats } from '../src/logic';
+import { canMoveIndoors, gameSchedule, gameVenue, type ScheduledGame } from '../src/schedule';
+import { shareText } from '../src/share';
 import { colors } from '../src/theme';
 import type { RsvpChoice } from '../src/types';
 
@@ -101,7 +102,26 @@ export default function HomeScreen() {
             />
           ) : null}
           {state.groups.length === 0 ? null : next ? (
-            <NextGame game={next} viewerId={profile.id} saving={savingReply} onReply={(choice) => reply(next, choice)} />
+            <NextGame
+              game={next}
+              viewerId={profile.id}
+              saving={savingReply}
+              onReply={(choice) => reply(next, choice)}
+              onAsk={async () => {
+                const message = askMaybesText(next.session, next.group.members, gameVenue(next.group, next.session));
+                if (!message) return;
+                const result = await shareText(message);
+                if (result) setFlash(result);
+              }}
+              onMove={async () => {
+                try {
+                  await store.moveIndoors(next.group.id, next.session.id);
+                  setFlash('Moved indoors.');
+                } catch (error) {
+                  setFlash(error instanceof Error ? error.message : 'Could not move the game indoors.');
+                }
+              }}
+            />
           ) : (
             <Hero kicker="Next game" title="Nothing scheduled" />
           )}
@@ -142,6 +162,7 @@ export default function HomeScreen() {
             <SectionLabel>Groups</SectionLabel>
             {state.groups.map((group) => {
                 const nextInGroup = upcoming.find((game) => game.group.id === group.id)?.session;
+                const place = nextInGroup ? gameVenue(group, nextInGroup) : group.venue;
                 return (
                   <Pressable
                     key={group.id}
@@ -155,7 +176,7 @@ export default function HomeScreen() {
                       <Ionicons name="chevron-forward" size={20} color={colors.faint} />
                     </View>
                     <Text style={styles.cardMeta}>{nextInGroup ? formatWeekday(nextInGroup.date) : 'No upcoming game'}</Text>
-                    {group.venue ? <Text style={styles.cardMeta}>{group.venue}</Text> : null}
+                    {place ? <Text style={styles.cardMeta}>{place}</Text> : null}
                   </Pressable>
                 );
               })}
@@ -173,15 +194,20 @@ export default function HomeScreen() {
   );
 }
 
-function NextGame({ game: { group, session }, viewerId, saving, onReply }: {
+function NextGame({ game: { group, session }, viewerId, saving, onReply, onAsk, onMove }: {
   game: ScheduledGame;
   viewerId: string;
   saving: boolean;
   onReply: (choice: RsvpChoice) => void;
+  onAsk: () => void;
+  onMove: () => void;
 }) {
   const router = useRouter();
   const when = formatSessionWhen(session);
   const venue = gameVenue(group, session);
+  const summary = canRunWeek(group, viewerId) ? nightBeforeSummary(session) : null;
+  const canAsk = summary != null && askMaybesText(session, group.members, venue) != null;
+  const canMove = canRunWeek(group, viewerId) && canMoveIndoors(group, session);
 
   return (
     <Hero
@@ -191,6 +217,22 @@ function NextGame({ game: { group, session }, viewerId, saving, onReply }: {
       accessibilityLabel={`Open ${when}, ${venue}`}
       onPress={() => router.push({ pathname: '/group/[id]/session/[sessionId]', params: { id: group.id, sessionId: session.id } })}
     >
+      {session.indoors ? <Text style={styles.nightLine}>Moved indoors.</Text> : null}
+      {summary ? (
+        <View style={{ gap: 2 }}>
+          <Text style={styles.nightLine}>{summary}</Text>
+          {canAsk ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Ask the maybes" onPress={onAsk} style={styles.ask}>
+              <Text style={styles.askLabel}>Ask the maybes</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+      {canMove ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Move it indoors" onPress={onMove} style={styles.ask}>
+          <Text style={styles.askLabel}>Move it indoors</Text>
+        </Pressable>
+      ) : null}
       <RsvpButtons status={session.rsvps?.[viewerId] || ''} full={sessionStats(session).open === 0} disabled={saving} onReply={onReply} onDark />
     </Hero>
   );
@@ -198,6 +240,9 @@ function NextGame({ game: { group, session }, viewerId, saving, onReply }: {
 
 const styles = StyleSheet.create({
   content: { alignSelf: 'center', width: '100%', maxWidth: 720, paddingTop: 12, paddingBottom: 36, gap: 16 },
+  nightLine: { ...textStyles.strong, fontSize: 15, fontWeight: '500', color: 'rgba(255,255,255,0.82)' },
+  ask: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
+  askLabel: { ...textStyles.strong, color: colors.lime },
   groupCard: {
     backgroundColor: colors.card,
     borderRadius: 20,

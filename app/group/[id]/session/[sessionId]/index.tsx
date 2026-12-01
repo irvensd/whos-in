@@ -7,8 +7,8 @@ import { Avatar, Button, Chip, Field, Flash, Hint, Lede, Screen, SectionLabel, S
 import { useApp } from '../../../../../src/context';
 import { canRunWeek, isMember, isOrganizer, sessionShareText } from '../../../../../src/groups';
 import { gameInviteTarget } from '../../../../../src/invites';
-import { formatSessionWhen, replyForTap, sessionStats, waitlistIds } from '../../../../../src/logic';
-import { gameVenue } from '../../../../../src/schedule';
+import { askMaybesText, formatSessionWhen, nightBeforeSummary, replyForTap, sessionStats, waitlistIds } from '../../../../../src/logic';
+import { canMoveIndoors, gameVenue } from '../../../../../src/schedule';
 import { copyText, inviteHref, shareText } from '../../../../../src/share';
 import { colors } from '../../../../../src/theme';
 import type { Member, RsvpChoice, RsvpReply } from '../../../../../src/types';
@@ -69,7 +69,7 @@ export default function TallyScreen() {
   if (session.canceledAt != null) {
     return (
       <Screen>
-        <Stack.Screen options={{ title: session.venue || group.name }} />
+        <Stack.Screen options={{ title: gameVenue(group, session) }} />
         <GroupLoadNotice issue={issue} retrying={retrying} retry={retry} cached />
         <View style={{ gap: 14, paddingTop: 8 }}>
           <View role="status" accessibilityLiveRegion="polite">
@@ -90,6 +90,10 @@ export default function TallyScreen() {
   }
 
   const stats = sessionStats(session);
+  const nightLine = canRunWeek(group, profile.id) ? nightBeforeSummary(session) : null;
+  const court = gameVenue(group, session);
+  const maybeNote = nightLine ? askMaybesText(session, group.members, court) : null;
+  const canMove = canRunWeek(group, profile.id) && canMoveIndoors(group, session);
   const organizer = isOrganizer(group, profile.id);
   const mine = session.rsvps?.[profile.id] || '';
   const dayFull = stats.open === 0;
@@ -150,7 +154,7 @@ export default function TallyScreen() {
 
   return (
     <Screen>
-      <Stack.Screen options={{ title: session.venue || group.name }} />
+      <Stack.Screen options={{ title: court }} />
       <GroupLoadNotice issue={issue} retrying={retrying} retry={retry} cached />
       <SectionList<Member, { title: string }>
         style={{ flex: 1 }}
@@ -166,7 +170,22 @@ export default function TallyScreen() {
           <View style={{ gap: 14, paddingBottom: 8 }}>
             <View>
               <Title>{formatSessionWhen(session)}</Title>
-              <Lede>{[session.venue, `${stats.in} of ${stats.cap}`].filter(Boolean).join('  ·  ')}</Lede>
+              <Lede>{[court, `${stats.in} of ${stats.cap}`].filter(Boolean).join('  ·  ')}</Lede>
+              {session.indoors ? <Hint>Moved indoors.</Hint> : null}
+              {nightLine ? <Hint>{nightLine}</Hint> : null}
+              {canMove ? (
+                <Button
+                  label="Move it indoors"
+                  onPress={async () => {
+                    try {
+                      await store.moveIndoors(group.id, session.id);
+                      setFlash('Moved indoors.');
+                    } catch (error) {
+                      setFlash(error instanceof Error ? error.message : 'Could not move the game indoors.');
+                    }
+                  }}
+                />
+              ) : null}
             </View>
             <View>
               <RsvpButtons status={mine} full={dayFull} disabled={saving} onReply={(choice) => reply(profile.id, choice)} />
@@ -201,6 +220,15 @@ export default function TallyScreen() {
               {member ? (
                 <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push(`/group/${group.id}/session/${session.id}/money`)}>
                   <Text style={textStyles.strong}>Money</Text>
+                </Pressable>
+              ) : null}
+              {maybeNote ? (
+                <Pressable
+                  accessibilityRole="button"
+                  hitSlop={8}
+                  onPress={async () => setFlash(await shareText(maybeNote))}
+                >
+                  <Text style={textStyles.strong}>Ask the maybes</Text>
                 </Pressable>
               ) : null}
               {canRunWeek(group, profile.id) ? (

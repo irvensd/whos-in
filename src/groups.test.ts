@@ -1,5 +1,6 @@
 import { ensureDemoGroups, demoGroups } from './demo';
-import { applyGroupAction, canRunWeek, createGroup, groupShareText, joinGroup, joinOpenGroup, leaveGroup, searchGroups, sessionShareText, viewGroup } from './groups';
+import { applyGroupAction, canRunWeek, createGroup, groupShareText, joinGroup, joinOpenGroup, leaveGroup, moveSessionIndoors, searchGroups, sessionShareText, viewGroup } from './groups';
+import { canMoveIndoors, gameVenue } from './schedule';
 import { gameInviteTarget, readInvite, webInviteUrl } from './invites';
 import { perPlayerFee, sessionStats } from './logic';
 import type { Profile } from './types';
@@ -194,6 +195,38 @@ describe('groups', () => {
     expect(readInvite(Object.fromEntries(new URL(publicLink).searchParams))).toEqual({ groupId: group.id, sessionId: game.id });
     expect(groupShareText(group)).toContain('Eastside Rec');
     expect(groupShareText(group)).not.toMatch(/https?:|exp:/);
+  });
+
+  it('moves one day indoors and leaves next week at the usual court', () => {
+    let group = createGroup({ name: 'Tuesday night', venue: 'Memorial Park', owner: alex, visibility: 'public' });
+    group = joinGroup(group, blair);
+    group = applyGroupAction(group, { type: 'update-settings', actorId: alex.id, settings: { backupVenue: '  Life Time  ' } });
+    expect(group.settings.backupVenue).toBe('Life Time');
+    group = applyGroupAction(group, { type: 'set-delegate', actorId: alex.id, memberId: blair.id });
+    expect(() => applyGroupAction(group, { type: 'update-settings', actorId: blair.id, settings: { backupVenue: 'Other gym' } })).toThrow(/created this group/);
+    group = applyGroupAction(group, {
+      type: 'create-session',
+      actorId: blair.id,
+      draft: { ...draft(), date: '2026-12-01', time: '20:00', venue: 'Memorial Park' },
+    });
+    const sessionId = group.sessions[0].id;
+    const morning = new Date(2026, 11, 1, 7, 30);
+    expect(canMoveIndoors(group, group.sessions[0], morning)).toBe(true);
+    expect(() => moveSessionIndoors(group, blair.id, sessionId, new Date(2026, 10, 30, 18))).toThrow(/morning of the game/);
+    expect(() => moveSessionIndoors(group, blair.id, sessionId, new Date(2026, 11, 1, 20))).toThrow(/morning of the game/);
+    expect(() => moveSessionIndoors(group, alex.id, sessionId, morning)).toThrow(/has this week/);
+    const moved = moveSessionIndoors(group, blair.id, sessionId, morning);
+    expect(moved.sessions[0]).toMatchObject({ indoors: true, venue: 'Memorial Park' });
+    expect(gameVenue(moved, moved.sessions[0])).toBe('Life Time');
+    expect(moveSessionIndoors(moved, blair.id, sessionId, morning)).toBe(moved);
+    expect(sessionShareText(moved, moved.sessions[0], 'https://games.example.com/invite')).toContain('Life Time');
+    const seen = viewGroup(moved, 'u_stranger');
+    expect(gameVenue(seen, seen.sessions[0])).toBe('Life Time');
+    const repeated = applyGroupAction(moved, { type: 'repeat-session', actorId: blair.id, sessionId });
+    const next = repeated.sessions.find((session) => session.id !== sessionId)!;
+    expect(next.indoors).toBeUndefined();
+    expect(gameVenue(repeated, next)).toBe('Memorial Park');
+    expect(() => moveSessionIndoors(createGroup({ name: 'Open', owner: alex }), alex.id, 'missing', morning)).toThrow(/indoor court/);
   });
 
   it('accepts legacy group codes and rejects incomplete or ambiguous game invite targets', () => {

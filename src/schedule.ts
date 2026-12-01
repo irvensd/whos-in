@@ -20,7 +20,18 @@ export function gameSchedule(groups: Group[], now = new Date()) {
 }
 
 export function gameVenue(group: Group, session: Session): string {
+  const indoor = group.settings?.backupVenue?.trim();
+  if (session.indoors && indoor) return indoor;
   return session.venue?.trim() || group.venue?.trim() || 'Venue TBD';
+}
+
+/** The day of the game, before it starts, when an indoor court is saved and this day is still outside. */
+export function canMoveIndoors(group: Group, session: Session, now = new Date()): boolean {
+  const indoor = group.settings?.backupVenue?.trim() || '';
+  if (!indoor || session.indoors || session.canceledAt != null) return false;
+  if ((session.venue?.trim() || group.venue?.trim() || '') === indoor) return false;
+  if (session.date !== formatISODate(now)) return false;
+  return (session.time || '00:00') > formatTimeValue(now);
 }
 
 export function playerRsvpLabel(session: Session, memberId: string): string {

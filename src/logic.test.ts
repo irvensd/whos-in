@@ -12,6 +12,8 @@ import {
   newSessionDraft,
   nextWeeklyDate,
   parseRosterImport,
+  askMaybesText,
+  nightBeforeSummary,
   perPlayerFee,
   playerCharge,
   repeatSession,
@@ -178,6 +180,30 @@ describe('RSVP waitlist', () => {
 });
 
 describe('fees and pay links', () => {
+  it('gives the host one line the day before, and a note for the maybes when the court is short', () => {
+    const dayBefore = new Date(2026, 11, 1, 18, 30);
+    const morningOf = new Date(2026, 11, 2, 7, 0);
+    const earlier = new Date(2026, 10, 30, 20, 0);
+    let current = session({ date: '2026-12-02', totalCost: 108, cap: 8 });
+    for (const id of ['a', 'b', 'c', 'd', 'e']) current = applyRsvp(current, id, 'in');
+    current = applyRsvp(current, 'f', 'in');
+    current = applyRsvp(current, 'g', 'maybe');
+    const roster = [...players, { id: 'f', name: 'Fran', level: '', venmo: '', cashapp: '' }, { id: 'g', name: 'Jordan', level: '', venmo: '', cashapp: '' }];
+    expect(nightBeforeSummary(current, dayBefore)).toBe('6 in, 1 maybe, $18 each.');
+    expect(nightBeforeSummary(current, morningOf)).toBeNull();
+    expect(nightBeforeSummary(current, earlier)).toBeNull();
+    expect(nightBeforeSummary({ ...current, canceledAt: 1 }, dayBefore)).toBeNull();
+    expect(askMaybesText(current, roster, 'Memorial Park')).toBe('Jordan: 2 spots left Wed, Dec 2 8 AM at Memorial Park. Are you in?');
+    current = applyRsvp(current, 'h', 'maybe');
+    roster.push({ id: 'h', name: 'Sam', level: '', venmo: '', cashapp: '' });
+    expect(nightBeforeSummary(current, dayBefore)).toBe('6 in, 2 maybe, $18 each.');
+    expect(askMaybesText(current, roster, 'Memorial Park')).toBe('Jordan and Sam: 2 spots left Wed, Dec 2 8 AM at Memorial Park. Are you in?');
+    const full = applyRsvp(applyRsvp(current, 'i', 'in'), 'j', 'in');
+    expect(askMaybesText(full, roster, 'Memorial Park')).toBeNull();
+    const free = session({ date: '2026-12-02', totalCost: 0, rsvps: { a: 'in' } });
+    expect(nightBeforeSummary(free, dayBefore)).toBe('1 in.');
+  });
+
   it('splits the court cost across In players', () => {
     let current = session({ totalCost: 36, splitMode: 'even' });
     current = applyRsvp(current, 'a', 'in');
