@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { View } from 'react-native';
 import type { SessionDraft } from '../types';
-import { defaultCap, isPositiveInteger, validateSessionDraft } from '../logic';
+import { defaultCap, formatISODate, formatTimeValue, isPositiveInteger, validateSessionDraft } from '../logic';
 import { Button, DateTimeField, Field, Hint } from './ui';
 
 export function SessionForm({
@@ -19,6 +19,12 @@ export function SessionForm({
   const [saving, setSaving] = useState(false);
   const validation = validateSessionDraft(draft);
   const errors = attempted ? validation.errors : {};
+  const now = new Date();
+  const inThePast = Boolean(
+    !validation.errors.date &&
+    !validation.errors.time &&
+    `${draft.date.trim()}T${draft.time.trim()}` < `${formatISODate(now)}T${formatTimeValue(now)}`,
+  );
 
   function set<K extends keyof SessionDraft>(key: K, value: SessionDraft[K]) {
     setDraft((current) => {
@@ -37,6 +43,7 @@ export function SessionForm({
     <View style={{ gap: 12 }}>
       <DateTimeField label="Date" mode="date" value={draft.date} error={errors.date} onChange={(value) => set('date', value)} />
       <DateTimeField label="Time" mode="time" value={draft.time} error={errors.time} onChange={(value) => set('time', value)} />
+      {inThePast ? <Hint>That time has already passed, so this game will show up under History.</Hint> : null}
       <Field label="Venue" value={String(draft.venue)} onChangeText={(value) => set('venue', value)} placeholder="Memorial Park" />
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <View style={{ flex: 1 }}>

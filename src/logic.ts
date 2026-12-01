@@ -418,9 +418,12 @@ export function repeatSession(last: Session, now = Date.now()): Session {
 export function newSessionDraft(settings: Partial<Settings> = {}, now = new Date()): SessionDraft {
   const savedCourts = Number(settings.defaultCourts);
   const courts = isPositiveInteger(savedCourts) && Number.isSafeInteger(defaultCap(savedCourts)) ? savedCourts : 2;
+  const time = isSessionTime(settings.defaultTime) ? settings.defaultTime : '08:00';
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (time <= formatTimeValue(now)) day.setDate(day.getDate() + 1);
   return {
-    date: todayISO(now),
-    time: isSessionTime(settings.defaultTime) ? settings.defaultTime : '08:00',
+    date: formatISODate(day),
+    time,
     venue: settings.defaultVenue || '',
     courts,
     cap: defaultCap(courts),

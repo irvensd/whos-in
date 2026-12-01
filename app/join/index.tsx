@@ -24,7 +24,7 @@ export default function JoinScreen() {
             }
             try {
               const group = await store.join(code);
-              setFlash(`You're in ${group.name}.`);
+              setFlash(`You're in ${group.name}.`, { nextScreen: true });
               router.replace(`/group/${group.id}`);
             } catch (error) {
               setFlash(error instanceof Error ? error.message : 'Could not join that group.');

@@ -37,7 +37,7 @@ export default function NewGroupScreen() {
             }
             try {
               const group = await store.createGroup({ name, venue, visibility });
-              setFlash(visibility === 'public' ? 'Public group is searchable.' : 'Private group ready. Share the code.');
+              setFlash(visibility === 'public' ? 'Public group is searchable.' : 'Private group ready. Share the code.', { nextScreen: true });
               router.replace(`/group/${group.id}`);
             } catch (error) {
               setFlash(error instanceof Error ? error.message : 'Could not create the group.');

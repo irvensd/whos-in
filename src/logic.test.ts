@@ -76,6 +76,13 @@ describe('scheduling validation', () => {
   it('uses valid scheduling defaults when earlier group settings contain invalid values', () => {
     expect(newSessionDraft({ defaultCourts: -1, defaultTime: '25:00' })).toMatchObject({ courts: 2, cap: 8, time: '08:00' });
   });
+
+  it('defaults to tomorrow when today’s default start time has already passed', () => {
+    expect(newSessionDraft({}, new Date(2026, 11, 1, 12, 30))).toMatchObject({ date: '2026-12-02', time: '08:00' });
+    expect(newSessionDraft({}, new Date(2026, 11, 1, 7, 59))).toMatchObject({ date: '2026-12-01', time: '08:00' });
+    expect(newSessionDraft({ defaultTime: '18:00' }, new Date(2026, 11, 1, 12, 30))).toMatchObject({ date: '2026-12-01', time: '18:00' });
+    expect(newSessionDraft({}, new Date(2026, 11, 31, 20, 0))).toMatchObject({ date: '2027-01-01', time: '08:00' });
+  });
 });
 
 describe('courts and cap', () => {

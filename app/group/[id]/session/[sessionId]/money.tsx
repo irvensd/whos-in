@@ -6,7 +6,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { RecordPaymentForm } from '../../../../../src/components/RecordPaymentForm';
 import { Avatar, Button, Card, Confirm, Flash, Hero, Hint, Lede, Screen, textStyles, Title } from '../../../../../src/components/ui';
 import { useApp } from '../../../../../src/context';
-import { canRunWeek, isCreator } from '../../../../../src/groups';
+import { canRunWeek, creatorId, isCreator } from '../../../../../src/groups';
 import { cashAppPayUrl, formatMoney, formatSessionWhen, inOrderIds, paidCount, perPlayerFee, playerById, playerCharge, stillOwesIds, venmoPayUrl } from '../../../../../src/logic';
 import { isManualPaymentMethod, manualPaymentMethods, paymentRecords, playerPayment } from '../../../../../src/payments';
 import { colors, tap } from '../../../../../src/theme';
@@ -43,6 +43,8 @@ export default function MoneyScreen() {
   }
 
   const canceled = session.canceledAt != null;
+  const host = isCreator(group, profile.id);
+  const hostId = creatorId(group);
   const canRecord = canRunWeek(group, profile.id);
   const inIds = inOrderIds(session);
   const inPlayers = inIds.map((playerId) => playerById(group.members, playerId)).filter((player) => player !== null);
@@ -52,7 +54,7 @@ export default function MoneyScreen() {
   const shareAmount = '$' + formatMoney(fee);
   const paid = playerPayment(session, profile.id);
   const iAmIn = inIds.includes(profile.id);
-  const canPay = !canceled && iAmIn && !paid && fee > 0;
+  const canPay = !canceled && !host && iAmIn && !paid && fee > 0;
   const charge = playerCharge(fee);
   const venmo = venmoPayUrl(group.settings.venmo, fee, formatSessionWhen(session) + ' pickleball');
   const cashapp = cashAppPayUrl(group.settings.cashapp, fee);
@@ -88,7 +90,7 @@ export default function MoneyScreen() {
         ) : paid ? (
           <Hero kicker="Your payment" title={paid.amountCents == null ? 'Paid' : dollars(paid.amountCents)} subtitle={paymentMethod(paid)} />
         ) : inIds.length ? (
-          <Hero kicker={iAmIn ? 'Your court share' : 'Each player'} title={fee > 0 ? shareAmount : 'No fee'} subtitle={shareLine} />
+          <Hero kicker={iAmIn && !host ? 'Your court share' : 'Each player'} title={fee > 0 ? shareAmount : 'No fee'} subtitle={shareLine} />
         ) : (
           <View>
             <Title>Money</Title>
@@ -113,8 +115,11 @@ export default function MoneyScreen() {
           </Card>
         ) : null}
         {canPay && !venmo && !cashapp && !cards ? <Hint>Ask the host how to pay.</Hint> : null}
-        {!canceled && !venmo && !cashapp && isCreator(group, profile.id) ? (
-          <Button label="Set up payment links" variant="ghost" onPress={() => router.push({ pathname: '/group/[id]/settings', params: { id: group.id } })} />
+        {!canceled && !venmo && !cashapp && host ? (
+          <View style={{ gap: 8 }}>
+            <Hint>Add Venmo or Cash App so players can pay you here.</Hint>
+            <Button label="Set up payment links" variant="ghost" onPress={() => router.push({ pathname: '/group/[id]/settings', params: { id: group.id } })} />
+          </View>
         ) : null}
 
         {!canceled || (canRecord && eligible.length > 0) ? (
@@ -135,7 +140,7 @@ export default function MoneyScreen() {
                       <Avatar name={player.name} />
                       <View style={{ flex: 1 }}>
                         <Text style={textStyles.strong}>{player.name}</Text>
-                        {player.guest ? <Hint>Guest</Hint> : null}
+                        {player.id === hostId ? <Hint>Host</Hint> : player.guest ? <Hint>Guest</Hint> : null}
                       </View>
                       <Text style={[textStyles.strong, { color: entry ? colors.inInk : colors.muted }]}>
                         {entry ? 'Paid' : fee > 0 ? 'Owes ' + shareAmount : 'No fee'}

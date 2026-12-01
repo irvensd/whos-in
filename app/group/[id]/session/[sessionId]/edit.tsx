@@ -59,7 +59,7 @@ export default function EditSessionScreen() {
           onSubmit={async (draft) => {
             try {
               await store.updateSession(group.id, session.id, draft);
-              setFlash('Day saved.');
+              setFlash('Day saved.', { nextScreen: true });
               router.replace(`/group/${group.id}/session/${session.id}`);
             } catch (error) {
               setFlash(error instanceof Error ? error.message : 'Could not save the day.');

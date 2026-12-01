@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -57,9 +58,22 @@ export default function GroupScreen() {
           <Button label="History" variant="secondary" onPress={() => router.push({ pathname: '/history', params: { groupId: group.id } })} />
         </Row>
         {member && group.visibility === 'private' ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={`Share code ${group.code}`} hitSlop={8} onPress={shareCode}>
-            <Text style={textStyles.strong}>{group.code} · Share</Text>
-          </Pressable>
+          <View style={styles.codeCard}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={styles.codeLabel}>Invite code</Text>
+              <Text selectable style={styles.codeValue}>{group.code}</Text>
+              <Hint>Share this code so players can join.</Hint>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Share code ${group.code}`}
+              onPress={shareCode}
+              style={({ pressed }) => [styles.sharePill, pressed && styles.pressed]}
+            >
+              <Ionicons name="share-outline" size={18} color={colors.lime} />
+              <Text style={styles.sharePillLabel}>Share</Text>
+            </Pressable>
+          </View>
         ) : null}
         <View style={{ gap: 10 }}>
           <SectionLabel>Upcoming games</SectionLabel>
@@ -81,7 +95,7 @@ export default function GroupScreen() {
               try {
                 const created = await store.repeatSession(group.id, latestGame.session.id);
                 if (!created) return;
-                setFlash('Game repeated. Replies start empty.');
+                setFlash('Game repeated. Replies start empty.', { nextScreen: true });
                 router.push(`/group/${group.id}/session/${created.id}`);
               } catch (error) {
                 setFlash(error instanceof Error ? error.message : 'Could not repeat that game.');
@@ -107,22 +121,6 @@ export default function GroupScreen() {
           <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push(`/group/${group.id}/settings`)}>
             <Text style={textStyles.strong}>Group settings</Text>
           </Pressable>
-        ) : member ? (
-          <Confirm
-            label="Leave group"
-            prompt={`Leave ${group.name}? Are you sure.`}
-            confirmLabel="Leave"
-            cancelLabel="Stay"
-            onConfirm={async () => {
-              try {
-                await store.leave(group.id);
-                setFlash('');
-                router.replace('/');
-              } catch (error) {
-                setFlash(error instanceof Error ? error.message : 'Could not leave the group.');
-              }
-            }}
-          />
         ) : null}
         {member ? (
           <PeopleList group={group} youId={profile.id} query={peopleQuery} onQuery={setPeopleQuery} />
@@ -144,6 +142,26 @@ export default function GroupScreen() {
                   setFlash(`${trimmed} added. Mark them in when they text.`);
                 } catch (error) {
                   setFlash(error instanceof Error ? error.message : 'Could not add them.');
+                }
+              }}
+            />
+          </View>
+        ) : null}
+        {member && !creator ? (
+          <View style={styles.leaveWrap}>
+            <Confirm
+              subtle
+              label="Leave group"
+              prompt={`Leave ${group.name}? Are you sure.`}
+              confirmLabel="Leave"
+              cancelLabel="Stay"
+              onConfirm={async () => {
+                try {
+                  await store.leave(group.id);
+                  setFlash('');
+                  router.replace('/');
+                } catch (error) {
+                  setFlash(error instanceof Error ? error.message : 'Could not leave the group.');
                 }
               }}
             />
@@ -197,3 +215,41 @@ function PeopleList({
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  codeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.card,
+    borderRadius: 20,
+    padding: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.line,
+  },
+  codeLabel: { ...textStyles.strong, fontSize: 13, color: colors.faint },
+  codeValue: {
+    ...textStyles.cardTitle,
+    fontSize: 24,
+    letterSpacing: 3,
+    color: colors.court,
+    marginTop: 2,
+  },
+  sharePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    backgroundColor: colors.court,
+  },
+  sharePillLabel: { ...textStyles.strong, fontSize: 15, color: colors.lime },
+  leaveWrap: {
+    marginTop: 8,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.line,
+  },
+  pressed: { opacity: 0.72 },
+});

@@ -141,15 +141,28 @@ export function Confirm({
   confirmLabel,
   cancelLabel,
   onConfirm,
+  subtle,
 }: {
   label: string;
   prompt: string;
   confirmLabel: string;
   cancelLabel: string;
   onConfirm: () => void;
+  subtle?: boolean;
 }) {
   const [asked, setAsked] = useState(false);
   if (!asked) {
+    if (subtle) {
+      return (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setAsked(true)}
+          style={({ pressed }) => [styles.confirmSubtle, pressed && styles.btnPressed]}
+        >
+          <Text style={styles.confirmSubtleLabel}>{label}</Text>
+        </Pressable>
+      );
+    }
     return <Button label={label} variant="danger" onPress={() => setAsked(true)} />;
   }
   return (
@@ -514,6 +527,18 @@ const styles = StyleSheet.create({
   btnDangerLabel: { color: colors.danger },
   btnAccentLabel: { color: colors.limeInk },
   btnOutlineOnDarkLabel: { color: colors.white },
+  confirmSubtle: {
+    minHeight: 44,
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+  },
+  confirmSubtleLabel: {
+    ...type,
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.faint,
+    letterSpacing: -0.1,
+  },
   field: { gap: 8 },
   fieldLabel: {
     ...type,

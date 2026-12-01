@@ -42,7 +42,7 @@ export default function NewGroupSessionScreen() {
           onSubmit={async (draft) => {
             try {
               const created = await store.createSession(group.id, draft);
-              setFlash('Game scheduled.');
+              setFlash('Game scheduled.', { nextScreen: true });
               router.replace(`/group/${group.id}/session/${created.id}`);
             } catch (error) {
               setFlash(error instanceof Error ? error.message : 'Could not schedule the game.');

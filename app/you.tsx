@@ -79,7 +79,7 @@ export default function YouScreen() {
             }
             try {
               await store.saveProfile({ name: trimmed, venmo, cashapp });
-              setFlash('Saved.');
+              setFlash('Saved.', { nextScreen: true });
               router.back();
             } catch (error) {
               setFlash(error instanceof Error ? error.message : 'Could not save.');

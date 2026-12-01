@@ -49,7 +49,7 @@ function OpenInvite({ target }: { target: InviteTarget }) {
         setFlash('');
         router.replace({ pathname: '/group/[id]/session/[sessionId]', params: { id: group.id, sessionId } });
       } else {
-        setFlash(`You're in ${group.name}.`);
+        setFlash(`You're in ${group.name}.`, { nextScreen: true });
         router.replace({ pathname: '/group/[id]', params: { id: group.id } });
       }
     }
