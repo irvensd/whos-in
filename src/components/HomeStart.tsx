@@ -14,13 +14,13 @@ function greeting(now = new Date()): string {
 }
 
 export function HomeHeader({ name, onProfile }: { name: string; onProfile: () => void }) {
-  const first = name.trim().split(/\s+/)[0] || name;
-  const letter = first.charAt(0).toUpperCase() || '?';
+  const fullName = name.trim();
+  const letter = fullName.charAt(0).toUpperCase() || '?';
   return (
     <View style={styles.header}>
       <View style={{ flex: 1 }}>
         <Text style={styles.greeting}>{greeting()}</Text>
-        <Text style={styles.headerName} numberOfLines={1}>{first}</Text>
+        <Text style={styles.headerName} numberOfLines={1}>{fullName}</Text>
       </View>
       <Pressable
         accessibilityRole="button"
