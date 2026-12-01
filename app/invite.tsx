@@ -42,7 +42,7 @@ function OpenInvite({ target }: { target: InviteTarget }) {
     let active = true;
     async function open() {
       const { code, groupId, sessionId } = target;
-      const group = code === undefined ? await store.openGroup(groupId) : await store.join(code, sessionId);
+      const group = code === undefined ? await store.joinOpen(groupId) : await store.join(code, sessionId);
       if (!active) return;
       if (sessionId) {
         if (!group.sessions.some((session) => session.id === sessionId)) throw new SyncError(missingInviteGameMessage, 404);
