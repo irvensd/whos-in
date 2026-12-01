@@ -1,8 +1,8 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text } from 'react-native';
+import { ActivityIndicator, ScrollView } from 'react-native';
 import { GameNotificationSettings } from '../src/components/GameNotificationSettings';
-import { Button, Field, Flash, Lede, Screen, textStyles } from '../src/components/ui';
+import { Button, Field, Flash, Lede, Screen } from '../src/components/ui';
 import { useApp } from '../src/context';
 import { colors } from '../src/theme';
 
@@ -42,20 +42,6 @@ export default function YouScreen() {
     <Screen>
       <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 8, paddingBottom: 40, gap: 14 }}>
         <Lede>{profile.email ? `Signed in as ${profile.email}. This account stays yours when you switch phones.` : 'This name is on this phone. Sign in to keep an account when you switch phones.'}</Lede>
-        <Pressable
-          accessibilityRole="button"
-          onPress={async () => {
-            try {
-              await store.signOut();
-              setFlash('');
-            } catch (error) {
-              setFlash(error instanceof Error ? error.message : 'Could not finish signing out.');
-            }
-            router.replace('/');
-          }}
-        >
-          <Text style={{ ...textStyles.strong, color: colors.faint }}>Sign out</Text>
-        </Pressable>
         <Flash text={flash} />
         <Field
           label="Name"
@@ -101,6 +87,19 @@ export default function YouScreen() {
           }}
         />
         <GameNotificationSettings />
+        <Button
+          label="Sign out"
+          variant="ghost"
+          onPress={async () => {
+            try {
+              await store.signOut();
+              setFlash('');
+            } catch (error) {
+              setFlash(error instanceof Error ? error.message : 'Could not finish signing out.');
+            }
+            router.replace('/');
+          }}
+        />
       </ScrollView>
     </Screen>
   );
