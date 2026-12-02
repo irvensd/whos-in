@@ -2,14 +2,15 @@ import { Link, Redirect, Stack, useLocalSearchParams, useRouter, type Href } fro
 import { useState } from 'react';
 import { Platform, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 import { GroupLoadNotice, GroupLoadScreen } from '../../../../../src/components/GroupLoadNotice';
+import { CourtPayLinks } from '../../../../../src/components/CourtPay';
 import { RsvpButtons } from '../../../../../src/components/RsvpButtons';
 import { Avatar, Button, Chip, Field, Flash, Hint, Lede, Screen, SectionLabel, Segment, textStyles, Title } from '../../../../../src/components/ui';
 import { useApp } from '../../../../../src/context';
-import { canRunWeek, isMember, isOrganizer, sessionShareText } from '../../../../../src/groups';
+import { canRunWeek, isCreator, isMember, isOrganizer, sessionShareText } from '../../../../../src/groups';
 import { gameInviteTarget } from '../../../../../src/invites';
-import { askMaybesText, formatSessionWhen, nightBeforeSummary, replyForTap, sessionStats, waitlistIds } from '../../../../../src/logic';
+import { askMaybesText, courtPayLinks, courtPayText, formatSessionWhen, nightBeforeSummary, owesSummary, playerOweLine, replyForTap, sessionStats, waitlistIds } from '../../../../../src/logic';
 import { canMoveIndoors, canMoveOutdoors, gameVenue } from '../../../../../src/schedule';
-import { copyText, inviteHref, shareText } from '../../../../../src/share';
+import { copyText, inviteHref, openLink, shareText } from '../../../../../src/share';
 import { colors } from '../../../../../src/theme';
 import type { Member, RsvpChoice, RsvpReply } from '../../../../../src/types';
 import { useGroupView } from '../../../../../src/use-group-view';
@@ -86,6 +87,11 @@ export default function TallyScreen() {
   const nightLine = canRunWeek(group, profile.id) ? nightBeforeSummary(session) : null;
   const court = gameVenue(group, session);
   const maybeNote = nightLine ? askMaybesText(session, group.members, court) : null;
+  const runner = canRunWeek(group, profile.id);
+  const hostOwes = runner ? owesSummary(session) : null;
+  const payMessage = runner ? courtPayText(session, group.settings, court) : null;
+  const links = courtPayLinks(session, group.settings);
+  const playerLine = runner ? null : playerOweLine(session, profile.id);
   const canMove = canRunWeek(group, profile.id) && canMoveIndoors(group, session);
   const canMoveBack = canRunWeek(group, profile.id) && canMoveOutdoors(group, session);
   const organizer = isOrganizer(group, profile.id);
@@ -168,6 +174,7 @@ export default function TallyScreen() {
               <Lede>{[court, `${stats.in} of ${stats.cap}`].filter(Boolean).join('  ·  ')}</Lede>
               {session.indoors ? <Hint>Moved indoors.</Hint> : null}
               {nightLine ? <Hint>{nightLine}</Hint> : null}
+              {hostOwes ? <Hint>{hostOwes}</Hint> : null}
               {canMove ? (
                 <Button
                   label="Move it indoors"
@@ -196,6 +203,18 @@ export default function TallyScreen() {
                 />
               ) : null}
             </View>
+            {playerLine ? <Hint>{playerLine}</Hint> : null}
+            {playerLine && playerLine !== 'Paid.' && (links.venmo || links.cashapp) ? (
+              <CourtPayLinks
+                venmo={links.venmo}
+                cashapp={links.cashapp}
+                onOpen={async (url) => {
+                  const result = await openLink(url);
+                  if (result) setFlash(result);
+                }}
+              />
+            ) : null}
+            {playerLine && playerLine !== 'Paid.' && !links.venmo && !links.cashapp ? <Hint>Ask the host how to pay.</Hint> : null}
             <View>
               <RsvpButtons status={mine} full={dayFull} disabled={saving} onReply={(choice) => reply(profile.id, choice)} />
               <View role="status" accessibilityLiveRegion="polite">
@@ -209,7 +228,7 @@ export default function TallyScreen() {
             </View>
             {dayFull && !attendanceMessage ? <Hint>This day is full.</Hint> : null}
             <Flash text={flash} />
-            <View style={{ flexDirection: 'row', gap: 22 }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 22 }}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityState={Platform.OS === 'web' ? { expanded: showInvite } : undefined}
@@ -229,6 +248,20 @@ export default function TallyScreen() {
               {member ? (
                 <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push(`/group/${group.id}/session/${session.id}/money`)}>
                   <Text style={textStyles.strong}>Money</Text>
+                </Pressable>
+              ) : null}
+              {payMessage ? (
+                <Pressable
+                  accessibilityRole="button"
+                  hitSlop={8}
+                  onPress={async () => setFlash(await shareText(payMessage))}
+                >
+                  <Text style={textStyles.strong}>Share the amount</Text>
+                </Pressable>
+              ) : null}
+              {hostOwes && !payMessage && isCreator(group, profile.id) ? (
+                <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push(`/group/${group.id}/settings`)}>
+                  <Text style={textStyles.strong}>Add a pay link</Text>
                 </Pressable>
               ) : null}
               {maybeNote ? (

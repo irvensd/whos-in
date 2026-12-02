@@ -386,6 +386,47 @@ export function stillOwesIds(session: Session): string[] {
   return inOrderIds(session).filter((id) => !playerPayment(session, id));
 }
 
+/** One line for the person running the week: who has not paid this game. */
+export function owesSummary(session: Session): string | null {
+  if (session.canceledAt != null) return null;
+  const fee = perPlayerFee(session);
+  if (fee <= 0 || sessionStats(session).in <= 0) return null;
+  const owing = stillOwesIds(session).length;
+  if (owing === 0) return 'Everyone is paid.';
+  const amount = shareAmount(fee);
+  return owing === 1 ? `1 still owes ${amount}.` : `${owing} still owe ${amount}.`;
+}
+
+/** What a player who is in sees before they pay. */
+export function playerOweLine(session: Session, playerId: string): string | null {
+  if (session.canceledAt != null || session.rsvps?.[playerId] !== 'in') return null;
+  const fee = perPlayerFee(session);
+  if (fee <= 0) return null;
+  if (playerPayment(session, playerId)) return 'Paid.';
+  return `You owe ${shareAmount(fee)}.`;
+}
+
+export function courtPayLinks(session: Session, settings: Partial<Settings> = {}): { venmo: string; cashapp: string } {
+  const fee = perPlayerFee(session);
+  if (session.canceledAt != null || fee <= 0) return { venmo: '', cashapp: '' };
+  const when = formatSessionWhen(session);
+  return {
+    venmo: venmoPayUrl(settings.venmo, fee, `${when} pickleball`),
+    cashapp: cashAppPayUrl(settings.cashapp, fee),
+  };
+}
+
+/** The text the host sends to people who are not in the app. */
+export function courtPayText(session: Session, settings: Partial<Settings> = {}, venue = session.venue?.trim() || ''): string | null {
+  const links = courtPayLinks(session, settings);
+  if (!links.venmo && !links.cashapp) return null;
+  const where = venue.trim() || 'the court';
+  const lines = [`${formatSessionWhen(session)} at ${where}`, `${shareAmount(perPlayerFee(session))} each`];
+  if (links.venmo) lines.push(`Venmo: ${links.venmo}`);
+  if (links.cashapp) lines.push(`Cash App: ${links.cashapp}`);
+  return lines.join('\n');
+}
+
 export function stillOwesText(session: Session, players: Player[], settings: Partial<Settings> = {}): string {
   const fee = perPlayerFee(session);
   const names = namesFor(stillOwesIds(session), players);

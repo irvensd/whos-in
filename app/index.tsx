@@ -6,14 +6,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { GameCard } from '../src/components/GameCard';
 import { HomeHeader, QuickActions, Welcome } from '../src/components/HomeStart';
 import { RsvpButtons } from '../src/components/RsvpButtons';
+import { CourtPayLinks } from '../src/components/CourtPay';
 import { DemoAccountSwitcher, SignInForm } from '../src/components/SignInForm';
 import { Button, Card, Flash, Hero, Hint, Row, Screen, SectionLabel, textStyles } from '../src/components/ui';
 import { useApp } from '../src/context';
 import { demoPeople } from '../src/demo';
-import { canRunWeek } from '../src/groups';
-import { askMaybesText, formatSessionWhen, formatWeekday, nightBeforeSummary, replyForTap, sessionStats } from '../src/logic';
+import { canRunWeek, isCreator } from '../src/groups';
+import { askMaybesText, courtPayLinks, courtPayText, formatSessionWhen, formatWeekday, nightBeforeSummary, owesSummary, playerOweLine, replyForTap, sessionStats } from '../src/logic';
 import { canMoveIndoors, canMoveOutdoors, gameSchedule, gameVenue, type ScheduledGame } from '../src/schedule';
-import { shareText } from '../src/share';
+import { openLink, shareText } from '../src/share';
 import { colors } from '../src/theme';
 import type { RsvpChoice } from '../src/types';
 
@@ -113,6 +114,17 @@ export default function HomeScreen() {
                 const result = await shareText(message);
                 if (result) setFlash(result);
               }}
+              onSharePay={async () => {
+                const message = courtPayText(next.session, next.group.settings, gameVenue(next.group, next.session));
+                if (!message) return;
+                const result = await shareText(message);
+                if (result) setFlash(result);
+              }}
+              onAddPay={() => router.push({ pathname: '/group/[id]/settings', params: { id: next.group.id } })}
+              onOpenPay={async (url) => {
+                const result = await openLink(url);
+                if (result) setFlash(result);
+              }}
               onMove={async () => {
                 try {
                   await store.moveIndoors(next.group.id, next.session.id);
@@ -202,22 +214,30 @@ export default function HomeScreen() {
   );
 }
 
-function NextGame({ game: { group, session }, viewerId, saving, onReply, onAsk, onMove, onMoveBack }: {
+function NextGame({ game: { group, session }, viewerId, saving, onReply, onAsk, onSharePay, onAddPay, onOpenPay, onMove, onMoveBack }: {
   game: ScheduledGame;
   viewerId: string;
   saving: boolean;
   onReply: (choice: RsvpChoice) => void;
   onAsk: () => void;
+  onSharePay: () => void;
+  onAddPay: () => void;
+  onOpenPay: (url: string) => void;
   onMove: () => void;
   onMoveBack: () => void;
 }) {
   const router = useRouter();
   const when = formatSessionWhen(session);
   const venue = gameVenue(group, session);
-  const summary = canRunWeek(group, viewerId) ? nightBeforeSummary(session) : null;
+  const runner = canRunWeek(group, viewerId);
+  const summary = runner ? nightBeforeSummary(session) : null;
   const canAsk = summary != null && askMaybesText(session, group.members, venue) != null;
-  const canMove = canRunWeek(group, viewerId) && canMoveIndoors(group, session);
-  const canMoveBack = canRunWeek(group, viewerId) && canMoveOutdoors(group, session);
+  const canMove = runner && canMoveIndoors(group, session);
+  const canMoveBack = runner && canMoveOutdoors(group, session);
+  const hostOwes = runner ? owesSummary(session) : null;
+  const links = courtPayLinks(session, group.settings);
+  const payText = runner ? courtPayText(session, group.settings, venue) : null;
+  const playerLine = runner ? null : playerOweLine(session, viewerId);
 
   return (
     <Hero
@@ -238,6 +258,17 @@ function NextGame({ game: { group, session }, viewerId, saving, onReply, onAsk, 
           ) : null}
         </View>
       ) : null}
+      {hostOwes ? <Text style={styles.nightLine}>{hostOwes}</Text> : null}
+      {payText ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Share the amount" onPress={onSharePay} style={styles.ask}>
+          <Text style={styles.askLabel}>Share the amount</Text>
+        </Pressable>
+      ) : null}
+      {hostOwes && !payText && isCreator(group, viewerId) ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Add a pay link" onPress={onAddPay} style={styles.ask}>
+          <Text style={styles.askLabel}>Add a pay link</Text>
+        </Pressable>
+      ) : null}
       {canMove ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Move it indoors" onPress={onMove} style={styles.ask}>
           <Text style={styles.askLabel}>Move it indoors</Text>
@@ -247,6 +278,14 @@ function NextGame({ game: { group, session }, viewerId, saving, onReply, onAsk, 
         <Pressable accessibilityRole="button" accessibilityLabel="Move it back outside" onPress={onMoveBack} style={styles.ask}>
           <Text style={styles.askLabel}>Move it back outside</Text>
         </Pressable>
+      ) : null}
+      {playerLine ? <Text style={styles.nightLine}>{playerLine}</Text> : null}
+      {playerLine && playerLine !== 'Paid.' ? (
+        links.venmo || links.cashapp ? (
+          <CourtPayLinks venmo={links.venmo} cashapp={links.cashapp} onDark onOpen={onOpenPay} />
+        ) : (
+          <Text style={styles.nightLine}>Ask the host how to pay.</Text>
+        )
       ) : null}
       <RsvpButtons status={session.rsvps?.[viewerId] || ''} full={sessionStats(session).open === 0} disabled={saving} onReply={onReply} onDark />
     </Hero>

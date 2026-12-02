@@ -122,7 +122,7 @@ export default function MoneyScreen() {
           </View>
         ) : null}
 
-        {!canceled || (canRecord && eligible.length > 0) ? (
+        {canRecord ? (
           <Card>
             <Text style={textStyles.cardTitle}>{canceled ? 'Manual payments' : 'Collection'}</Text>
             {canceled ? (
@@ -169,6 +169,7 @@ export default function MoneyScreen() {
           </Card>
         ) : null}
 
+        {canRecord ? (
         <Card>
           <Text style={textStyles.cardTitle}>Payment history</Text>
           {history.length === 0 ? <Hint>No payments recorded yet.</Hint> : null}
@@ -205,6 +206,7 @@ export default function MoneyScreen() {
             </View>
           ))}
         </Card>
+        ) : null}
       </ScrollView>
     </Screen>
   );

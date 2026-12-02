@@ -19,6 +19,9 @@ import {
   repeatSession,
   sessionStats,
   stillOwesText,
+  owesSummary,
+  playerOweLine,
+  courtPayText,
   upcomingSession,
   validateSessionDraft,
   venmoPayUrl,
@@ -288,6 +291,17 @@ describe('copy and recurring', () => {
     expect(owes).toContain('- Blair');
     expect(owes).not.toContain('- Alex');
     expect(owes).toContain('https://venmo.com/irvens');
+    expect(owesSummary(current)).toBe('1 still owes $16.');
+    current.payments = legacyPayments({ a: true, b: true });
+    expect(owesSummary(current)).toBe('Everyone is paid.');
+    const text = courtPayText(current, { venmo: 'irvens', cashapp: 'irvens' }, 'Life Time');
+    expect(text).toContain('Life Time');
+    expect(text).toContain('$16 each');
+    expect(text).toContain('https://venmo.com/irvens');
+    expect(text).toContain('https://cash.app/$irvens');
+    expect(courtPayText({ ...current, canceledAt: 1 }, { venmo: 'irvens' })).toBeNull();
+    expect(playerOweLine(applyRsvp(session(), 'a', 'in'), 'a')).toBe('You owe $32.');
+    expect(playerOweLine(current, 'b')).toBe('Paid.');
   });
 
   it('repeats last week with date plus 7 days and empty RSVPs', () => {
