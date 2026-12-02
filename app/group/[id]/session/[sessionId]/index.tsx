@@ -20,23 +20,16 @@ const choices = [
   { value: 'maybe', label: 'Maybe', tone: 'maybe' },
 ] as const;
 
-const rosterFilters = [
-  { value: 'all', label: 'All', empty: 'No players yet.' },
-  { value: 'in', label: 'In', empty: 'No players are in yet.' },
-  { value: 'waitlist', label: 'Waitlisted', empty: 'No one is waitlisted.' },
-  { value: 'no-reply', label: 'No reply', empty: 'Everyone has replied.' },
-] as const;
-
-function replyWord(status: RsvpReply, position?: number) {
-  if (position !== undefined) return { label: `#${position}`, color: colors.waitInk };
-  if (status === 'in') return { label: 'In', color: colors.in };
-  if (status === 'out') return { label: 'Out', color: colors.faint };
-  if (status === 'maybe') return { label: 'Maybe', color: colors.maybe };
-  return null;
-}
+const rosterGroups: { status: RsvpReply; title: string }[] = [
+  { status: 'in', title: 'In' },
+  { status: 'waitlist', title: 'Waitlist' },
+  { status: 'maybe', title: 'Maybe' },
+  { status: '', title: 'No reply' },
+  { status: 'out', title: 'Out' },
+];
 
 export default function TallyScreen() {
-  const { id, sessionId, roster: requestedFilter } = useLocalSearchParams<{ id: string; sessionId: string; roster?: string }>();
+  const { id, sessionId } = useLocalSearchParams<{ id: string; sessionId: string }>();
   const router = useRouter();
   const { store, state, ready, flash, setFlash } = useApp();
   const [query, setQuery] = useState('');
@@ -105,21 +98,18 @@ export default function TallyScreen() {
   const attendanceMessage = promoted ? 'A spot opened. You’re in!' : myPosition ? `You’re #${myPosition} on the waitlist.` : '';
   const inviteLink = showInvite ? inviteHref(gameInviteTarget(group, session)) : '';
   const needle = query.trim().toLowerCase();
-  const filter = rosterFilters.find((option) => organizer && option.value === requestedFilter) ?? rosterFilters[0];
-  const roster = group.members.filter((person) => {
-    if (needle && !person.name.toLowerCase().includes(needle)) return false;
-    const status = session.rsvps?.[person.id] || '';
-    return filter.value === 'all' || (filter.value === 'no-reply' ? !status : status === filter.value);
-  });
+  const roster = needle ? group.members.filter((person) => person.name.toLowerCase().includes(needle)) : group.members;
   const byId = new Map(roster.map((person) => [person.id, person]));
-  const waiting = waitlist.flatMap((personId) => byId.get(personId) ?? []);
-  const otherPlayers = roster
-    .filter((person) => !positions.has(person.id))
-    .sort((a, b) => Number(b.id === profile.id) - Number(a.id === profile.id) || a.name.localeCompare(b.name));
-  const sections = [
-    { key: 'waitlist', title: `Waitlist · ${stats.waitlist}`, data: waiting },
-    { key: 'players', title: 'Players', data: otherPlayers },
-  ].filter((section) => section.data.length > 0);
+  const sections = rosterGroups
+    .map(({ status, title }) => {
+      const data = status === 'waitlist'
+        ? waitlist.flatMap((personId) => byId.get(personId) ?? [])
+        : roster
+          .filter((person) => (session.rsvps?.[person.id] || '') === status)
+          .sort((a, b) => Number(b.id === profile.id) - Number(a.id === profile.id) || a.name.localeCompare(b.name));
+      return { key: status || 'none', reply: title, title: `${title} · ${data.length}`, data };
+    })
+    .filter((section) => section.data.length > 0);
 
   async function reply(personId: string, choice: RsvpChoice) {
     if (!group || !session || !profile || saving) return;
@@ -157,12 +147,16 @@ export default function TallyScreen() {
     <Screen>
       <Stack.Screen options={{ title: court }} />
       <GroupLoadNotice issue={issue} retrying={retrying} retry={retry} cached />
-      <SectionList<Member, { title: string }>
+      <SectionList<Member, { title: string; reply: string }>
         style={{ flex: 1 }}
         sections={sections}
         keyExtractor={(person) => person.id}
         stickySectionHeadersEnabled={false}
-        renderSectionHeader={({ section }) => <SectionLabel>{section.title}</SectionLabel>}
+        renderSectionHeader={({ section }) => (
+          <View style={styles.sectionHeader}>
+            <SectionLabel>{section.title}</SectionLabel>
+          </View>
+        )}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         showsHorizontalScrollIndicator={false}
@@ -260,27 +254,6 @@ export default function TallyScreen() {
                 <Button label="Copy invite" variant="secondary" onPress={async () => setFlash(await copyText(sessionShareText(group, session, inviteLink)))} />
               </View>
             ) : null}
-            {organizer ? (
-              <View style={styles.rosterControls}>
-                <SectionLabel>Roster</SectionLabel>
-                <View style={styles.rosterFilters}>
-                  {rosterFilters.map((option) => (
-                    <Chip
-                      key={option.value}
-                      label={option.label}
-                      accessibilityLabel={option.value === 'all' ? 'Show all players' : `Filter roster by ${option.label}`}
-                      on={filter.value === option.value}
-                      tone="in"
-                      style={styles.rosterFilter}
-                      onPress={() => {
-                        setEditingId(null);
-                        router.setParams({ roster: option.value });
-                      }}
-                    />
-                  ))}
-                </View>
-              </View>
-            ) : null}
             {group.members.length > 8 ? <Field label="Find someone" value={query} onChangeText={setQuery} placeholder="Name" /> : null}
             {organizer ? <Hint>Tap a name to set their reply.</Hint> : null}
           </View>
@@ -288,25 +261,26 @@ export default function TallyScreen() {
         ListEmptyComponent={
           <View>
             {!member && stats.waitlist > 0 ? <SectionLabel>{`Waitlist · ${stats.waitlist}`}</SectionLabel> : null}
-            <Hint>{!member ? 'Join the group to see the players and waitlist.' : needle ? 'No players match this search.' : filter.empty}</Hint>
+            <Hint>{!member ? 'Join the group to see the players and waitlist.' : needle ? 'No players match this search.' : 'No players yet.'}</Hint>
           </View>
         }
-        renderItem={({ item: person }) => {
+        renderItem={({ item: person, section }) => {
           const status = session.rsvps?.[person.id] || '';
-          const word = replyWord(status, positions.get(person.id));
+          const position = positions.get(person.id);
           const yours = person.id === profile.id;
           const open = organizer && !yours && editingId === person.id;
           return (
             <View style={{ paddingVertical: 12, gap: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }}>
               <Pressable
                 accessibilityRole={organizer && !yours ? 'button' : undefined}
+                accessibilityLabel={[person.name, position ? `Waitlist #${position}` : section.reply].join(', ')}
                 disabled={!organizer || yours}
                 onPress={() => setEditingId(open ? null : person.id)}
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                   <Avatar name={person.name} />
                   <Text style={[textStyles.strong, { flex: 1 }]}>{yours ? `${person.name} · You` : person.name}</Text>
-                  {word ? <Text style={{ ...textStyles.strong, color: word.color }}>{word.label}</Text> : null}
+                  {position ? <Text style={{ ...textStyles.strong, color: colors.waitInk }}>{`#${position}`}</Text> : null}
                 </View>
               </Pressable>
               {open ? (
@@ -336,9 +310,7 @@ export default function TallyScreen() {
 }
 
 const styles = StyleSheet.create({
-  rosterControls: { gap: 6 },
-  rosterFilters: { flexDirection: 'row', flexWrap: 'wrap', padding: 4, gap: 4, borderRadius: 14, backgroundColor: colors.wash },
-  rosterFilter: { flexBasis: 'auto', minHeight: 44, paddingHorizontal: 12 },
+  sectionHeader: { paddingTop: 18 },
   attendanceNotice: {
     marginTop: 10,
     padding: 12,
