@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ensureDemoGroups, isDemoProfile } from '../src/demo';
-import { applyGroupAction, createGroup, createGroupCode, creatorId, findByCode, groupFromLegacy, isMember, joinGroup, joinOpenGroup, searchGroups, viewGroup, GroupError, type GroupCommand } from '../src/groups';
+import { applyGroupAction, createGroup, createGroupCode, creatorId, findByCode, groupFromLegacy, isMember, joinGroup, joinOpenGroup, removeAccountFromGroups, searchGroups, viewGroup, GroupError, type GroupCommand } from '../src/groups';
 import { missingInviteGameMessage } from '../src/invites';
 import type { AccountSession, AppState, Group, Profile } from '../src/types';
 import { migrateGroupPayments } from '../src/payments';
@@ -249,6 +249,19 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
       send(res, 200, { enabled: Boolean(token) });
       return;
     }
+  }
+
+  if (req.method === 'DELETE' && url.pathname === '/accounts') {
+    await enqueue(async () => {
+      const { account } = requireSession();
+      await save({
+        groups: removeAccountFromGroups(db.groups, account.id),
+        accounts: db.accounts.filter((item) => item.id !== account.id),
+        authSessions: db.authSessions.filter((item) => item.accountId !== account.id),
+      });
+    });
+    send(res, 200, { ok: true });
+    return;
   }
 
   if (req.method === 'POST' && url.pathname === '/accounts/logout') {

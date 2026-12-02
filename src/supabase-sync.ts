@@ -216,6 +216,11 @@ export function supabaseSync(): SyncClient {
       const { error } = await supabase.auth.signOut();
       if (error && !offline(error)) fail(error);
     },
+    async deleteAccount() {
+      const { error } = await supabase.rpc('delete_account');
+      if (error) fail(error);
+      await supabase.auth.signOut().catch(() => undefined);
+    },
     async sessionProfile() {
       return profile();
     },

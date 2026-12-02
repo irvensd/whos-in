@@ -189,6 +189,14 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
         await Promise.all([clearSession(), previous && client.signOut(previous.token)]);
       });
     },
+    deleteAccount() {
+      return changeSession(async () => {
+        const active = session;
+        if (!active) throw new SyncError('Sign in to continue.', 401);
+        await client.deleteAccount(active.token);
+        await clearSession();
+      });
+    },
     async refresh() {
       if (!session) return state.groups;
       await migrate();

@@ -32,6 +32,7 @@ export type SyncClient = {
   signUp(input: { name: string; email: string; password: string }): Promise<AccountSession>;
   signIn(email: string, password: string): Promise<AccountSession>;
   signOut(token: string): Promise<void>;
+  deleteAccount(token: string): Promise<void>;
   sessionProfile(token: string): Promise<Profile>;
   notificationsEnabled(token: string): Promise<boolean>;
   setNotificationToken(pushToken: string | null, token: string): Promise<boolean>;
@@ -137,6 +138,9 @@ export function httpSync(baseUrl: string): SyncClient {
       } catch (error) {
         if (!(error instanceof SyncError && error.status === 401)) throw error;
       }
+    },
+    async deleteAccount(token) {
+      await request('/accounts', token, { method: 'DELETE' });
     },
     async sessionProfile(token) {
       const body = await request<{ profile: Profile }>('/accounts/session', token);

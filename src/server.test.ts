@@ -592,4 +592,22 @@ describe('group server', () => {
       await expect(sync.act(group.id, { type: 'void-payment', sessionId, paymentId: entry.id }, host.token)).rejects.toThrow(/manual/);
     }, { cardCheckout });
   });
+
+  it('deletes an account and hands a hosted group to the other player', async () => {
+    await fixture(async (sync) => {
+      const host = await sync.signUp(alex);
+      const player = await sync.signUp(blair);
+      const group = await sync.createGroup({ name: 'Tuesday night', venue: 'Memorial Park', visibility: 'public' }, host.token);
+      await sync.join(group.code, player.token);
+      await sync.deleteAccount(host.token);
+      await expect(sync.signIn(alex.email, alex.password)).rejects.toMatchObject({ status: 401 });
+      const [kept] = await sync.list(player.token);
+      expect(kept.createdBy).toBe(player.profile.id);
+      expect(kept.members.map((member) => member.id)).toEqual([player.profile.id]);
+      expect(kept.members[0].role).toBe('organizer');
+      await sync.deleteAccount(player.token);
+      const outsider = await sync.signUp({ name: 'Casey', email: 'casey@example.com', password: 'secret3' });
+      expect(await sync.search('Tuesday', outsider.token)).toEqual([]);
+    });
+  });
 });

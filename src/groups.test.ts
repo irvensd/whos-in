@@ -1,5 +1,5 @@
 import { ensureDemoGroups, demoGroups } from './demo';
-import { applyGroupAction, canRunWeek, createGroup, groupShareText, joinGroup, joinOpenGroup, leaveGroup, moveSessionIndoors, moveSessionOutdoors, searchGroups, sessionShareText, viewGroup } from './groups';
+import { applyGroupAction, canRunWeek, createGroup, groupShareText, joinGroup, joinOpenGroup, leaveGroup, moveSessionIndoors, moveSessionOutdoors, removeAccountFromGroups, searchGroups, sessionShareText, viewGroup } from './groups';
 import { canMoveIndoors, gameVenue } from './schedule';
 import { gameInviteTarget, readInvite, webInviteUrl } from './invites';
 import { perPlayerFee, sessionStats } from './logic';
@@ -256,6 +256,29 @@ describe('groups', () => {
     expect(moveSessionOutdoors(back, blair.id, sessionId, morning)).toBe(back);
     expect(() => moveSessionOutdoors(moved, blair.id, sessionId, new Date(2026, 11, 1, 20))).toThrow(/back outside/);
     expect(() => moveSessionOutdoors(moved, alex.id, sessionId, morning)).toThrow(/has this week/);
+  });
+
+  it('removes a deleted account and hands the group to the next player', () => {
+    let group = createGroup({ name: 'Tuesday night', owner: alex, venue: 'Memorial Park' });
+    group = joinGroup(group, blair);
+    group = applyGroupAction(group, { type: 'add-guest', actorId: alex.id, name: 'Casey' });
+    group = applyGroupAction(group, { type: 'create-session', actorId: alex.id, draft: draft() });
+    const sessionId = group.sessions[0].id;
+    group = applyGroupAction(group, { type: 'rsvp', actorId: blair.id, sessionId, memberId: blair.id, status: 'in' });
+    group = applyGroupAction(group, { type: 'rsvp', actorId: alex.id, sessionId, memberId: alex.id, status: 'in' });
+    group = applyGroupAction(group, { type: 'record-payment', actorId: alex.id, sessionId, memberId: alex.id, method: 'venmo', amountCents: 800 });
+    group = applyGroupAction(group, { type: 'record-payment', actorId: alex.id, sessionId, memberId: blair.id, method: 'cash', amountCents: 800 });
+    const guestId = group.members.find((member) => member.guest)?.id || '';
+
+    const handed = removeAccountFromGroups([group], alex.id)[0];
+    expect(handed.createdBy).toBe(blair.id);
+    expect(handed.members.map((member) => member.id)).toEqual([blair.id, guestId]);
+    expect(handed.members[0].role).toBe('organizer');
+    expect(handed.sessions[0].payments?.map((payment) => payment.memberId)).toEqual([blair.id]);
+    expect(handed.sessions[0].rsvps?.[blair.id]).toBe('in');
+
+    const left = removeAccountFromGroups([handed], blair.id);
+    expect(left).toEqual([]);
   });
 
   it('accepts legacy group codes and rejects incomplete or ambiguous game invite targets', () => {

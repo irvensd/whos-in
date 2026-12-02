@@ -185,6 +185,46 @@ export function searchGroups(groups: Group[], query: string, memberId: string): 
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+function clearDelegate(settings: Settings, actorId: string): Settings {
+  if (settings.delegateId !== actorId) return settings;
+  const { delegateId: _delegateId, delegateWeek: _delegateWeek, ...rest } = settings;
+  return rest;
+}
+
+function withoutPlayer(session: Session, playerId: string): Session {
+  const cleared = applyRsvp(session, playerId, '', { toggle: false });
+  const next: Session = {
+    ...cleared,
+    payments: paymentRecords(cleared).filter((payment) => payment.memberId !== playerId),
+  };
+  if (!cleared.paid) return next;
+  const paid = Object.fromEntries(Object.entries(cleared.paid).filter(([id]) => id !== playerId));
+  if (Object.keys(paid).length === 0) delete next.paid;
+  else next.paid = paid;
+  return next;
+}
+
+/** Drop a deleted account from every group. A group with no one left is removed. The next player hosts a group the deleted account created. */
+export function removeAccountFromGroups(groups: Group[], actorId: string): Group[] {
+  return groups.flatMap((group) => {
+    if (!group.members.some((member) => member.id === actorId)) return [group];
+    const kept: Group = {
+      ...group,
+      members: group.members.filter((member) => member.id !== actorId),
+      sessions: group.sessions.map((session) => withoutPlayer(session, actorId)),
+      settings: clearDelegate(group.settings, actorId),
+    };
+    const successor = kept.members.find((member) => !member.guest);
+    if (!successor) return [];
+    if (!isCreator(group, actorId)) return [kept];
+    return [{
+      ...kept,
+      createdBy: successor.id,
+      members: kept.members.map((member) => member.id === successor.id ? { ...member, role: 'organizer' } : member),
+    }];
+  });
+}
+
 export function leaveGroup(group: Group, actorId: string): Group {
   if (isCreator(group, actorId)) throw new GroupError('The person who created this group stays in it.');
   if (!isMember(group, actorId)) throw new GroupError('You are not in this group.', 403);

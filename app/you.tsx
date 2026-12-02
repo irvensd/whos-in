@@ -2,7 +2,7 @@ import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView } from 'react-native';
 import { GameNotificationSettings } from '../src/components/GameNotificationSettings';
-import { Button, Field, Flash, Lede, Screen } from '../src/components/ui';
+import { Button, Confirm, Field, Flash, Lede, Screen } from '../src/components/ui';
 import { useApp } from '../src/context';
 import { colors } from '../src/theme';
 
@@ -11,6 +11,7 @@ export default function YouScreen() {
   const { store, state, ready, flash, setFlash } = useApp();
   const profile = state.profile;
   const [name, setName] = useState(profile?.name || '');
+  const [deleting, setDeleting] = useState(false);
   const [venmo, setVenmo] = useState(profile?.venmo || '');
   const [cashapp, setCashapp] = useState(profile?.cashapp || '');
   const edited = useRef(false);
@@ -98,6 +99,23 @@ export default function YouScreen() {
               setFlash(error instanceof Error ? error.message : 'Could not finish signing out.');
             }
             router.replace('/');
+          }}
+        />
+        <Confirm
+          label="Delete account"
+          prompt="Delete your account? Your name comes off every game. This can't be undone."
+          confirmLabel={deleting ? 'Deleting…' : 'Delete account'}
+          cancelLabel="Keep account"
+          onConfirm={async () => {
+            if (deleting) return;
+            setDeleting(true);
+            try {
+              await store.deleteAccount();
+              router.replace('/');
+            } catch (error) {
+              setDeleting(false);
+              setFlash(error instanceof Error ? error.message : 'Could not delete the account.');
+            }
           }}
         />
       </ScrollView>
