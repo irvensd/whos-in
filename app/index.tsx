@@ -12,7 +12,7 @@ import { useApp } from '../src/context';
 import { demoPeople } from '../src/demo';
 import { canRunWeek } from '../src/groups';
 import { askMaybesText, formatSessionWhen, formatWeekday, nightBeforeSummary, replyForTap, sessionStats } from '../src/logic';
-import { canMoveIndoors, gameSchedule, gameVenue, type ScheduledGame } from '../src/schedule';
+import { canMoveIndoors, canMoveOutdoors, gameSchedule, gameVenue, type ScheduledGame } from '../src/schedule';
 import { shareText } from '../src/share';
 import { colors } from '../src/theme';
 import type { RsvpChoice } from '../src/types';
@@ -121,6 +121,14 @@ export default function HomeScreen() {
                   setFlash(error instanceof Error ? error.message : 'Could not move the game indoors.');
                 }
               }}
+              onMoveBack={async () => {
+                try {
+                  await store.moveOutdoors(next.group.id, next.session.id);
+                  setFlash('Back outside.');
+                } catch (error) {
+                  setFlash(error instanceof Error ? error.message : 'Could not move the game back outside.');
+                }
+              }}
             />
           ) : (
             <Hero kicker="Next game" title="Nothing scheduled" />
@@ -194,13 +202,14 @@ export default function HomeScreen() {
   );
 }
 
-function NextGame({ game: { group, session }, viewerId, saving, onReply, onAsk, onMove }: {
+function NextGame({ game: { group, session }, viewerId, saving, onReply, onAsk, onMove, onMoveBack }: {
   game: ScheduledGame;
   viewerId: string;
   saving: boolean;
   onReply: (choice: RsvpChoice) => void;
   onAsk: () => void;
   onMove: () => void;
+  onMoveBack: () => void;
 }) {
   const router = useRouter();
   const when = formatSessionWhen(session);
@@ -208,6 +217,7 @@ function NextGame({ game: { group, session }, viewerId, saving, onReply, onAsk, 
   const summary = canRunWeek(group, viewerId) ? nightBeforeSummary(session) : null;
   const canAsk = summary != null && askMaybesText(session, group.members, venue) != null;
   const canMove = canRunWeek(group, viewerId) && canMoveIndoors(group, session);
+  const canMoveBack = canRunWeek(group, viewerId) && canMoveOutdoors(group, session);
 
   return (
     <Hero
@@ -231,6 +241,11 @@ function NextGame({ game: { group, session }, viewerId, saving, onReply, onAsk, 
       {canMove ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Move it indoors" onPress={onMove} style={styles.ask}>
           <Text style={styles.askLabel}>Move it indoors</Text>
+        </Pressable>
+      ) : null}
+      {canMoveBack ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Move it back outside" onPress={onMoveBack} style={styles.ask}>
+          <Text style={styles.askLabel}>Move it back outside</Text>
         </Pressable>
       ) : null}
       <RsvpButtons status={session.rsvps?.[viewerId] || ''} full={sessionStats(session).open === 0} disabled={saving} onReply={onReply} onDark />

@@ -13,7 +13,7 @@ import {
   sessionStats,
   validateSessionDraft,
 } from './logic';
-import { canMoveIndoors, gameSchedule, gameVenue } from './schedule';
+import { canMoveIndoors, canMoveOutdoors, gameSchedule, gameVenue } from './schedule';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -40,7 +40,8 @@ export type GroupCommand =
   | { type: 'set-visibility'; visibility: GroupVisibility }
   | { type: 'leave' }
   | { type: 'set-delegate'; memberId: string }
-  | { type: 'move-indoors'; sessionId: string };
+  | { type: 'move-indoors'; sessionId: string }
+  | { type: 'move-outdoors'; sessionId: string };
 
 export type GroupAction = GroupCommand & { actorId: string };
 
@@ -248,10 +249,7 @@ export function applyGroupAction(group: Group, action: GroupAction): Group {
       return createSession(group, action.actorId, action.draft);
     case 'update-session':
       requireWeekRunner(group, action.actorId);
-      return updateGroupSession(group, action.sessionId, (session) => {
-        if (session.canceledAt != null) throw new GroupError('This game is canceled.', 409);
-        return applySessionPatch(session, requireValidSessionDraft(action.draft));
-      });
+      return updateGroupSession(group, action.sessionId, (session) => sessionFromDraft(group, session, action.draft));
     case 'cancel-session':
       requireWeekRunner(group, action.actorId);
       return updateGroupSession(group, action.sessionId, (session) =>
@@ -292,6 +290,8 @@ export function applyGroupAction(group: Group, action: GroupAction): Group {
       return setDelegate(group, action.actorId, action.memberId);
     case 'move-indoors':
       return moveSessionIndoors(group, action.actorId, action.sessionId);
+    case 'move-outdoors':
+      return moveSessionOutdoors(group, action.actorId, action.sessionId);
     case 'update-self': {
       const actor = requireMember(group, action.actorId);
       const name = action.name.trim();
@@ -479,6 +479,19 @@ function requireMember(group: Group, actorId: string): Member {
   return member;
 }
 
+function sessionFromDraft(group: Group, session: Session, draft: SessionDraft): Session {
+  if (session.canceledAt != null) throw new GroupError('This game is canceled.', 409);
+  const fields = requireValidSessionDraft(draft);
+  if (!session.indoors) return applySessionPatch(session, fields);
+  const indoor = group.settings.backupVenue?.trim() || '';
+  if (indoor && fields.venue === indoor) {
+    const { venue: _venue, ...rest } = fields;
+    return applySessionPatch(session, rest);
+  }
+  const { indoors: _indoors, ...outside } = applySessionPatch(session, fields);
+  return outside;
+}
+
 export function moveSessionIndoors(group: Group, actorId: string, sessionId: string, now = new Date()): Group {
   requireWeekRunner(group, actorId);
   if (!group.settings.backupVenue?.trim()) throw new GroupError('Add an indoor court in settings.');
@@ -486,6 +499,16 @@ export function moveSessionIndoors(group: Group, actorId: string, sessionId: str
     if (session.indoors) return session;
     if (!canMoveIndoors(group, session, now)) throw new GroupError('You can move it indoors the morning of the game.');
     return { ...session, indoors: true };
+  });
+}
+
+export function moveSessionOutdoors(group: Group, actorId: string, sessionId: string, now = new Date()): Group {
+  requireWeekRunner(group, actorId);
+  return updateGroupSession(group, sessionId, (session) => {
+    if (!session.indoors) return session;
+    if (!canMoveOutdoors(group, session, now)) throw new GroupError('You can move it back outside the morning of the game.');
+    const { indoors: _indoors, ...outside } = session;
+    return outside;
   });
 }
 

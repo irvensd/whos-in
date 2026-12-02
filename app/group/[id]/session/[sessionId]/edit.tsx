@@ -5,6 +5,7 @@ import { SessionForm } from '../../../../../src/components/SessionForm';
 import { Button, Confirm, Flash, Lede, Screen } from '../../../../../src/components/ui';
 import { useApp } from '../../../../../src/context';
 import { canRunWeek, weekDelegate } from '../../../../../src/groups';
+import { gameVenue } from '../../../../../src/schedule';
 
 export default function EditSessionScreen() {
   const { id, sessionId } = useLocalSearchParams<{ id: string; sessionId: string }>();
@@ -49,7 +50,7 @@ export default function EditSessionScreen() {
           initial={{
             date: session.date,
             time: session.time,
-            venue: session.venue,
+            venue: session.indoors && group.settings.backupVenue?.trim() ? gameVenue(group, session) : session.venue,
             courts: session.courts,
             cap: session.cap,
             totalCost: session.totalCost,

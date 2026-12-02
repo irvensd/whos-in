@@ -8,7 +8,7 @@ import { useApp } from '../../../../../src/context';
 import { canRunWeek, isMember, isOrganizer, sessionShareText } from '../../../../../src/groups';
 import { gameInviteTarget } from '../../../../../src/invites';
 import { askMaybesText, formatSessionWhen, nightBeforeSummary, replyForTap, sessionStats, waitlistIds } from '../../../../../src/logic';
-import { canMoveIndoors, gameVenue } from '../../../../../src/schedule';
+import { canMoveIndoors, canMoveOutdoors, gameVenue } from '../../../../../src/schedule';
 import { copyText, inviteHref, shareText } from '../../../../../src/share';
 import { colors } from '../../../../../src/theme';
 import type { Member, RsvpChoice, RsvpReply } from '../../../../../src/types';
@@ -94,6 +94,7 @@ export default function TallyScreen() {
   const court = gameVenue(group, session);
   const maybeNote = nightLine ? askMaybesText(session, group.members, court) : null;
   const canMove = canRunWeek(group, profile.id) && canMoveIndoors(group, session);
+  const canMoveBack = canRunWeek(group, profile.id) && canMoveOutdoors(group, session);
   const organizer = isOrganizer(group, profile.id);
   const mine = session.rsvps?.[profile.id] || '';
   const dayFull = stats.open === 0;
@@ -182,6 +183,20 @@ export default function TallyScreen() {
                       setFlash('Moved indoors.');
                     } catch (error) {
                       setFlash(error instanceof Error ? error.message : 'Could not move the game indoors.');
+                    }
+                  }}
+                />
+              ) : null}
+              {canMoveBack ? (
+                <Button
+                  label="Move it back outside"
+                  variant="secondary"
+                  onPress={async () => {
+                    try {
+                      await store.moveOutdoors(group.id, session.id);
+                      setFlash('Back outside.');
+                    } catch (error) {
+                      setFlash(error instanceof Error ? error.message : 'Could not move the game back outside.');
                     }
                   }}
                 />

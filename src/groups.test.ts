@@ -1,5 +1,5 @@
 import { ensureDemoGroups, demoGroups } from './demo';
-import { applyGroupAction, canRunWeek, createGroup, groupShareText, joinGroup, joinOpenGroup, leaveGroup, moveSessionIndoors, searchGroups, sessionShareText, viewGroup } from './groups';
+import { applyGroupAction, canRunWeek, createGroup, groupShareText, joinGroup, joinOpenGroup, leaveGroup, moveSessionIndoors, moveSessionOutdoors, searchGroups, sessionShareText, viewGroup } from './groups';
 import { canMoveIndoors, gameVenue } from './schedule';
 import { gameInviteTarget, readInvite, webInviteUrl } from './invites';
 import { perPlayerFee, sessionStats } from './logic';
@@ -227,6 +227,35 @@ describe('groups', () => {
     expect(next.indoors).toBeUndefined();
     expect(gameVenue(repeated, next)).toBe('Memorial Park');
     expect(() => moveSessionIndoors(createGroup({ name: 'Open', owner: alex }), alex.id, 'missing', morning)).toThrow(/indoor court/);
+
+    const kept = applyGroupAction(moved, {
+      type: 'update-session',
+      actorId: blair.id,
+      sessionId,
+      draft: { ...draft(), date: '2026-12-01', time: '21:00', venue: 'Life Time' },
+    });
+    expect(kept.sessions[0]).toMatchObject({ indoors: true, venue: 'Memorial Park', time: '21:00' });
+    expect(gameVenue(kept, kept.sessions[0])).toBe('Life Time');
+    const keptRepeat = applyGroupAction(kept, { type: 'repeat-session', actorId: blair.id, sessionId });
+    const keptNext = keptRepeat.sessions.find((session) => session.id !== sessionId)!;
+    expect(keptNext.venue).toBe('Memorial Park');
+    expect(keptNext.indoors).toBeUndefined();
+
+    const renamed = applyGroupAction(moved, {
+      type: 'update-session',
+      actorId: blair.id,
+      sessionId,
+      draft: { ...draft(), date: '2026-12-01', time: '20:00', venue: 'Eastside Rec' },
+    });
+    expect(renamed.sessions[0].indoors).toBeUndefined();
+    expect(gameVenue(renamed, renamed.sessions[0])).toBe('Eastside Rec');
+
+    const back = moveSessionOutdoors(moved, blair.id, sessionId, morning);
+    expect(back.sessions[0].indoors).toBeUndefined();
+    expect(gameVenue(back, back.sessions[0])).toBe('Memorial Park');
+    expect(moveSessionOutdoors(back, blair.id, sessionId, morning)).toBe(back);
+    expect(() => moveSessionOutdoors(moved, blair.id, sessionId, new Date(2026, 11, 1, 20))).toThrow(/back outside/);
+    expect(() => moveSessionOutdoors(moved, alex.id, sessionId, morning)).toThrow(/has this week/);
   });
 
   it('accepts legacy group codes and rejects incomplete or ambiguous game invite targets', () => {
