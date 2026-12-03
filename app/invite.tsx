@@ -1,10 +1,10 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, ScrollView } from 'react-native';
 import { SignInForm } from '../src/components/SignInForm';
-import { Button, Lede, Screen, Title } from '../src/components/ui';
+import { Button, Hint, Lede, Screen, Title } from '../src/components/ui';
 import { useApp } from '../src/context';
-import { missingInviteGameMessage, readInvite, type InviteParams, type InviteTarget } from '../src/invites';
+import { missingInviteGameMessage, readInvite, type InviteParams, type InvitePreview, type InviteTarget } from '../src/invites';
 import { SyncError } from '../src/sync-client';
 import { colors } from '../src/theme';
 
@@ -12,24 +12,59 @@ export default function InviteScreen() {
   const { code, groupId, sessionId } = useLocalSearchParams<InviteParams>();
   const target = useMemo(() => readInvite({ code, groupId, sessionId }), [code, groupId, sessionId]);
   const { ready, state } = useApp();
-  const router = useRouter();
 
   if (!ready) return <InviteLoading label="Restoring your sign-in" />;
   if (!target) return <InviteProblem message="This link is incomplete. Ask the organizer for a new invite." />;
 
-  if (!state.profile) {
-    const destination = target.sessionId ? 'game' : 'group';
-    return (
-      <Screen>
-        <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 24, paddingBottom: 36, gap: 16 }}>
-          <SignInForm title={target.sessionId ? 'Game invite' : 'Group invite'} description={`Sign in or create an account to open the ${destination}.`} />
-          <Button label="Home" variant="ghost" onPress={() => router.replace('/')} />
-        </ScrollView>
-      </Screen>
-    );
-  }
+  if (!state.profile) return <JoinFromInvite target={target} />;
 
   return <OpenInvite key={`${state.profile.id}/${target.code ?? target.groupId}/${target.sessionId ?? ''}`} target={target} />;
+}
+
+function JoinFromInvite({ target }: { target: InviteTarget }) {
+  const { store } = useApp();
+  const router = useRouter();
+  const [preview, setPreview] = useState<InvitePreview | null | undefined>(undefined);
+  const [problem, setProblem] = useState('');
+
+  useEffect(() => {
+    let cancel = false;
+    store.previewInvite(target).then((next) => {
+      if (!cancel) setPreview(next);
+    }).catch((error: unknown) => {
+      if (!cancel) setProblem(error instanceof Error ? error.message : 'Could not open this invite.');
+    });
+    return () => { cancel = true; };
+  }, [store, target]);
+
+  if (problem) return <InviteProblem message={problem} />;
+  if (preview === undefined) return <InviteLoading label="Opening invite" />;
+  if (!preview) return <InviteProblem message="This invite is no longer available. Ask the organizer for a new one." />;
+
+  return (
+    <Screen>
+      <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 24, paddingBottom: 36, gap: 16 }}>
+        <ViewDetails preview={preview} />
+        <SignInForm
+          title={preview.when ? 'Join this game' : 'Join this group'}
+          description={preview.when ? 'Create an account or sign in. You will land on this game.' : 'Create an account or sign in to join the group.'}
+        />
+        <Button label="Home" variant="ghost" onPress={() => router.replace('/')} />
+      </ScrollView>
+    </Screen>
+  );
+}
+
+function ViewDetails({ preview }: { preview: InvitePreview }) {
+  return (
+    <>
+      <Title>{preview.name}</Title>
+      {preview.missingGame ? <Lede>This game is no longer on the schedule.</Lede> : null}
+      {preview.when ? <Lede>{preview.when}</Lede> : null}
+      {preview.venue ? <Hint>{preview.venue}</Hint> : null}
+      {preview.summary ? <Hint>{preview.summary}</Hint> : null}
+    </>
+  );
 }
 
 function OpenInvite({ target }: { target: InviteTarget }) {

@@ -1,4 +1,5 @@
 import type { GroupCommand } from './groups';
+import type { InvitePreview, InviteTarget } from './invites';
 import type { AccountSession, AppState, Group, GroupSummary, GroupVisibility, Profile, ProfileUpdate } from './types';
 
 export class SyncError extends Error {
@@ -29,6 +30,7 @@ export type SyncClient = {
     token: string,
   ): Promise<{ url: string; checkoutSessionId: string; totalCents: number }>;
   confirmCheckout(groupId: string, sessionId: string, checkoutSessionId: string, token: string): Promise<Group>;
+  previewInvite(target: InviteTarget): Promise<InvitePreview | null>;
   signUp(input: { name: string; email: string; password: string }): Promise<AccountSession>;
   signIn(email: string, password: string): Promise<AccountSession>;
   signOut(token: string): Promise<void>;
@@ -39,6 +41,8 @@ export type SyncClient = {
   useRecoveryLink(url: string): Promise<boolean>;
   changePassword(password: string): Promise<AccountSession>;
   sessionProfile(token: string): Promise<Profile>;
+  /** False until this server can deliver a game alert. The profile hides the control while this is false. */
+  gameAlertsAvailable(token: string): Promise<boolean>;
   notificationsEnabled(token: string): Promise<boolean>;
   setNotificationToken(pushToken: string | null, token: string): Promise<boolean>;
   saveAccount(profile: ProfileUpdate, token: string): Promise<Profile>;
@@ -128,6 +132,14 @@ export function httpSync(baseUrl: string): SyncClient {
       });
       return body.group;
     },
+    async previewInvite(target) {
+      const query = new URLSearchParams();
+      if (target.code) query.set('code', target.code);
+      if (target.groupId) query.set('groupId', target.groupId);
+      if (target.sessionId) query.set('sessionId', target.sessionId);
+      const body = await request<{ preview: InvitePreview | null }>(`/invites/preview?${query}`);
+      return body.preview;
+    },
     async signUp(input) {
       return request<AccountSession>('/accounts', undefined, { method: 'POST', body: JSON.stringify(input) });
     },
@@ -162,6 +174,10 @@ export function httpSync(baseUrl: string): SyncClient {
     async sessionProfile(token) {
       const body = await request<{ profile: Profile }>('/accounts/session', token);
       return body.profile;
+    },
+    async gameAlertsAvailable(token) {
+      const body = await request<{ available?: boolean }>('/accounts/notifications', token);
+      return body.available === true;
     },
     async notificationsEnabled(token) {
       const body = await request<{ enabled: boolean }>('/accounts/notifications', token);

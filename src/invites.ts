@@ -1,4 +1,6 @@
 import { normalizeCode } from './groups';
+import { formatSessionWhen, sessionStats } from './logic';
+import { gameVenue } from './schedule';
 import type { Group, Session } from './types';
 
 export const missingInviteGameMessage = 'This game is no longer available. Ask the organizer for a new invite.';
@@ -25,6 +27,63 @@ export function gameInviteTarget(group: Group, session: Session): InviteTarget {
   return group.visibility === 'private'
     ? { code: group.code, sessionId: session.id }
     : { groupId: group.id, sessionId: session.id };
+}
+
+export type InvitePreview = {
+  name: string;
+  when: string;
+  venue: string;
+  summary: string;
+  canceled: boolean;
+  missingGame: boolean;
+};
+
+/** Used when a phone shares an invite and no web address is configured. */
+export const publicInviteOrigin = 'https://who-s-in.vercel.app';
+
+export function previewInviteGroup(groups: Group[], target: InviteTarget): InvitePreview | null {
+  const group = target.code
+    ? groups.find((item) => item.code === normalizeCode(target.code))
+    : groups.find((item) => item.id === target.groupId && item.visibility === 'public');
+  if (!group) return null;
+  const session = target.sessionId ? group.sessions.find((item) => item.id === target.sessionId) : undefined;
+  if (!session) {
+    return { name: group.name, when: '', venue: '', summary: '', canceled: false, missingGame: Boolean(target.sessionId) };
+  }
+  const canceled = session.canceledAt != null;
+  const stats = sessionStats(session);
+  const venue = gameVenue(group, session);
+  return {
+    name: group.name,
+    when: formatSessionWhen(session),
+    venue: venue === 'Venue TBD' ? '' : venue,
+    summary: canceled ? 'Canceled' : `${stats.in} of ${stats.cap} in`,
+    canceled,
+    missingGame: false,
+  };
+}
+
+export function presentInvitePreview(raw: unknown): InvitePreview | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const row = raw as Record<string, unknown>;
+  const name = typeof row.name === 'string' ? row.name.trim() : '';
+  if (!name) return null;
+  if (row.missingGame === true) {
+    return { name, when: '', venue: '', summary: '', canceled: false, missingGame: true };
+  }
+  if (typeof row.date !== 'string' || !row.date) {
+    return { name, when: '', venue: '', summary: '', canceled: false, missingGame: false };
+  }
+  const canceled = row.canceled === true;
+  const venue = typeof row.venue === 'string' && row.venue !== 'Venue TBD' ? row.venue : '';
+  return {
+    name,
+    when: formatSessionWhen({ date: row.date, time: typeof row.time === 'string' ? row.time : '' }),
+    venue,
+    summary: canceled ? 'Canceled' : `${Number(row.inCount) || 0} of ${Number(row.cap) || 0} in`,
+    canceled,
+    missingGame: false,
+  };
 }
 
 export function webInviteUrl(baseUrl: string, target: InviteTarget): string | null {

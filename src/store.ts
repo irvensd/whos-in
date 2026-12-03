@@ -3,6 +3,7 @@ import { applyGroupAction, emptyLocal, isMember, type GroupCommand, type GroupDe
 import { STORAGE_KEY, emptyState } from './logic';
 import { cacheOwnPaymentStatus } from './payments';
 import { isSyncUnavailable, SyncError, type SyncClient } from './sync-client';
+import type { InviteTarget } from './invites';
 import type { AccountSession, AppState, Group, GroupVisibility, KeyValueStorage, LocalState, ManualPaymentMethod, Profile, ProfileUpdate, RsvpReply, Session, SessionDraft } from './types';
 
 export const LOCAL_KEY = 'whosin.local.v2';
@@ -111,7 +112,14 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
       throw new SyncError('Could not save your sign-in on this device.');
     }
     session = next;
-    state = { ...state, profile, groups: previous?.accountId === profile.id ? state.groups : [] };
+    const samePerson = state.profile?.id === profile.id;
+    let groups = samePerson ? state.groups : [];
+    try {
+      groups = sortGroups(await client.list(token));
+    } catch (error) {
+      if (!samePerson || !isSyncUnavailable(error)) groups = [];
+    }
+    state = { ...state, profile, groups };
     emit();
     if (previous && previous.accountId !== next.accountId) void client.signOut(previous.token).catch(() => undefined);
     return profile;
@@ -185,6 +193,9 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
         if (!session && rawSession) await sessionStorage.write(null).catch(() => undefined);
         return state;
       });
+    },
+    previewInvite(target: InviteTarget) {
+      return client.previewInvite(target);
     },
     signUp(input: { name: string; email: string; password: string }) {
       return changeSession(() => signInWith(() => client.signUp(input)));
@@ -285,6 +296,9 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     },
     async cardsConnected() {
       return client.cardsConnected();
+    },
+    async gameAlertsAvailable() {
+      return withSession(client.gameAlertsAvailable);
     },
     async notificationsEnabled() {
       return withSession(client.notificationsEnabled);

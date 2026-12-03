@@ -7,6 +7,7 @@ import { Button, Card, Hint, textStyles } from './ui';
 
 export function GameNotificationSettings() {
   const { store } = useApp();
+  const [available, setAvailable] = useState(false);
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState('');
@@ -16,8 +17,12 @@ export function GameNotificationSettings() {
     setBusy(true);
     setMessage('');
     try {
+      const offered = await store.gameAlertsAvailable();
+      setAvailable(offered);
+      if (!offered) return;
       setEnabled(await store.notificationsEnabled());
     } catch (error) {
+      setAvailable(false);
       setMessage(error instanceof Error ? error.message : 'Couldn’t load notifications.');
     } finally {
       setBusy(false);
@@ -28,7 +33,7 @@ export function GameNotificationSettings() {
     if (supportsGameAlerts) void refresh();
   }, [refresh]));
 
-  if (!supportsGameAlerts) return null;
+  if (!supportsGameAlerts || !available) return null;
 
   async function toggle() {
     setBusy(true);

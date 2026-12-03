@@ -75,6 +75,23 @@ describe('shared groups', () => {
     });
   });
 
+  it('brings the group with the sign-in instead of opening an empty home', async () => {
+    await fixture(async (sync) => {
+      const organizer = createStore(memoryStorage(), sync, memoryCredentials());
+      await organizer.hydrate();
+      await organizer.signUp(alex);
+      const group = await organizer.createGroup(groupInput);
+      const returning = createStore(memoryStorage(), sync, memoryCredentials());
+      const seen: number[] = [];
+      returning.subscribe((next) => {
+        if (next.profile) seen.push(next.groups.length);
+      });
+      await returning.signIn(alex.email, alex.password);
+      expect(returning.getState().groups.map((item) => item.id)).toEqual([group.id]);
+      expect(seen).toEqual([1]);
+    });
+  });
+
   it('requires a saved credential before restoring a cached account', async () => {
     await fixture(async (sync) => {
       const storage = memoryStorage();
@@ -219,10 +236,12 @@ describe('shared groups', () => {
       let readSnapshot = () => {};
       const gate = new Promise<void>((resolve) => { release = resolve; });
       const captured = new Promise<void>((resolve) => { readSnapshot = resolve; });
+      let holdList = false;
       const client = {
         ...sync,
         list: async (token: string) => {
           const snapshot = await sync.list(token);
+          if (!holdList) return snapshot;
           readSnapshot();
           await gate;
           return snapshot;
@@ -230,6 +249,7 @@ describe('shared groups', () => {
       };
       const store = createStore(memoryStorage(), client, memoryCredentials());
       await store.signUp(alex);
+      holdList = true;
       const pending = store.refresh();
       await captured;
       const group = await store.createGroup(groupInput);

@@ -13,7 +13,7 @@ import { useApp } from '../src/context';
 import { demoPeople } from '../src/demo';
 import { canRunWeek, isCreator } from '../src/groups';
 import { askMaybesText, courtPayLinks, courtPayText, formatSessionWhen, formatWeekday, nightBeforeSummary, owesSummary, playerOweLine, replyForTap, sessionStats } from '../src/logic';
-import { canMoveIndoors, canMoveOutdoors, gameSchedule, gameVenue, type ScheduledGame } from '../src/schedule';
+import { canMoveIndoors, canMoveOutdoors, gameSchedule, gamesForPlayer, gameVenue, type ScheduledGame } from '../src/schedule';
 import { openLink, shareText } from '../src/share';
 import { colors } from '../src/theme';
 import type { RsvpChoice } from '../src/types';
@@ -48,9 +48,13 @@ export default function HomeScreen() {
 
   const guide = demoMode ? demoPeople.find((person) => person.profile.id === profile.id)?.note : null;
   const { upcoming } = gameSchedule(state.groups);
-  const [next, ...later] = upcoming;
-  const playing = later.filter(({ session }) => session.rsvps?.[profile.id] === 'in');
-  const waiting = later.filter(({ session }) => session.rsvps?.[profile.id] === 'waitlist');
+  const [next, ...rest] = gamesForPlayer(upcoming, profile.id);
+  const playing = rest.filter(({ session }) => session.rsvps?.[profile.id] === 'in');
+  const waiting = rest.filter(({ session }) => session.rsvps?.[profile.id] === 'waitlist');
+  const unanswered = rest.filter(({ session }) => {
+    const reply = session.rsvps?.[profile.id];
+    return !reply || reply === 'maybe';
+  });
   const schedulingGroups = state.groups.filter((group) => canRunWeek(group, profile.id));
 
   function openSchedule(groupId: string) {
@@ -178,10 +182,17 @@ export default function HomeScreen() {
               {waiting.map((game) => <GameCard key={`${game.group.id}/${game.session.id}`} {...game} viewerId={profile.id} showGroup />)}
             </View>
           ) : null}
+          {unanswered.length > 0 ? (
+            <View style={{ gap: 10 }}>
+              <SectionLabel>Needs an answer</SectionLabel>
+              {unanswered.map((game) => <GameCard key={`${game.group.id}/${game.session.id}`} {...game} viewerId={profile.id} showGroup />)}
+            </View>
+          ) : null}
           {state.groups.length === 0 ? null : <View style={{ gap: 10 }}>
             <SectionLabel>Groups</SectionLabel>
             {state.groups.map((group) => {
-                const nextInGroup = upcoming.find((game) => game.group.id === group.id)?.session;
+                const nextInGroup = upcoming.find((game) => game.group.id === group.id && (game.session.rsvps?.[profile.id] || '') !== 'out')?.session
+                  ?? upcoming.find((game) => game.group.id === group.id)?.session;
                 const place = nextInGroup ? gameVenue(group, nextInGroup) : group.venue;
                 return (
                   <Pressable

@@ -14,6 +14,7 @@ import {
   type GroupCommand,
 } from './groups';
 import { normalizeHandle } from './logic';
+import { presentInvitePreview } from './invites';
 import { recoveryCredentials } from './recovery';
 import { SyncError, type SyncClient } from './sync-client';
 import { supabase } from './supabase';
@@ -217,6 +218,18 @@ export function supabaseSync(): SyncClient {
     async confirmCheckout() {
       throw new SyncError('Card payments are not connected yet.');
     },
+    async previewInvite(target) {
+      const { data, error } = await supabase.rpc('invite_preview', {
+        invite_code: target.code ?? '',
+        target_id: target.groupId ?? '',
+        session_id: target.sessionId ?? '',
+      });
+      if (error) {
+        if (offline(error)) throw new SyncError("Can't reach Who's In, so other phones can't see this yet.");
+        return null;
+      }
+      return presentInvitePreview(data);
+    },
     async signUp(input) {
       const { data, error } = await supabase.auth.signUp({
         email: input.email.trim(),
@@ -307,6 +320,9 @@ export function supabaseSync(): SyncClient {
     },
     async sessionProfile() {
       return profile();
+    },
+    async gameAlertsAvailable() {
+      return false;
     },
     async notificationsEnabled() {
       return false;

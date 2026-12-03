@@ -38,3 +38,4 @@ for migration in "$here"/../migrations/*.sql; do
   sql --single-transaction -f "$migration"
 done
 sql -f "$here/payment-access.sql"
+sql -f "$here/invite-preview.sql"

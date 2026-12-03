@@ -19,6 +19,18 @@ export function gameSchedule(groups: Group[], now = new Date()) {
   return { upcoming, history: history.reverse() };
 }
 
+const playerGameRank: Record<string, number> = { in: 0, waitlist: 1, maybe: 2 };
+
+/** Home order for a player: a game they are playing, then one they are waiting on, then one that still needs an answer. A declined game stays off Home unless it is the only one left. */
+export function gamesForPlayer(games: ScheduledGame[], viewerId: string): ScheduledGame[] {
+  const ranked = games.flatMap((game, index) => {
+    const reply = game.session.rsvps?.[viewerId] || '';
+    if (reply === 'out') return [];
+    return [{ game, index, rank: playerGameRank[reply] ?? 2 }];
+  }).sort((a, b) => a.rank - b.rank || a.index - b.index);
+  return ranked.length > 0 ? ranked.map((item) => item.game) : games.slice(0, 1);
+}
+
 export function gameVenue(group: Group, session: Session): string {
   const indoor = group.settings?.backupVenue?.trim();
   if (session.indoors && indoor) return indoor;

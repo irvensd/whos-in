@@ -64,6 +64,7 @@ describe('group server', () => {
       const maybePhone = 'ExponentPushToken[casey-phone]';
       await expect(sync.setNotificationToken(playerPhone, '')).rejects.toMatchObject({ status: 401 });
       await expect(sync.setNotificationToken('invalid-token', player.token)).rejects.toMatchObject({ status: 400 });
+      await expect(sync.gameAlertsAvailable(player.token)).resolves.toBe(true);
       await expect(sync.notificationsEnabled(player.token)).resolves.toBe(false);
       await sync.setNotificationToken(playerPhone, player.token);
       await sync.setNotificationToken(tablet, playerTablet.token);
@@ -262,6 +263,7 @@ describe('group server', () => {
       await expect(sync.list('')).rejects.toMatchObject({ status: 401 });
       await expect(sync.signIn('maya@demo.whos.in', 'demo')).rejects.toMatchObject({ status: 401 });
       const created = await sync.signUp(alex);
+      await expect(sync.gameAlertsAvailable(created.token)).resolves.toBe(false);
       const again = await sync.signIn('Alex@Example.com', alex.password);
       expect(again.profile).toEqual(created.profile);
       expect(again.token).not.toBe(created.token);
@@ -610,6 +612,23 @@ describe('group server', () => {
       await sync.deleteAccount(player.token);
       const outsider = await sync.signUp({ name: 'Casey', email: 'casey@example.com', password: 'secret3' });
       expect(await sync.search('Tuesday', outsider.token)).toEqual([]);
+    });
+  });
+
+  it('shows an invited game before someone has an account, and hides a private game without its code', async () => {
+    await fixture(async (sync) => {
+      const host = await sync.signUp(alex);
+      const group = await sync.createGroup({ name: 'Tuesday night', venue: 'Memorial Park', visibility: 'private' }, host.token);
+      const game = await sync.act(group.id, { type: 'create-session', draft }, host.token);
+      const session = game.sessions.find((item) => item.time === '08:00')!;
+      await sync.act(group.id, { type: 'rsvp', sessionId: session.id, memberId: host.profile.id, status: 'in', toggle: false }, host.token);
+      await sync.act(group.id, { type: 'record-payment', sessionId: session.id, memberId: host.profile.id, method: 'cash', amountCents: 800 }, host.token);
+      const preview = await sync.previewInvite({ code: group.code, sessionId: session.id });
+      expect(preview).toMatchObject({ name: 'Tuesday night', venue: 'Memorial Park', summary: '1 of 4 in', canceled: false });
+      expect(JSON.stringify(preview)).not.toMatch(/Alex|payment|cash/i);
+      expect(await sync.previewInvite({ groupId: group.id, sessionId: session.id })).toBeNull();
+      const opened = await sync.act(group.id, { type: 'set-visibility', visibility: 'public' }, host.token);
+      expect(await sync.previewInvite({ groupId: opened.id, sessionId: session.id })).toMatchObject({ name: 'Tuesday night' });
     });
   });
 });

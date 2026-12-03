@@ -4,7 +4,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ensureDemoGroups, isDemoProfile } from '../src/demo';
 import { applyGroupAction, createGroup, createGroupCode, creatorId, findByCode, groupFromLegacy, isMember, joinGroup, joinOpenGroup, removeAccountFromGroups, searchGroups, viewGroup, withStandingWeek, GroupError, type GroupCommand } from '../src/groups';
-import { missingInviteGameMessage } from '../src/invites';
+import { missingInviteGameMessage, previewInviteGroup, readInvite } from '../src/invites';
 import type { AccountSession, AppState, Group, Profile } from '../src/types';
 import { migrateGroupPayments } from '../src/payments';
 import { allowedReturnUrl, applyConfirmedCharge, quoteCardPay, stripeCheckout, type CardCheckout } from './checkout';
@@ -150,6 +150,17 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
     return;
   }
 
+  if (req.method === 'GET' && url.pathname === '/invites/preview') {
+    const target = readInvite({
+      code: url.searchParams.get('code') || undefined,
+      groupId: url.searchParams.get('groupId') || undefined,
+      sessionId: url.searchParams.get('sessionId') || undefined,
+    });
+    const groups = db.groups.filter((group) => demoMode || !isDemoProfile(creatorId(group)));
+    send(res, 200, { preview: target ? previewInviteGroup(groups, target) : null });
+    return;
+  }
+
   async function startSession(profile: Profile, accounts = db.accounts): Promise<AccountSession> {
     const now = Date.now();
     const { token, session } = issueSession(profile.id, now);
@@ -231,7 +242,7 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
 
   if (url.pathname === '/accounts/notifications') {
     if (req.method === 'GET') {
-      send(res, 200, { enabled: pushEnabled && Boolean(requireSession().session.pushToken) });
+      send(res, 200, { enabled: pushEnabled && Boolean(requireSession().session.pushToken), available: pushEnabled });
       return;
     }
     if (req.method === 'POST') {

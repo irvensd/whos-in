@@ -1,6 +1,6 @@
 import { createGroup } from './groups';
 import { replyForTap } from './logic';
-import { gameSchedule, playerRsvpLabel } from './schedule';
+import { gameSchedule, gamesForPlayer, playerRsvpLabel } from './schedule';
 import type { Session } from './types';
 
 const owner = { id: 'alex', name: 'Alex', venmo: '', cashapp: '' };
@@ -32,6 +32,25 @@ it('puts the earliest upcoming game first and moves past and canceled games into
   expect(history.map(({ session }) => session.id)).toEqual(['canceled', 'today_earlier', 'last_week']);
   expect(upcoming[0].group.name).toBe('Regular game');
   expect(playerRsvpLabel(upcoming[0].session, owner.id)).toBe('No reply');
+});
+
+it('features the game a player is playing, waiting on, or still answering, and keeps a declined game on the schedule', () => {
+  const now = new Date(2026, 11, 2, 12);
+  const groups = [
+    createGroup({ name: 'League', owner, sessions: [
+      game('declined', '2026-12-03', '18:00', { alex: 'out' }),
+      game('open', '2026-12-04', '18:00'),
+      game('waiting', '2026-12-05', '18:00', { alex: 'waitlist' }),
+      game('playing', '2026-12-06', '18:00', { alex: 'in' }),
+      game('also_playing', '2026-12-06', '19:00', { alex: 'in' }),
+      game('soft', '2026-12-07', '18:00', { alex: 'maybe' }),
+      game('declined_later', '2026-12-08', '18:00', { alex: 'out' }),
+    ] }),
+  ];
+  const { upcoming } = gameSchedule(groups, now);
+  expect(upcoming.map(({ session }) => session.id)).toEqual(['declined', 'open', 'waiting', 'playing', 'also_playing', 'soft', 'declined_later']);
+  expect(gamesForPlayer(upcoming, owner.id).map(({ session }) => session.id)).toEqual(['playing', 'also_playing', 'waiting', 'open', 'soft']);
+  expect(gamesForPlayer(upcoming.filter(({ session }) => session.rsvps.alex === 'out'), owner.id).map(({ session }) => session.id)).toEqual(['declined']);
 });
 
 it('shows the waitlist position or confirmation for the signed-in player', () => {

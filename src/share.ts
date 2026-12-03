@@ -4,12 +4,12 @@ import { File, Paths } from 'expo-file-system';
 import * as Linking from 'expo-linking';
 import * as Sharing from 'expo-sharing';
 import { Platform, Share } from 'react-native';
-import { webInviteUrl, type InviteTarget } from './invites';
+import { publicInviteOrigin, webInviteUrl, type InviteTarget } from './invites';
 
 export function inviteHref(target: InviteTarget): string {
   const baseUrl = Platform.OS === 'web' && typeof window !== 'undefined'
     ? window.location.origin
-    : process.env.EXPO_PUBLIC_INVITE_WEB_URL?.trim();
+    : process.env.EXPO_PUBLIC_INVITE_WEB_URL?.trim() || publicInviteOrigin;
   return (baseUrl && webInviteUrl(baseUrl, target)) || Linking.createURL('invite', { queryParams: target });
 }
 
