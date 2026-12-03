@@ -39,7 +39,7 @@ export type Session = {
   waitlistPromotions?: Record<string, true>;
   inOrder: string[];
   payments?: PaymentRecord[];
-  /** Paid flags stored by older app versions. */
+  /** Own paid status in restricted views, or a legacy map before migration. */
   paid?: Record<string, boolean>;
   confirmedCount?: number;
   waitlistCount?: number;
@@ -59,6 +59,7 @@ export type Settings = {
   backupVenue?: string;
   delegateId?: string;
   delegateWeek?: string;
+  delegateTimeZone?: string;
 };
 
 export type AppState = {
@@ -94,6 +95,8 @@ export type AccountSession = {
 export type GroupVisibility = 'public' | 'private';
 
 export type Group = {
+  /** A restricted RPC response or offline copy; missing flags are not a group ledger. */
+  _paymentView?: 'status';
   id: string;
   code: string;
   name: string;

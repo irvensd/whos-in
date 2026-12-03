@@ -8,7 +8,7 @@ import { Avatar, Button, Card, Confirm, Flash, Hero, Hint, Lede, Screen, textSty
 import { useApp } from '../../../../../src/context';
 import { canRunWeek, creatorId, isCreator } from '../../../../../src/groups';
 import { cashAppPayUrl, formatMoney, formatSessionWhen, inOrderIds, paidCount, perPlayerFee, playerById, playerCharge, stillOwesIds, venmoPayUrl } from '../../../../../src/logic';
-import { isManualPaymentMethod, manualPaymentMethods, paymentRecords, playerPayment } from '../../../../../src/payments';
+import { isManualPaymentMethod, isPlayerPaid, manualPaymentMethods, paymentRecords, playerPayment } from '../../../../../src/payments';
 import { colors, tap } from '../../../../../src/theme';
 import type { PaymentRecord } from '../../../../../src/types';
 
@@ -45,14 +45,15 @@ export default function MoneyScreen() {
   const canceled = session.canceledAt != null;
   const host = isCreator(group, profile.id);
   const hostId = creatorId(group);
-  const canRecord = canRunWeek(group, profile.id);
+  const canRecord = canRunWeek(group, profile.id) && group._paymentView !== 'status';
   const inIds = inOrderIds(session);
   const inPlayers = inIds.map((playerId) => playerById(group.members, playerId)).filter((player) => player !== null);
-  const eligible = group.members.filter((player) => !playerPayment(session, player.id));
-  const history = [...paymentRecords(session)].reverse();
+  const eligible = canRecord ? group.members.filter((player) => !isPlayerPaid(session, player.id)) : [];
+  const history = canRecord ? [...paymentRecords(session)].reverse() : [];
   const fee = perPlayerFee(session);
   const shareAmount = '$' + formatMoney(fee);
-  const paid = playerPayment(session, profile.id);
+  const paid = isPlayerPaid(session, profile.id);
+  const receipt = session.payments && playerPayment(session, profile.id);
   const iAmIn = inIds.includes(profile.id);
   const canPay = !canceled && !host && iAmIn && !paid && fee > 0;
   const charge = playerCharge(fee);
@@ -86,9 +87,9 @@ export default function MoneyScreen() {
     <Screen>
       <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 8, paddingBottom: 40, gap: 14 }}>
         {canceled ? (
-          <Hero kicker="Money" title="Canceled" subtitle={formatSessionWhen(session, true)} />
+          <Hero kicker="Money" title="Canceled" subtitle={[formatSessionWhen(session, true), paid ? 'You’re paid.' : ''].filter(Boolean).join(' · ')} />
         ) : paid ? (
-          <Hero kicker="Your payment" title={paid.amountCents == null ? 'Paid' : dollars(paid.amountCents)} subtitle={paymentMethod(paid)} />
+          <Hero kicker="Your payment" title={receipt?.amountCents == null ? 'Paid' : dollars(receipt.amountCents)} subtitle={receipt ? paymentMethod(receipt) : undefined} />
         ) : inIds.length ? (
           <Hero kicker={iAmIn && !host ? 'Your court share' : 'Each player'} title={fee > 0 ? shareAmount : 'No fee'} subtitle={shareLine} />
         ) : (

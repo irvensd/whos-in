@@ -73,7 +73,7 @@ export default function TallyScreen() {
           </View>
           {member ? (
             <Button
-              label="View payment history"
+              label={canRunWeek(group, profile.id) && group._paymentView !== 'status' ? 'View payment history' : 'View payment status'}
               variant="secondary"
               onPress={() => router.push({ pathname: '/group/[id]/session/[sessionId]/money', params: { id, sessionId } })}
             />
@@ -88,10 +88,11 @@ export default function TallyScreen() {
   const court = gameVenue(group, session);
   const maybeNote = nightLine ? askMaybesText(session, group.members, court) : null;
   const runner = canRunWeek(group, profile.id);
-  const hostOwes = runner ? owesSummary(session) : null;
-  const payMessage = runner ? courtPayText(session, group.settings, court) : null;
+  const canSeeLedger = runner && group._paymentView !== 'status';
+  const hostOwes = canSeeLedger ? owesSummary(session) : null;
+  const payMessage = canSeeLedger ? courtPayText(session, group.settings, court) : null;
   const links = courtPayLinks(session, group.settings);
-  const playerLine = runner ? null : playerOweLine(session, profile.id);
+  const playerLine = canSeeLedger ? null : playerOweLine(session, profile.id);
   const canMove = canRunWeek(group, profile.id) && canMoveIndoors(group, session);
   const canMoveBack = canRunWeek(group, profile.id) && canMoveOutdoors(group, session);
   const organizer = isOrganizer(group, profile.id);

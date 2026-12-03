@@ -1,4 +1,4 @@
-import { playerPayment } from './payments';
+import { isPlayerPaid } from './payments';
 import type {
   AppState,
   Player,
@@ -383,7 +383,7 @@ export function lineupText(session: Session, players: Player[]): string {
 
 export function stillOwesIds(session: Session): string[] {
   if (perPlayerFee(session) <= 0) return [];
-  return inOrderIds(session).filter((id) => !playerPayment(session, id));
+  return inOrderIds(session).filter((id) => !isPlayerPaid(session, id));
 }
 
 /** One line for the person running the week: who has not paid this game. */
@@ -402,7 +402,7 @@ export function playerOweLine(session: Session, playerId: string): string | null
   if (session.canceledAt != null || session.rsvps?.[playerId] !== 'in') return null;
   const fee = perPlayerFee(session);
   if (fee <= 0) return null;
-  if (playerPayment(session, playerId)) return 'Paid.';
+  if (isPlayerPaid(session, playerId)) return 'Paid.';
   return `You owe ${shareAmount(fee)}.`;
 }
 
@@ -571,7 +571,7 @@ export function playerById<T extends Player>(players: T[], id: string): T | null
 }
 
 export function paidCount(session: Session): number {
-  return inOrderIds(session).filter((id) => playerPayment(session, id)).length;
+  return inOrderIds(session).filter((id) => isPlayerPaid(session, id)).length;
 }
 
 export function parseNumber(value: number | string | undefined, fallback = 0): number {

@@ -37,28 +37,52 @@ export function SignInForm({
 }) {
   const { store, demoMode, flash, setFlash } = useApp();
   const { authenticate, signingIn, signInAsDemo } = useSignIn();
-  const [mode, setMode] = useState<'in' | 'up'>('in');
+  const [mode, setMode] = useState<'in' | 'up' | 'reset'>('in');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [resetSent, setResetSent] = useState(false);
+  const [sendingReset, setSendingReset] = useState(false);
 
   return (
     <>
       <View>
         <Eyebrow>Pickleball</Eyebrow>
-        <Title>{title}</Title>
-        <Lede>{description}</Lede>
+        <Title>{mode === 'reset' ? 'Reset password' : title}</Title>
+        <Lede>{mode === 'reset' ? "We'll email a link to choose a new one." : description}</Lede>
       </View>
-      {mode === 'up' ? <Field label="Your name" value={name} onChangeText={setName} placeholder="Alex" /> : null}
-      <Field label="Email" value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" />
-      <Field label="Password" value={password} onChangeText={setPassword} placeholder={mode === 'up' ? 'At least 6 characters' : 'Password'} secureTextEntry autoCapitalize="none" />
-      <Button
-        label={mode === 'up' ? 'Create account' : 'Sign in'}
-        disabled={signingIn}
-        onPress={() => authenticate(() => mode === 'up' ? store.signUp({ name, email, password }) : store.signIn(email, password))}
-      />
-      <Pressable accessibilityRole="button" disabled={signingIn} onPress={() => { setMode(mode === 'up' ? 'in' : 'up'); setFlash(''); }}>
-        <Text style={textStyles.strong}>{mode === 'up' ? 'I already have an account' : 'Create an account'}</Text>
+      {mode === 'reset' ? (
+        resetSent ? <Hint>If that email has an account, the link is on its way.</Hint> : (
+          <>
+            <Field label="Email" value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" />
+            <Button label={sendingReset ? 'Sending…' : 'Email the link'} disabled={sendingReset} onPress={() => {
+              setSendingReset(true);
+              setFlash('');
+              store.requestPasswordReset(email).then(() => setResetSent(true)).catch((error: unknown) => {
+                setFlash(error instanceof Error ? error.message : 'Could not send the reset link.');
+              }).finally(() => setSendingReset(false));
+            }} />
+          </>
+        )
+      ) : (
+        <>
+          {mode === 'up' ? <Field label="Your name" value={name} onChangeText={setName} placeholder="Alex" /> : null}
+          <Field label="Email" value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" />
+          <Field label="Password" value={password} onChangeText={setPassword} placeholder={mode === 'up' ? 'At least 6 characters' : 'Password'} secureTextEntry autoCapitalize="none" />
+          <Button
+            label={mode === 'up' ? 'Create account' : 'Sign in'}
+            disabled={signingIn}
+            onPress={() => authenticate(() => mode === 'up' ? store.signUp({ name, email, password }) : store.signIn(email, password))}
+          />
+        </>
+      )}
+      {mode === 'in' ? (
+        <Pressable accessibilityRole="button" disabled={signingIn} onPress={() => { setMode('reset'); setResetSent(false); setFlash(''); }}>
+          <Text style={textStyles.strong}>Forgot password?</Text>
+        </Pressable>
+      ) : null}
+      <Pressable accessibilityRole="button" disabled={signingIn} onPress={() => { setMode(mode === 'up' ? 'in' : mode === 'reset' ? 'in' : 'up'); setResetSent(false); setFlash(''); }}>
+        <Text style={textStyles.strong}>{mode === 'up' ? 'I already have an account' : mode === 'reset' ? 'Back to sign in' : 'Create an account'}</Text>
       </Pressable>
       <Link href="/privacy" asChild>
         <Pressable accessibilityRole="link" hitSlop={8}>

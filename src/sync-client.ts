@@ -33,6 +33,11 @@ export type SyncClient = {
   signIn(email: string, password: string): Promise<AccountSession>;
   signOut(token: string): Promise<void>;
   deleteAccount(token: string): Promise<void>;
+  /** A still-valid sign-in, refreshed when the saved access token has expired. */
+  restoreSession(): Promise<AccountSession | null>;
+  requestPasswordReset(email: string): Promise<void>;
+  useRecoveryLink(url: string): Promise<boolean>;
+  changePassword(password: string): Promise<AccountSession>;
   sessionProfile(token: string): Promise<Profile>;
   notificationsEnabled(token: string): Promise<boolean>;
   setNotificationToken(pushToken: string | null, token: string): Promise<boolean>;
@@ -138,6 +143,18 @@ export function httpSync(baseUrl: string): SyncClient {
       } catch (error) {
         if (!(error instanceof SyncError && error.status === 401)) throw error;
       }
+    },
+    async restoreSession() {
+      return null;
+    },
+    async requestPasswordReset() {
+      throw new SyncError('Password reset is not available on this server.');
+    },
+    async useRecoveryLink() {
+      return false;
+    },
+    async changePassword() {
+      throw new SyncError('Password reset is not available on this server.');
     },
     async deleteAccount(token) {
       await request('/accounts', token, { method: 'DELETE' });

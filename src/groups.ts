@@ -77,17 +77,23 @@ export function isCreator(group: Group, memberId: string): boolean {
   return Boolean(memberId) && creatorId(group) === memberId;
 }
 
-export function currentWeekKey(now = new Date()): string {
-  const date = new Date(now);
-  const day = date.getDay();
-  date.setDate(date.getDate() + (day === 0 ? -6 : 1 - day));
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const dateNumber = String(date.getDate()).padStart(2, '0');
-  return `${date.getFullYear()}-${month}-${dateNumber}`;
+export function currentWeekKey(now = new Date(), timeZone?: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'numeric', day: 'numeric', timeZone }).formatToParts(now);
+  const part = (type: 'year' | 'month' | 'day') => Number(parts.find((value) => value.type === type)?.value);
+  // Use UTC arithmetic on the zone's calendar date, not elapsed hours across DST.
+  const monday = new Date(Date.UTC(part('year'), part('month') - 1, part('day')));
+  monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+  return monday.toISOString().slice(0, 10);
 }
 
 export function weekDelegate(group: Group, now = new Date()): Member | null {
-  if (!group.settings.delegateId || group.settings.delegateWeek !== currentWeekKey(now)) return null;
+  if (!group.settings.delegateId || !group.settings.delegateWeek) return null;
+  try {
+    if (group.settings.delegateWeek !== currentWeekKey(now, group.settings.delegateTimeZone || 'UTC')) return null;
+  } catch (error) {
+    if (error instanceof RangeError) return null;
+    throw error;
+  }
   return group.members.find((member) => member.id === group.settings.delegateId && !member.guest) || null;
 }
 
@@ -190,7 +196,7 @@ export function searchGroups(groups: Group[], query: string, memberId: string): 
 
 function clearDelegate(settings: Settings, actorId: string): Settings {
   if (settings.delegateId !== actorId) return settings;
-  const { delegateId: _delegateId, delegateWeek: _delegateWeek, ...rest } = settings;
+  const { delegateId: _delegateId, delegateWeek: _delegateWeek, delegateTimeZone: _delegateTimeZone, ...rest } = settings;
   return rest;
 }
 
@@ -240,11 +246,13 @@ export function leaveGroup(group: Group, actorId: string): Group {
   };
 }
 
-export function joinOpenGroup(group: Group, person: Profile): Group {
+type JoinOptions = { claimGuestByName?: boolean };
+
+export function joinOpenGroup(group: Group, person: Profile, options?: JoinOptions): Group {
   if (group.visibility !== 'public' && !isMember(group, person.id)) {
     throw new GroupError('This group is private.', 403);
   }
-  return joinGroup(group, person);
+  return joinGroup(group, person, options);
 }
 
 export function findByCode(groups: Group[], code: string): Group {
@@ -254,7 +262,7 @@ export function findByCode(groups: Group[], code: string): Group {
   return group;
 }
 
-export function joinGroup(group: Group, person: Profile): Group {
+export function joinGroup(group: Group, person: Profile, { claimGuestByName = true }: JoinOptions = {}): Group {
   const name = person.name.trim();
   if (!name || !person.id) throw new GroupError('Add your name first.');
   const already = group.members.find((member) => member.id === person.id);
@@ -268,7 +276,7 @@ export function joinGroup(group: Group, person: Profile): Group {
       ),
     };
   }
-  const guest = group.members.find((member) => member.guest && member.name.trim().toLowerCase() === name.toLowerCase());
+  const guest = claimGuestByName && group.members.find((member) => member.guest && member.name.trim().toLowerCase() === name.toLowerCase());
   if (guest) {
     return {
       ...group,
@@ -589,9 +597,10 @@ function setDelegate(group: Group, actorId: string, memberId: string): Group {
   if (memberId === creatorId(group)) throw new GroupError('Pick someone else in the group.');
   const member = group.members.find((person) => person.id === memberId && !person.guest);
   if (!member) throw new GroupError('Pick someone in the group who has the app.');
+  const delegateTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   return {
     ...group,
-    settings: { ...group.settings, delegateId: member.id, delegateWeek: currentWeekKey() },
+    settings: { ...group.settings, delegateId: member.id, delegateTimeZone, delegateWeek: currentWeekKey(new Date(), delegateTimeZone) },
   };
 }
 

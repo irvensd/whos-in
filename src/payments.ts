@@ -37,6 +37,22 @@ export function playerPayment(session: Session, memberId: string): PaymentRecord
   return paymentRecords(session).find((payment) => payment.memberId === memberId && payment.voidedAt == null);
 }
 
+export function isPlayerPaid(session: Session, memberId: string): boolean {
+  return session.payments == null ? session.paid?.[memberId] === true : Boolean(playerPayment(session, memberId));
+}
+
+/** Cache membership and game details, never a runner's ledger or anyone else's status. */
+export function cacheOwnPaymentStatus(group: Group, memberId?: string): Group {
+  return {
+    ...group,
+    _paymentView: 'status',
+    sessions: group.sessions.map((session) => {
+      const { payments: _payments, paid: _paid, ...game } = session;
+      return { ...game, paid: memberId && isPlayerPaid(session, memberId) ? { [memberId]: true } : {} };
+    }),
+  };
+}
+
 export function migrateGroupPayments(group: Group): Group {
   let updated = false;
   const sessions = group.sessions.map((session) => {

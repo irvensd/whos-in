@@ -234,10 +234,11 @@ function NextGame({ game: { group, session }, viewerId, saving, onReply, onAsk, 
   const canAsk = summary != null && askMaybesText(session, group.members, venue) != null;
   const canMove = runner && canMoveIndoors(group, session);
   const canMoveBack = runner && canMoveOutdoors(group, session);
-  const hostOwes = runner ? owesSummary(session) : null;
+  const canSeeLedger = runner && group._paymentView !== 'status';
+  const hostOwes = canSeeLedger ? owesSummary(session) : null;
   const links = courtPayLinks(session, group.settings);
-  const payText = runner ? courtPayText(session, group.settings, venue) : null;
-  const playerLine = runner ? null : playerOweLine(session, viewerId);
+  const payText = canSeeLedger ? courtPayText(session, group.settings, venue) : null;
+  const playerLine = canSeeLedger ? null : playerOweLine(session, viewerId);
 
   return (
     <Hero

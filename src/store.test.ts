@@ -2,9 +2,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index';
+import { createGroup, emptyLocal } from './groups';
+import { playerOweLine } from './logic';
+import { legacyPayments } from './payments';
 import { createStore, LOCAL_KEY, type SessionStorage } from './store';
 import { httpSync, SyncError, type SyncClient } from './sync-client';
-import type { KeyValueStorage } from './types';
+import type { KeyValueStorage, Session } from './types';
 
 function memoryStorage(): KeyValueStorage {
   const data = new Map<string, string>();
@@ -124,7 +127,7 @@ describe('shared groups', () => {
       const restarted = createStore(storage, client, credentials);
       await expect(restarted.hydrate()).resolves.toMatchObject({ profile, groups: [joined] });
       await expect(restarted.openGroup(group.id)).rejects.toBe(outage);
-      expect(restarted.getState().groups).toEqual([joined]);
+      expect(restarted.getState().groups).toEqual([{ ...joined, _paymentView: 'status' }]);
 
       outage = undefined;
       await organizer.addGuest(group.id, 'Casey');
@@ -134,6 +137,80 @@ describe('shared groups', () => {
       await expect(restarted.openGroup(group.id)).rejects.toMatchObject({ status: 403 });
       expect(restarted.getState().groups).toEqual([]);
     });
+  });
+
+  it('scrubs old runner ledgers before publishing cached groups and never writes refreshed ledgers to disk', async () => {
+    const storage = memoryStorage();
+    const credentials = memoryCredentials();
+    const profile = { id: 'me', name: 'Me', venmo: '', cashapp: '' };
+    const game: Session = {
+      id: 'game', date: '2026-10-24', time: '08:00', venue: 'Park', courts: 1, cap: 2,
+      totalCost: 10, splitMode: 'even', fixedPerPlayer: 0, inOrder: ['me'], waitlistOrder: [],
+      rsvps: { me: 'in' }, createdAt: 1, payments: legacyPayments({ me: true, other: true }),
+    };
+    const group = createGroup({ name: 'Crew', owner: profile, sessions: [
+      game,
+      { ...game, id: 'voided', paid: { me: true }, payments: game.payments!.map((p) => ({ ...p, voidedAt: 1 })) },
+      { ...game, id: 'legacy', payments: undefined, paid: { me: true, other: true } },
+    ] });
+    await storage.setItem(LOCAL_KEY, JSON.stringify({ ...emptyLocal(), profile, groups: [group], migrated: true }));
+    await credentials.write(JSON.stringify({ accountId: 'me', token: 'test', expiresAt: Date.now() + 60000 }));
+    const client = {
+      ...httpSync('http://localhost'),
+      sessionProfile: async () => { throw new SyncError('Offline'); },
+      list: async () => [group],
+    };
+    const store = createStore(storage, client, credentials);
+    const expected = [{ me: true }, {}, { me: true }];
+    const projected = group.sessions.map(({ payments: _payments, ...session }, index) => ({ ...session, paid: expected[index] }));
+    const published = jest.fn();
+    store.subscribe(published);
+    const hydrated = await store.hydrate();
+    expect(hydrated.groups[0].sessions).toEqual(projected);
+    expect(published).toHaveBeenCalledTimes(1);
+    expect(playerOweLine(hydrated.groups[0].sessions[0], 'me')).toBe('Paid.');
+    expect(playerOweLine(hydrated.groups[0].sessions[1], 'me')).toBe('You owe $10.');
+    expect(JSON.parse((await storage.getItem(LOCAL_KEY))!).groups[0].sessions).toEqual(projected);
+    await store.refresh();
+    expect(store.getState().groups[0].sessions).toEqual(group.sessions);
+    expect(JSON.parse((await storage.getItem(LOCAL_KEY))!).groups[0]).toMatchObject({ _paymentView: 'status', sessions: projected });
+    expect((await createStore(storage, client, credentials).hydrate()).groups[0].sessions).toEqual(projected);
+  });
+
+  it('uses a refreshed session when the saved sign-in has expired', async () => {
+    const storage = memoryStorage();
+    const credentials = memoryCredentials();
+    const profile = { id: 'me', name: 'Me', venmo: '', cashapp: '' };
+    await storage.setItem(LOCAL_KEY, JSON.stringify({ ...emptyLocal(), profile, groups: [], migrated: true }));
+    await credentials.write(JSON.stringify({ accountId: 'me', token: 'old', expiresAt: Date.now() - 1000 }));
+    const client = {
+      ...httpSync('http://localhost'),
+      restoreSession: async () => ({ profile, token: 'refreshed', expiresAt: Date.now() + 60_000 }),
+      sessionProfile: async () => { throw new Error('The expired token was used.'); },
+    };
+    const store = createStore(storage, client, credentials);
+    await expect(store.hydrate()).resolves.toMatchObject({ profile });
+    expect(JSON.parse((await credentials.read())!).token).toBe('refreshed');
+  });
+
+  it('signs the player back in when this tab has no saved sign-in but the session can refresh', async () => {
+    const profile = { id: 'me', name: 'Me', venmo: '', cashapp: '' };
+    const credentials = memoryCredentials();
+    const client = {
+      ...httpSync('http://localhost'),
+      restoreSession: async () => ({ profile, token: 'refreshed', expiresAt: Date.now() + 60_000 }),
+    };
+    const store = createStore(memoryStorage(), client, credentials);
+    await expect(store.hydrate()).resolves.toMatchObject({ profile });
+    expect(JSON.parse((await credentials.read())!).accountId).toBe('me');
+  });
+
+  it('drops an expired sign-in that cannot be refreshed', async () => {
+    const credentials = memoryCredentials();
+    await credentials.write(JSON.stringify({ accountId: 'me', token: 'old', expiresAt: Date.now() - 1000 }));
+    const store = createStore(memoryStorage(), httpSync('http://localhost'), credentials);
+    await expect(store.hydrate()).resolves.toMatchObject({ profile: null });
+    await expect(credentials.read()).resolves.toBeNull();
   });
 
   it('keeps a new group when an older refresh finishes late', async () => {

@@ -38,6 +38,7 @@ export default function RootLayout() {
         <Stack.Screen name="index" options={{ headerShown: false, title: 'Home', headerBackTitle: 'Home' }} />
         <Stack.Screen name="you" options={{ title: 'You' }} />
         <Stack.Screen name="privacy" options={{ title: 'Privacy' }} />
+        <Stack.Screen name="reset-password" options={{ title: 'New password' }} />
         <Stack.Screen name="new-group" options={{ title: 'New group' }} />
         <Stack.Screen name="history" options={{ title: 'History' }} />
         <Stack.Screen name="search" options={{ title: 'Search groups' }} />

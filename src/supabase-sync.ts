@@ -1,3 +1,4 @@
+import * as Linking from 'expo-linking';
 import {
   applyGroupAction,
   createGroup,
@@ -13,6 +14,7 @@ import {
   type GroupCommand,
 } from './groups';
 import { normalizeHandle } from './logic';
+import { recoveryCredentials } from './recovery';
 import { SyncError, type SyncClient } from './sync-client';
 import { supabase } from './supabase';
 import type { AccountSession, AppState, Group, Profile, ProfileUpdate } from './types';
@@ -188,7 +190,7 @@ export function supabaseSync(): SyncClient {
         if (sessionId !== undefined && !row.body.sessions.some((session) => session.id === sessionId)) {
           throw new SyncError('That game is not in this group.', 404);
         }
-        return { row, next: joinGroup(row.body, person) };
+        return { row, next: joinGroup(row.body, person, { claimGuestByName: false }) };
       });
     },
     async joinOpen(groupId) {
@@ -198,7 +200,7 @@ export function supabaseSync(): SyncClient {
         if (error) fail(error);
         const row = data as StoredGroup;
         remember(row);
-        return { row, next: joinOpenGroup(row.body, person) };
+        return { row, next: joinOpenGroup(row.body, person, { claimGuestByName: false }) };
       });
     },
     async leave(groupId) {
@@ -237,6 +239,66 @@ export function supabaseSync(): SyncClient {
     async signOut() {
       const { error } = await supabase.auth.signOut();
       if (error && !offline(error)) fail(error);
+    },
+    async restoreSession() {
+      const { data, error } = await supabase.auth.getSession();
+      if (error) {
+        if (offline(error)) throw new SyncError("Can't reach Who's In, so other phones can't see this yet.");
+        return null;
+      }
+      if (!data.session) return null;
+      try {
+        return sessionFrom(data, await profile());
+      } catch (error) {
+        if (error instanceof SyncError && error.status === 401) return null;
+        throw error;
+      }
+    },
+    async requestPasswordReset(email) {
+      const trimmed = email.trim();
+      if (!trimmed) throw new SyncError('Add your email first.');
+      const { error } = await supabase.auth.resetPasswordForEmail(trimmed, {
+        redirectTo: Linking.createURL('reset-password'),
+      });
+      if (error) fail(error);
+    },
+    async useRecoveryLink(url) {
+      const credentials = recoveryCredentials(url);
+      if (credentials && 'tokenHash' in credentials) {
+        const { error } = await supabase.auth.verifyOtp({ token_hash: credentials.tokenHash, type: 'recovery' });
+        if (error) fail(error);
+        return true;
+      }
+      if (credentials && 'accessToken' in credentials) {
+        const { error } = await supabase.auth.setSession({
+          access_token: credentials.accessToken,
+          refresh_token: credentials.refreshToken,
+        });
+        if (error) fail(error);
+        return true;
+      }
+      const { data, error } = await supabase.auth.getSession();
+      if (error) {
+        if (offline(error)) fail(error);
+        return false;
+      }
+      return Boolean(data.session);
+    },
+    async changePassword(password) {
+      if (password.trim().length < 6) throw new SyncError('Use at least 6 characters.');
+      const { error } = await supabase.auth.updateUser({ password });
+      if (error) {
+        if (/auth session missing|session.+expired/i.test(error.message || '')) {
+          throw new SyncError('That reset link has expired. Request another one.', 401);
+        }
+        fail(error);
+      }
+      const { data, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) fail(sessionError);
+      if (!data.session?.access_token || !data.session.expires_at) {
+        throw new SyncError('That reset link has expired. Request another one.', 401);
+      }
+      return sessionFrom(data, await profile());
     },
     async deleteAccount() {
       const { error } = await supabase.rpc('delete_account');

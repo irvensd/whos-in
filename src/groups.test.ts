@@ -1,5 +1,5 @@
 import { ensureDemoGroups, demoGroups } from './demo';
-import { applyGroupAction, canRunWeek, createGroup, groupShareText, joinGroup, joinOpenGroup, leaveGroup, moveSessionIndoors, moveSessionOutdoors, removeAccountFromGroups, searchGroups, sessionShareText, viewGroup, withStandingWeek } from './groups';
+import { applyGroupAction, canRunWeek, createGroup, currentWeekKey, groupShareText, joinGroup, joinOpenGroup, leaveGroup, moveSessionIndoors, moveSessionOutdoors, removeAccountFromGroups, searchGroups, sessionShareText, viewGroup, withStandingWeek } from './groups';
 import { canMoveIndoors, gameVenue } from './schedule';
 import { gameInviteTarget, readInvite, webInviteUrl } from './invites';
 import { perPlayerFee, sessionStats } from './logic';
@@ -118,12 +118,37 @@ describe('groups', () => {
     expect(group.sessions[0].rsvps[casey?.id || '']).toBe('waitlist');
   });
 
+  it.each([joinGroup, joinOpenGroup])('keeps guest RSVPs and payments separate when name claims are disabled', (join) => {
+    let group = createGroup({ name: 'Crew', owner: alex, guests: [{ name: 'Blair', id: 'guest' }], visibility: 'public' });
+    group = applyGroupAction(group, { type: 'create-session', actorId: alex.id, draft: draft() });
+    const sessionId = group.sessions[0].id;
+    group = applyGroupAction(group, { type: 'rsvp', actorId: alex.id, sessionId, memberId: 'guest', status: 'in' });
+    group = applyGroupAction(group, { type: 'record-payment', actorId: alex.id, sessionId, memberId: 'guest', method: 'cash', amountCents: 500 });
+    const joined = join(group, blair, { claimGuestByName: false });
+    expect(joined.members.filter((m) => m.name === 'Blair').map((m) => [m.id, m.guest])).toEqual([['guest', true], [blair.id, false]]);
+    expect(joined.sessions).toEqual(group.sessions);
+  });
+
+  it('uses the handoff zone’s Monday, including after DST; legacy handoffs use UTC', () => {
+    const group = joinGroup(createGroup({ name: 'Crew', owner: alex }), blair);
+    group.settings = { ...group.settings, delegateId: blair.id, delegateWeek: '2026-03-02' };
+    const before = new Date('2026-03-09T06:59:59Z');
+    const after = new Date('2026-03-09T07:00:00Z');
+    expect(canRunWeek(group, blair.id, before)).toBe(false); // Already Monday in UTC.
+    group.settings.delegateTimeZone = 'America/Los_Angeles';
+    expect(currentWeekKey(before, group.settings.delegateTimeZone)).toBe('2026-03-02');
+    expect(canRunWeek(group, blair.id, before)).toBe(true);
+    expect(canRunWeek(group, alex.id, after)).toBe(true);
+  });
+
   it('lets the host hand courts and payment to someone for this week', () => {
     let group = createGroup({ name: 'Tuesday night', owner: alex });
     group = joinGroup(group, blair);
     expect(() => applyGroupAction(group, { type: 'create-session', actorId: blair.id, draft: draft() })).toThrow(/host/);
     group = applyGroupAction(group, { type: 'set-delegate', actorId: alex.id, memberId: blair.id });
     expect(group.settings.delegateId).toBe(blair.id);
+    expect(group.settings.delegateTimeZone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    expect(group.settings.delegateWeek).toBe(currentWeekKey());
     group = applyGroupAction(group, { type: 'create-session', actorId: blair.id, draft: draft() });
     expect(group.sessions).toHaveLength(1);
     expect(() => applyGroupAction(group, { type: 'set-delegate', actorId: blair.id, memberId: alex.id })).toThrow(/created/);

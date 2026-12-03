@@ -1,7 +1,7 @@
 import { isDemoProfile } from './demo';
 import { applyGroupAction, emptyLocal, isMember, type GroupCommand, type GroupDefaults } from './groups';
 import { STORAGE_KEY, emptyState } from './logic';
-import { migrateGroupPayments } from './payments';
+import { cacheOwnPaymentStatus } from './payments';
 import { isSyncUnavailable, SyncError, type SyncClient } from './sync-client';
 import type { AccountSession, AppState, Group, GroupVisibility, KeyValueStorage, LocalState, ManualPaymentMethod, Profile, ProfileUpdate, RsvpReply, Session, SessionDraft } from './types';
 
@@ -31,7 +31,7 @@ function hydrateLocal(parsed: LocalState | null, legacy: AppState | null): Local
     ...emptyLocal(),
     ...parsed,
     profile: parsed.profile || null,
-    groups: Array.isArray(parsed.groups) ? parsed.groups.map(migrateGroupPayments) : [],
+    groups: Array.isArray(parsed.groups) ? parsed.groups.map((group) => cacheOwnPaymentStatus(group, parsed.profile?.id)) : [],
     legacy: parsed.migrated ? null : parsed.legacy || legacy,
     migrated: Boolean(parsed.migrated),
   };
@@ -71,7 +71,7 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
 
   function emit() {
     epoch += 1;
-    const snapshot = JSON.stringify(state);
+    const snapshot = JSON.stringify({ ...state, groups: state.groups.map((group) => cacheOwnPaymentStatus(group, state.profile?.id)) });
     localWrite = localWrite.then(() => storage.setItem(key, snapshot)).catch(() => undefined);
     for (const listener of listeners) listener(state);
   }
@@ -113,7 +113,7 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     session = next;
     state = { ...state, profile, groups: previous?.accountId === profile.id ? state.groups : [] };
     emit();
-    if (previous) void client.signOut(previous.token).catch(() => undefined);
+    if (previous && previous.accountId !== next.accountId) void client.signOut(previous.token).catch(() => undefined);
     return profile;
   }
 
@@ -162,17 +162,26 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
         const legacy = parsed?.migrated ? null : readLegacy(await read(STORAGE_KEY));
         const local = hydrateLocal(parsed, legacy);
         const saved = safeParse<SavedSession>(rawSession);
+        let active = saved && typeof saved.token === 'string' && Number.isFinite(saved.expiresAt) ? saved : null;
         let profile: Profile | null = null;
-        if (saved && typeof saved.token === 'string' && saved.expiresAt > Date.now()) {
-          try {
-            profile = await client.sessionProfile(saved.token);
-          } catch (error) {
-            if (isSyncUnavailable(error)) profile = local.profile;
+        try {
+          if (active && active.expiresAt > Date.now()) {
+            profile = await client.sessionProfile(active.token);
+          } else {
+            const restored = await client.restoreSession();
+            if (restored?.profile?.id && restored.token && Number.isFinite(restored.expiresAt)) {
+              profile = restored.profile;
+              active = { token: restored.token, expiresAt: restored.expiresAt, accountId: restored.profile.id };
+              await sessionStorage.write(JSON.stringify(active)).catch(() => undefined);
+            }
           }
+        } catch (error) {
+          if (isSyncUnavailable(error) && active && local.profile?.id === active.accountId) profile = local.profile;
         }
-        session = profile && saved?.accountId === profile.id ? saved : null;
+        session = profile && active?.accountId === profile.id ? active : null;
         state = { ...local, profile: session ? profile : null, groups: session && local.profile?.id === profile?.id ? local.groups : [] };
         emit();
+        await localWrite; // Replace pre-upgrade caches before hydration finishes.
         if (!session && rawSession) await sessionStorage.write(null).catch(() => undefined);
         return state;
       });
@@ -182,6 +191,15 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     },
     signIn(email: string, password: string) {
       return changeSession(() => signInWith(() => client.signIn(email, password)));
+    },
+    requestPasswordReset(email: string) {
+      return client.requestPasswordReset(email);
+    },
+    useRecoveryLink(url: string) {
+      return client.useRecoveryLink(url);
+    },
+    changePassword(password: string) {
+      return changeSession(() => signInWith(() => client.changePassword(password)));
     },
     signOut() {
       return changeSession(async () => {
