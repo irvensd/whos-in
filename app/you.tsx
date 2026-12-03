@@ -1,8 +1,8 @@
-import { useRouter } from 'expo-router';
+import { Link, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Text } from 'react-native';
 import { GameNotificationSettings } from '../src/components/GameNotificationSettings';
-import { Button, Confirm, Field, Flash, Lede, Screen } from '../src/components/ui';
+import { Button, Confirm, Field, Flash, Lede, Screen, textStyles } from '../src/components/ui';
 import { useApp } from '../src/context';
 import { colors } from '../src/theme';
 
@@ -118,6 +118,11 @@ export default function YouScreen() {
             }
           }}
         />
+        <Link href="/privacy" asChild>
+          <Pressable accessibilityRole="link" hitSlop={8}>
+            <Text style={textStyles.strong}>Privacy policy</Text>
+          </Pressable>
+        </Link>
       </ScrollView>
     </Screen>
   );

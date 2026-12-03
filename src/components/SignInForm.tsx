@@ -1,3 +1,4 @@
+import { Link } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useApp } from '../context';
@@ -59,6 +60,11 @@ export function SignInForm({
       <Pressable accessibilityRole="button" disabled={signingIn} onPress={() => { setMode(mode === 'up' ? 'in' : 'up'); setFlash(''); }}>
         <Text style={textStyles.strong}>{mode === 'up' ? 'I already have an account' : 'Create an account'}</Text>
       </Pressable>
+      <Link href="/privacy" asChild>
+        <Pressable accessibilityRole="link" hitSlop={8}>
+          <Text style={textStyles.strong}>Privacy policy</Text>
+        </Pressable>
+      </Link>
       <Flash text={flash} />
       {demoMode ? (
         <View style={{ gap: 10 }}>
