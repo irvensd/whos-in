@@ -6,8 +6,11 @@ import {
   countByStatus,
   createId,
   draftToSessionFields,
+  formatISODate,
   formatSessionWhen,
+  formatTimeValue,
   lockShare,
+  nextWeeklyDate,
   normalizeHandle,
   repeatSession,
   sessionStats,
@@ -302,6 +305,7 @@ export function applyGroupAction(group: Group, action: GroupAction): Group {
       const { fields } = validateSessionDraft(source);
       if (!fields) throw new GroupError('Fix the original day before repeating it.');
       const repeated = repeatSession({ ...source, ...fields });
+      if (group.sessions.some((session) => session.date === repeated.date)) return group;
       return { ...group, sessions: [...group.sessions, { ...repeated, ...requireValidSessionDraft(repeated) }] };
     }
     case 'rsvp':
@@ -438,6 +442,33 @@ export function sessionShareText(group: Group, session: Session, inviteLink: str
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+function sessionStart(session: Pick<Session, 'date' | 'time'>): string {
+  return `${session.date}T${session.time || '00:00'}`;
+}
+
+/** Keep one future week on the schedule. Replies and payments start empty. A canceled week is skipped. */
+export function withStandingWeek(group: Group, now = new Date()): Group {
+  const current = `${formatISODate(now)}T${formatTimeValue(now)}`;
+  if (group.sessions.some((session) => session.canceledAt == null && sessionStart(session) >= current)) return group;
+  const template = group.sessions.reduce<Session | null>((latest, session) => {
+    if (!latest || sessionStart(session) > sessionStart(latest)) return session;
+    return latest;
+  }, null);
+  if (!template || !/^\d{4}-\d{2}-\d{2}$/.test(template.date)) return group;
+  let date = template.date;
+  for (let step = 0; step < 104; step += 1) {
+    date = nextWeeklyDate(date);
+    if (`${date}T${template.time || '00:00'}` < current) continue;
+    if (group.sessions.some((session) => session.date === date)) continue;
+    const repeated = repeatSession(template, now.getTime());
+    return {
+      ...group,
+      sessions: [...group.sessions, { ...repeated, date, id: `s_${date.replace(/-/g, '')}` }],
+    };
+  }
+  return group;
 }
 
 function toSummary(group: Group): GroupSummary {

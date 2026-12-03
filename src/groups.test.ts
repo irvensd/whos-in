@@ -1,5 +1,5 @@
 import { ensureDemoGroups, demoGroups } from './demo';
-import { applyGroupAction, canRunWeek, createGroup, groupShareText, joinGroup, joinOpenGroup, leaveGroup, moveSessionIndoors, moveSessionOutdoors, removeAccountFromGroups, searchGroups, sessionShareText, viewGroup } from './groups';
+import { applyGroupAction, canRunWeek, createGroup, groupShareText, joinGroup, joinOpenGroup, leaveGroup, moveSessionIndoors, moveSessionOutdoors, removeAccountFromGroups, searchGroups, sessionShareText, viewGroup, withStandingWeek } from './groups';
 import { canMoveIndoors, gameVenue } from './schedule';
 import { gameInviteTarget, readInvite, webInviteUrl } from './invites';
 import { perPlayerFee, sessionStats } from './logic';
@@ -256,6 +256,44 @@ describe('groups', () => {
     expect(moveSessionOutdoors(back, blair.id, sessionId, morning)).toBe(back);
     expect(() => moveSessionOutdoors(moved, blair.id, sessionId, new Date(2026, 11, 1, 20))).toThrow(/back outside/);
     expect(() => moveSessionOutdoors(moved, alex.id, sessionId, morning)).toThrow(/has this week/);
+  });
+
+  it('puts up the next week when the last one is over or canceled', () => {
+    let group = createGroup({ name: 'Thursday night', venue: 'Memorial Park', owner: alex });
+    group = applyGroupAction(group, {
+      type: 'create-session',
+      actorId: alex.id,
+      draft: { ...draft(), date: '2026-10-22', time: '18:00', totalCost: 80, cap: 8 },
+    });
+    const played = group.sessions[0];
+    group = applyGroupAction(group, { type: 'rsvp', actorId: alex.id, sessionId: played.id, memberId: alex.id, status: 'in' });
+    group = applyGroupAction(group, { type: 'record-payment', actorId: alex.id, sessionId: played.id, memberId: alex.id, method: 'venmo', amountCents: 1000 });
+    group = applyGroupAction(group, { type: 'update-settings', actorId: alex.id, settings: { backupVenue: 'Life Time' } });
+    group = moveSessionIndoors(group, alex.id, played.id, new Date(2026, 9, 22, 12));
+
+    const before = new Date(2026, 9, 22, 17);
+    expect(withStandingWeek(group, before)).toBe(group);
+
+    const after = new Date(2026, 9, 22, 18, 1);
+    const nextWeek = withStandingWeek(group, after);
+    const created = nextWeek.sessions[1];
+    expect(created).toMatchObject({
+      id: 's_20261029',
+      date: '2026-10-29',
+      time: '18:00',
+      venue: 'Memorial Park',
+      cap: 8,
+      totalCost: 80,
+      rsvps: {},
+      payments: [],
+    });
+    expect(created.indoors).toBeUndefined();
+    expect(withStandingWeek(nextWeek, after)).toBe(nextWeek);
+
+    const skipped = applyGroupAction(nextWeek, { type: 'cancel-session', actorId: alex.id, sessionId: created.id });
+    const following = withStandingWeek(skipped, after).sessions[2];
+    expect(following).toMatchObject({ id: 's_20261105', date: '2026-11-05', rsvps: {}, payments: [] });
+    expect(skipped.sessions[1].canceledAt).toEqual(expect.any(Number));
   });
 
   it('removes a deleted account and hands the group to the next player', () => {

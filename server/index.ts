@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ensureDemoGroups, isDemoProfile } from '../src/demo';
-import { applyGroupAction, createGroup, createGroupCode, creatorId, findByCode, groupFromLegacy, isMember, joinGroup, joinOpenGroup, removeAccountFromGroups, searchGroups, viewGroup, GroupError, type GroupCommand } from '../src/groups';
+import { applyGroupAction, createGroup, createGroupCode, creatorId, findByCode, groupFromLegacy, isMember, joinGroup, joinOpenGroup, removeAccountFromGroups, searchGroups, viewGroup, withStandingWeek, GroupError, type GroupCommand } from '../src/groups';
 import { missingInviteGameMessage } from '../src/invites';
 import type { AccountSession, AppState, Group, Profile } from '../src/types';
 import { migrateGroupPayments } from '../src/payments';
@@ -290,7 +290,21 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
   }
 
   if (req.method === 'GET' && url.pathname === '/groups') {
-    send(res, 200, { groups: myGroups(db.groups) });
+    const groups = await enqueue(async () => {
+      const mine = myGroups(db.groups);
+      let changed = false;
+      const ensured = mine.map((group) => {
+        const next = withStandingWeek(group);
+        if (next !== group) changed = true;
+        return next;
+      });
+      if (changed) {
+        const byId = new Map(ensured.map((group) => [group.id, group]));
+        await save({ groups: db.groups.map((group) => byId.get(group.id) ?? group) });
+      }
+      return ensured;
+    });
+    send(res, 200, { groups });
     return;
   }
 
@@ -300,7 +314,14 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
   }
 
   if (req.method === 'GET' && parts[0] === 'groups' && parts.length === 2) {
-    send(res, 200, { group: viewGroup(getGroup(decodeURIComponent(parts[1])), actorId) });
+    const groupId = decodeURIComponent(parts[1]);
+    const group = await enqueue(async () => {
+      const current = getGroup(groupId);
+      if (!isMember(current, actorId)) return viewGroup(current, actorId);
+      const next = withStandingWeek(current);
+      return next === current ? current : saveGroup(next);
+    });
+    send(res, 200, { group });
     return;
   }
 

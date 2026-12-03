@@ -220,7 +220,9 @@ describe('group server', () => {
       server = await startServer(options);
       const restarted = httpSync(`http://127.0.0.1:${server.port}/api`);
       await expect(restarted.sessionProfile(host.token)).resolves.toEqual(host.profile);
-      await expect(restarted.open(group.id, host.token)).resolves.toMatchObject({ sessions: [game] });
+      const reopened = await restarted.open(group.id, host.token);
+      expect(reopened.sessions[0]).toEqual(game);
+      expect(reopened.sessions[1]).toMatchObject({ time: game.time, venue: game.venue, rsvps: {}, payments: [] });
     } finally {
       await server?.close();
       await rm(dir, { recursive: true, force: true });
@@ -246,7 +248,7 @@ describe('group server', () => {
         await expect(sync.act(group.id, { type: 'update-session', sessionId: game.id, draft: { ...draft, ...invalid } }, host.token))
           .rejects.toMatchObject({ status: 400 });
       }
-      expect((await sync.open(group.id, host.token)).sessions).toEqual([game]);
+      expect((await sync.open(group.id, host.token)).sessions[0]).toEqual(game);
       const edited = await sync.act(group.id, {
         type: 'update-session', sessionId: game.id,
         draft: { ...draft, date: '2026-12-05', time: '18:45', courts: 2, cap: 6, totalCost: '0' },
@@ -332,7 +334,7 @@ describe('group server', () => {
 
       await sync.act(group.id, { type: 'set-delegate', memberId: player.profile.id }, host.token);
       const delegated = await sync.act(group.id, { type: 'create-session', draft: { ...draft, time: '09:00' } }, player.token);
-      expect(delegated.sessions).toHaveLength(2);
+      expect(delegated.sessions.filter((session) => session.time === '09:00')).toHaveLength(1);
       const defaults = await sync.act(group.id, { type: 'update-settings', settings: { defaultCourts: 3 } }, player.token);
       expect(defaults.settings.defaultCourts).toBe(3);
       await expect(sync.act(group.id, { type: 'update-settings', settings: { venmo: 'blair' } }, player.token)).rejects.toMatchObject({ status: 403 });
@@ -426,7 +428,7 @@ describe('group server', () => {
       await sync.act(group.id, { type: 'set-visibility', visibility: 'public' }, host.token);
       const preview = await sync.open(group.id, player.token);
       expect(preview.sessions[0]).toMatchObject({ id: game.id, canceledAt: canceled.sessions[0].canceledAt, rsvps: {}, payments: [] });
-      expect((await sync.open(group.id, host.token)).sessions).toEqual(canceled.sessions);
+      expect((await sync.open(group.id, host.token)).sessions.find((session) => session.id === game.id)).toEqual(canceled.sessions[0]);
     });
   });
 

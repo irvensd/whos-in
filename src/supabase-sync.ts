@@ -9,6 +9,7 @@ import {
   leaveGroup,
   searchGroups,
   viewGroup,
+  withStandingWeek,
   type GroupCommand,
 } from './groups';
 import { normalizeHandle } from './logic';
@@ -81,6 +82,25 @@ async function saveAfter(load: () => Promise<{ row: StoredGroup; next: Group }>)
   throw new SyncError('Someone else updated this group. Try again.', 409);
 }
 
+async function ensureStandingWeek(row: StoredGroup): Promise<Group> {
+  const next = withStandingWeek(row.body);
+  if (next === row.body) return row.body;
+  try {
+    return await commit(next, row.updated_at);
+  } catch (error) {
+    if (!(error instanceof SyncError) || error.status !== 409) return row.body;
+    const fresh = (await visible()).find((item) => item.body.id === row.body.id);
+    if (!fresh) return row.body;
+    const again = withStandingWeek(fresh.body);
+    if (again === fresh.body) return fresh.body;
+    try {
+      return await commit(again, fresh.updated_at);
+    } catch {
+      return fresh.body;
+    }
+  }
+}
+
 async function change(groupId: string, update: (current: Group) => Group): Promise<Group> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const rows = await visible();
@@ -117,7 +137,8 @@ export function supabaseSync(): SyncClient {
   return {
     async list() {
       const person = await profile();
-      return (await visible()).filter((row) => isMember(row.body, person.id)).map((row) => row.body);
+      const rows = (await visible()).filter((row) => isMember(row.body, person.id));
+      return Promise.all(rows.map((row) => ensureStandingWeek(row)));
     },
     async search(query) {
       const person = await profile();
@@ -142,7 +163,8 @@ export function supabaseSync(): SyncClient {
       const person = await profile();
       const row = (await visible()).find((item) => item.body.id === groupId);
       if (!row) throw new SyncError('This group is private.', 403);
-      return viewGroup(row.body, person.id);
+      if (!isMember(row.body, person.id)) return viewGroup(row.body, person.id);
+      return ensureStandingWeek(row);
     },
     async createGroup(input) {
       const person = await profile();
