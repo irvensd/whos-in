@@ -5,6 +5,6 @@ import { useApp } from '../../src/context';
 export default function MyProfile() {
   const { ready, state } = useApp();
   if (!ready) return <ProfileLoadNotice />;
-  if (!state.profile) return <Redirect href="/sign-in" />;
+  if (!state.profile) return <Redirect href="/" />;
   return <PlayerProfileScreen key={state.profile.id} target={null} />;
 }

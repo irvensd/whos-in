@@ -1,7 +1,8 @@
-import { Link, useRouter } from 'expo-router';
+import { Link, Redirect, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text } from 'react-native';
 import { GameNotificationSettings } from '../src/components/GameNotificationSettings';
+import { SignOutButton } from '../src/components/SignOutButton';
 import { Button, Confirm, Field, Flash, Lede, Screen, textStyles } from '../src/components/ui';
 import { useApp } from '../src/context';
 import { colors } from '../src/theme';
@@ -29,13 +30,7 @@ export default function YouScreen() {
     );
   }
 
-  if (!profile) {
-    return (
-      <Screen>
-        <Lede>Sign in on the home screen first.</Lede>
-      </Screen>
-    );
-  }
+  if (!profile) return <Redirect href="/" />;
 
   return (
     <Screen>
@@ -83,19 +78,7 @@ export default function YouScreen() {
             }
           }} />
         ) : null}
-        <Button
-          label="Sign out"
-          variant="ghost"
-          onPress={async () => {
-            try {
-              await store.signOut();
-              setFlash('');
-            } catch (error) {
-              setFlash(error instanceof Error ? error.message : 'Could not finish signing out.');
-            }
-            router.replace('/');
-          }}
-        />
+        <SignOutButton variant="ghost" />
         <Confirm
           label="Delete account"
           prompt="Delete your account? Your name comes off every game. This can't be undone."

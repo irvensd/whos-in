@@ -1,12 +1,14 @@
+import { Ionicons } from '@expo/vector-icons';
 import { File } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { Redirect, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { PlayerAvatar, ProfileLoadNotice, ProfileScroll, usePlayerProfile } from '../../src/components/PlayerProfileScreen';
 import { UsernameSettings } from '../../src/components/UsernameSetup';
-import { Button, Card, Chip, Confirm, Field, Flash, Hint, Row, SectionLabel } from '../../src/components/ui';
+import { Button, Card, Confirm, Field, Flash, Hint, Row, SectionLabel } from '../../src/components/ui';
+import { colors } from '../../src/theme';
 import { useApp } from '../../src/context';
 import {
   availabilityOptions, characterCount, emptyPlayingDetails, formats, hands, playingStyles, skillLevels,
@@ -165,20 +167,31 @@ function ProfileEditor({ initial, reload }: { initial: PlayerProfile; reload: ()
       <Card>
         <SectionLabel>General availability</SectionLabel>
         <Hint>These are preferences. Set your RSVP separately for each game.</Hint>
-        <View style={styles.choices}>
-          {availabilityOptions.map((option) => (
-            <Chip tone="in" key={option} label={option} on={draft.availability.includes(option)} onPress={() => {
-              field('availability', draft.availability.includes(option) ? draft.availability.filter((slot) => slot !== option) : [...draft.availability, option]);
-            }} />
-          ))}
-        </View>
+        {(['Weekday', 'Weekend'] as const).map((period) => (
+          <View key={period} style={styles.availabilityGroup}>
+            <SectionLabel>{period === 'Weekday' ? 'Weekdays' : 'Weekends'}</SectionLabel>
+            <View style={styles.checklist}>
+              {availabilityOptions.filter((option) => option.startsWith(period)).map((option) => {
+                const checked = draft.availability.includes(option);
+                return (
+                  <Pressable key={option} accessibilityRole="checkbox" accessibilityLabel={option}
+                    aria-checked={checked} accessibilityState={{ checked }} style={styles.checkRow} onPress={() => {
+                      field('availability', checked ? draft.availability.filter((slot) => slot !== option) : [...draft.availability, option]);
+                    }}>
+                    <Text style={styles.rowText}>{option.slice(period.length + 1)}</Text>
+                    <Ionicons name={checked ? 'checkbox' : 'square-outline'} size={22}
+                      color={checked ? colors.in : colors.muted} accessible={false} />
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ))}
       </Card>
       <Card>
-        <SectionLabel>Who can see your playing profile?</SectionLabel>
-        <View style={styles.choices}>
-          <Chip tone="in" label="Connections only" on={draft.visibility === 'connections'} onPress={() => field('visibility', 'connections')} />
-          <Chip tone="in" label="Signed-in players" on={draft.visibility === 'players'} onPress={() => field('visibility', 'players')} />
-        </View>
+        <Choice label="Who can see your playing profile?" values={['connections', 'players'] as const} value={draft.visibility}
+          format={(value) => value === 'connections' ? 'Connections only' : 'Signed-in players'}
+          onChange={(value) => { if (value) field('visibility', value); }} required />
         <Hint>Signed-in players can find your display name and username.</Hint>
       </Card>
       <Flash text={notice} />
@@ -203,20 +216,73 @@ function ProfileEditor({ initial, reload }: { initial: PlayerProfile; reload: ()
   );
 }
 
-function Choice<T extends string>({ label, values, value, onChange }: {
+function Choice<T extends string>({ label, values, value, onChange, format, required }: {
   label: string; values: readonly T[]; value: T | null; onChange: (value: T | null) => void;
+  format?: (value: T) => string; required?: boolean;
 }) {
+  const [open, setOpen] = useState(false);
+  const display = (option: T | null) => option === null ? 'Not specified' : format?.(option) ?? option;
   return (
     <>
-      <SectionLabel>{label}</SectionLabel>
-      <View style={styles.choices}>
-        <Chip tone="in" label="Not specified" on={value === null} onPress={() => onChange(null)} />
-        {values.map((option) => <Chip tone="in" key={option} label={option} on={value === option} onPress={() => onChange(option)} />)}
+      <View style={styles.selector}>
+        <SectionLabel>{label}</SectionLabel>
+        <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityValue={{ text: display(value) }}
+          accessibilityState={{ expanded: open }} style={styles.selectRow} onPress={() => {
+            Keyboard.dismiss();
+            setOpen(true);
+          }}>
+          <Text style={styles.rowText}>{display(value)}</Text>
+          <Ionicons name="chevron-down" size={18} color={colors.muted} accessible={false} />
+        </Pressable>
       </View>
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+        <View style={styles.backdrop}>
+          <View style={styles.sheet} accessibilityViewIsModal>
+            <View style={styles.sheetHeader}>
+              <Text accessibilityRole="header" style={styles.sheetTitle}>{label}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Close choices" style={styles.close}
+                onPress={() => setOpen(false)}>
+                <Ionicons name="close" size={24} color={colors.ink} accessible={false} />
+              </Pressable>
+            </View>
+            <ScrollView keyboardShouldPersistTaps="handled" style={styles.optionList}>
+              {(required ? values : [null, ...values]).map((option) => (
+                <Pressable key={option ?? 'none'} accessibilityRole="radio" aria-checked={value === option} accessibilityState={{ checked: value === option }}
+                  style={[styles.checkRow, value === option && styles.selectedRow]} onPress={() => {
+                    onChange(option);
+                    setOpen(false);
+                  }}>
+                  <Text style={styles.rowText}>{display(option)}</Text>
+                  {value === option ? <Ionicons name="checkmark" size={22} color={colors.in} accessible={false} /> : null}
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </>
   );
 }
 
 const styles = StyleSheet.create({
-  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  selector: { gap: 8 },
+  availabilityGroup: { gap: 8 },
+  checklist: { borderWidth: 1, borderColor: colors.line, borderRadius: 12, overflow: 'hidden' },
+  selectRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52,
+    paddingHorizontal: 14, paddingVertical: 10, backgroundColor: colors.wash,
+    borderWidth: 1, borderColor: colors.line, borderRadius: 12,
+  },
+  checkRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 46,
+    paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.line,
+  },
+  rowText: { flex: 1, color: colors.ink, fontSize: 16, fontWeight: '500' },
+  selectedRow: { backgroundColor: colors.inSoft },
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.40)', justifyContent: 'center', alignItems: 'center', padding: 20 },
+  sheet: { width: '100%', maxWidth: 480, maxHeight: '78%', backgroundColor: colors.card, borderRadius: 20, padding: 14 },
+  sheetHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 },
+  sheetTitle: { flex: 1, color: colors.ink, fontSize: 18, fontWeight: '700' },
+  close: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  optionList: { flexGrow: 0 },
 });

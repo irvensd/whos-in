@@ -9,6 +9,7 @@ import type { PlayerAction } from '../people';
 import { avatarInitials, playerProfileLink, profileSuggestions, type PlayerProfile } from '../player-profile';
 import { copyText, shareText } from '../share';
 import { colors } from '../theme';
+import { SignOutButton } from './SignOutButton';
 import { Button, Card, Flash, Hint, Lede, Row, Screen, SectionLabel, textStyles, Title } from './ui';
 
 export function ProfileScroll({ children }: { children: React.ReactNode }) {
@@ -148,6 +149,7 @@ export function PlayerProfileScreen({ target }: { target: string | null }) {
               <Button label="Connections" variant="secondary" onPress={() => router.push('/players')} />
               <Button label="Account Settings" variant="secondary" onPress={() => router.push('/you')} />
             </Row>
+            <SignOutButton />
           </>
         ) : <ConnectionActions profile={profile} busy={busy} onAction={changeConnection} />}
         <Flash text={message || flash} />
