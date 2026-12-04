@@ -100,6 +100,7 @@ export default function HomeScreen() {
         >
           <HomeHeader name={profile.name} onProfile={() => router.push('/you')} />
           <Flash text={flash} />
+          <Button label="Find players" variant="secondary" style={{ flex: 0 }} onPress={() => router.push('/players')} />
           {!online ? <Hint>Other phones can't see changes until Who's In is reachable.</Hint> : null}
           {state.groups.length === 0 ? (
             <Welcome

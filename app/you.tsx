@@ -88,6 +88,7 @@ export default function YouScreen() {
           }}
         />
         <GameNotificationSettings />
+        <Button label="Username and player requests" variant="secondary" onPress={() => router.push('/players')} />
         <Button
           label="Sign out"
           variant="ghost"

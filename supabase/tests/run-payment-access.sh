@@ -39,3 +39,4 @@ for migration in "$here"/../migrations/*.sql; do
 done
 sql -f "$here/payment-access.sql"
 sql -f "$here/invite-preview.sql"
+sql -f "$here/player-connections.sql"

@@ -43,6 +43,7 @@ export default function RootLayout() {
         <Stack.Screen name="new-group" options={{ title: 'New group' }} />
         <Stack.Screen name="history" options={{ title: 'History' }} />
         <Stack.Screen name="search" options={{ title: 'Search groups' }} />
+        <Stack.Screen name="players" options={{ title: 'Players' }} />
         <Stack.Screen name="invite" options={{ title: 'Invite' }} />
         <Stack.Screen name="join/index" options={{ title: 'Join a group' }} />
         <Stack.Screen name="join/[code]" options={{ title: 'Join a group' }} />

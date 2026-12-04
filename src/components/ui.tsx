@@ -201,6 +201,7 @@ export function Field({
   label,
   value,
   onChangeText,
+  onSubmitEditing,
   placeholder,
   keyboardType,
   secureTextEntry,
@@ -210,6 +211,7 @@ export function Field({
   label: string;
   value: string;
   onChangeText: (value: string) => void;
+  onSubmitEditing?: () => void;
   placeholder?: string;
   keyboardType?: 'default' | 'numeric' | 'decimal-pad' | 'email-address';
   secureTextEntry?: boolean;
@@ -224,6 +226,7 @@ export function Field({
         accessibilityHint={error}
         value={value}
         onChangeText={onChangeText}
+        onSubmitEditing={onSubmitEditing}
         placeholder={placeholder}
         placeholderTextColor={colors.faint}
         keyboardType={keyboardType}

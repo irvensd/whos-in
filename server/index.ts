@@ -9,11 +9,12 @@ import type { AccountSession, AppState, Group, Profile } from '../src/types';
 import { migrateGroupPayments } from '../src/payments';
 import { allowedReturnUrl, applyConfirmedCharge, quoteCardPay, stripeCheckout, type CardCheckout } from './checkout';
 import { ensureDemoAccounts, loginAccount, registerAccount, toProfile, updateAccount, type Account } from './accounts';
+import { findPlayer, playerDirectory, requestPlayer, respondToPlayer, saveUsername, type PlayerRequest } from './people';
 import { deliverDuePushJobs, expoPushTransport, isExpoPushToken, queueGameAlerts, type PushJob, type PushTransport } from './push';
 import { findSession, issueSession, type StoredAccountSession } from './sessions';
 import { createWebHandler } from './web';
 
-type Db = { groups: Group[]; accounts: Account[]; authSessions: StoredAccountSession[]; pushJobs: PushJob[] };
+type Db = { groups: Group[]; accounts: Account[]; authSessions: StoredAccountSession[]; pushJobs: PushJob[]; playerRequests: PlayerRequest[] };
 type Api = {
   db: Db;
   enqueue: <T>(job: () => Promise<T>) => Promise<T>;
@@ -199,6 +200,7 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
 
   const { account: actor } = requireSession();
   const actorId = actor.id;
+  const peopleAccounts = () => db.accounts.filter((account) => demoMode || !isDemoProfile(account.id));
   const groupAvailable = (group: Group) => demoMode || !isDemoProfile(creatorId(group));
   const myGroups = (groups: Group[]) => groups.filter((group) => groupAvailable(group) && isMember(group, actorId));
 
@@ -269,6 +271,7 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
         groups: removeAccountFromGroups(db.groups, account.id),
         accounts: db.accounts.filter((item) => item.id !== account.id),
         authSessions: db.authSessions.filter((item) => item.accountId !== account.id),
+        playerRequests: db.playerRequests.filter((item) => item.senderId !== account.id && item.recipientId !== account.id),
       });
     });
     send(res, 200, { ok: true });
@@ -297,6 +300,39 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
       return { profile: toProfile(next) };
     });
     send(res, 200, updated);
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/people') {
+    send(res, 200, playerDirectory(actor, peopleAccounts(), db.playerRequests));
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/people/search') {
+    send(res, 200, { player: findPlayer(actor, peopleAccounts(), url.searchParams.get('q') ?? '') });
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/people') {
+    const body = await readBody(req);
+    const directory = await enqueue(async () => {
+      let { account } = requireSession();
+      if (body.type === 'username') {
+        account = saveUsername(account, db.accounts, string(body.username));
+        await save({ accounts: db.accounts.map((item) => item.id === actorId ? account : item) });
+      } else if (body.type === 'request') {
+        const recipient = peopleAccounts().find((item) => item.id === body.playerId);
+        const playerRequests = requestPlayer(account, recipient, db.playerRequests);
+        if (playerRequests !== db.playerRequests) await save({ playerRequests });
+      } else if (body.type === 'respond' && typeof body.accept === 'boolean') {
+        const playerRequests = respondToPlayer(actorId, string(body.requestId), body.accept, db.playerRequests);
+        if (playerRequests !== db.playerRequests) await save({ playerRequests });
+      } else {
+        throw new GroupError('Choose a valid player action.');
+      }
+      return playerDirectory(account, peopleAccounts(), db.playerRequests);
+    });
+    send(res, 200, directory);
     return;
   }
 
@@ -486,10 +522,11 @@ async function load(file: string, demoMode: boolean): Promise<Db> {
   const authSessions = Array.isArray(parsed.authSessions) ? parsed.authSessions : [];
   const migratedGroups = groups.map(migrateGroupPayments);
   const pushJobs = Array.isArray(parsed.pushJobs) ? parsed.pushJobs : [];
+  const playerRequests = Array.isArray(parsed.playerRequests) ? parsed.playerRequests : [];
   const db = {
     groups: demoMode ? ensureDemoGroups(migratedGroups) : migratedGroups,
     accounts: demoMode ? ensureDemoAccounts(accounts) : accounts,
-    authSessions, pushJobs,
+    authSessions, pushJobs, playerRequests,
   };
   if (db.groups !== migratedGroups || migratedGroups.some((group, index) => group !== groups[index]) || db.accounts !== accounts) await persist(file, db);
   return db;
