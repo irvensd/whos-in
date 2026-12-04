@@ -1,6 +1,7 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DEMO_PASSWORD, demoPeople } from '../src/demo';
 import { GroupError } from '../src/groups';
+import { claimableUsername, usernameClaimHelp } from '../src/people';
 import { normalizeHandle } from '../src/logic';
 import type { Profile, ProfileUpdate } from '../src/types';
 
@@ -40,6 +41,7 @@ export function toProfile(account: Account): Profile {
     venmo: account.venmo,
     cashapp: account.cashapp,
     email: account.email,
+    username: account.username ?? null,
   };
 }
 
@@ -53,6 +55,7 @@ export function ensureDemoAccounts(accounts: Account[]): Account[] {
       id: person.profile.id,
       email: person.profile.email || '',
       name: person.profile.name,
+      username: `demo_${person.profile.name.toLowerCase().replace(/[^a-z0-9_]/g, '')}`,
       passwordHash: hashPassword(DEMO_PASSWORD),
       venmo: person.profile.venmo,
       cashapp: person.profile.cashapp,
@@ -60,18 +63,21 @@ export function ensureDemoAccounts(accounts: Account[]): Account[] {
   ];
 }
 
-export function registerAccount(accounts: Account[], input: { name: string; email: string; password: string }): { accounts: Account[]; profile: Profile } {
+export function registerAccount(accounts: Account[], input: { name: string; email: string; password: string; username: string }): { accounts: Account[]; profile: Profile } {
   const name = input.name.trim();
   const email = normalizeEmail(input.email);
   if (!name) throw new GroupError('Add your name first.');
   if (!email.includes('@') || !email.split('@')[1]?.includes('.')) throw new GroupError('Use an email like you@example.com.');
   if (input.password.trim().length < 6) throw new GroupError('Use at least 6 characters.');
   if (accounts.some((account) => account.email === email)) throw new GroupError('An account already uses that email.');
+  const username = claimableUsername(input.username);
+  if (!username) throw new GroupError(usernameClaimHelp);
   const account: Account = {
     id: `u_${randomBytes(8).toString('hex')}`,
     email,
     name,
     passwordHash: hashPassword(input.password),
+    username,
     venmo: '',
     cashapp: '',
   };

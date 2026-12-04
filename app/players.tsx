@@ -1,9 +1,9 @@
-import { useFocusEffect, useRouter } from 'expo-router';
+import { Redirect, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Avatar, Button, Card, Field, Flash, Hint, Lede, Row, Screen, SectionLabel, textStyles } from '../src/components/ui';
 import { useApp } from '../src/context';
-import { normalizeUsername, usernameHelp, type PlayerAction, type PlayerDirectory, type PlayerIdentity } from '../src/people';
+import { type PlayerAction, type PlayerDirectory, type PlayerIdentity } from '../src/people';
 import { colors } from '../src/theme';
 
 type Activity = 'refresh' | 'search' | 'change';
@@ -12,6 +12,9 @@ export default function PlayersScreen() {
   const router = useRouter();
   const { ready, state } = useApp();
   const profileId = state.profile?.id;
+  if (ready && state.profile && !state.profile.username) {
+    return <Redirect href={{ pathname: '/username-setup', params: { next: 'players' } }} />;
+  }
 
   return (
     <Screen>
@@ -30,8 +33,6 @@ export default function PlayersScreen() {
 function Players() {
   const { store } = useApp();
   const [directory, setDirectory] = useState<PlayerDirectory | null>(null);
-  const [username, setUsername] = useState('');
-  const [editingUsername, setEditingUsername] = useState(false);
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<{ query: string; player: PlayerIdentity | null } | null>(null);
   const [activity, setActivity] = useState<Activity | null>(null);
@@ -69,10 +70,6 @@ function Players() {
   function change(action: PlayerAction) {
     void perform('change', async () => {
       setDirectory(await store.actOnPeople(action));
-      if (action.type === 'username') {
-        setEditingUsername(false);
-        setMessage('Username saved.');
-      }
       if (action.type === 'respond') setMessage(action.accept ? 'You’re connected.' : 'Request declined.');
     });
   }
@@ -105,38 +102,13 @@ function Players() {
         <Button label={activity === 'search' ? 'Searching…' : 'Search'} disabled={busy || !query.trim()} onPress={search} style={styles.button} />
         {player ? (
           <PlayerRow player={player}>
-            {resultLabel ? <Hint>{resultLabel}</Hint> : directory?.username ? (
-                <Button label="Send request" disabled={busy} onPress={() => change({ type: 'request', playerId: player.id })} style={styles.button} />
-              ) : directory ? <Hint>Set your username below to send requests.</Hint> : null}
+            {resultLabel ? <Hint>{resultLabel}</Hint> :
+              <Button label="Send request" disabled={busy || !directory} onPress={() => change({ type: 'request', playerId: player.id })} style={styles.button} />}
           </PlayerRow>
         ) : result ? <Hint>No player found. Check the exact username.</Hint> : null}
       </Card>
 
       {message ? <View accessibilityLiveRegion="polite"><Flash text={message} /></View> : null}
-      {directory ? (
-        <Card>
-          <SectionLabel>Your username</SectionLabel>
-          {!directory.username || editingUsername ? (
-            <>
-              <Hint>Share your username with players so they can find you. {usernameHelp}</Hint>
-              <Field label="Your username" value={username} onChangeText={setUsername} placeholder="@username" autoCapitalize="none" />
-              <Row>
-                <Button label="Save username" disabled={busy || !normalizeUsername(username)} onPress={() => change({ type: 'username', username })} />
-                {directory.username ? <Button label="Cancel" variant="secondary" disabled={busy} onPress={() => setEditingUsername(false)} /> : null}
-              </Row>
-            </>
-          ) : (
-            <View style={styles.heading}>
-              <Text selectable style={[textStyles.cardTitle, styles.handle]}>{`@${directory.username}`}</Text>
-              <Button label="Edit username" variant="secondary" disabled={busy} style={styles.inlineButton} onPress={() => {
-                setUsername(directory.username ?? '');
-                setEditingUsername(true);
-              }} />
-            </View>
-          )}
-        </Card>
-      ) : null}
-
       <View style={styles.section}>
         <View style={styles.heading}>
           <Text accessibilityRole="header" style={textStyles.cardTitle}>Requests</Text>

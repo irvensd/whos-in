@@ -6,15 +6,16 @@ import { ensureDemoGroups, isDemoProfile } from '../src/demo';
 import { applyGroupAction, createGroup, createGroupCode, creatorId, findByCode, groupFromLegacy, isMember, joinGroup, joinOpenGroup, removeAccountFromGroups, searchGroups, viewGroup, withStandingWeek, GroupError, type GroupCommand } from '../src/groups';
 import { missingInviteGameMessage, previewInviteGroup, readInvite } from '../src/invites';
 import type { AccountSession, AppState, Group, Profile } from '../src/types';
+import { claimableUsername, usernameClaimHelp } from '../src/people';
 import { migrateGroupPayments } from '../src/payments';
 import { allowedReturnUrl, applyConfirmedCharge, quoteCardPay, stripeCheckout, type CardCheckout } from './checkout';
 import { ensureDemoAccounts, loginAccount, registerAccount, toProfile, updateAccount, type Account } from './accounts';
-import { findPlayer, playerDirectory, requestPlayer, respondToPlayer, saveUsername, type PlayerRequest } from './people';
+import { findPlayer, holdUsername, playerDirectory, requestPlayer, respondToPlayer, saveUsername, usernameAvailable, type PlayerRequest, type UsernameHold } from './people';
 import { deliverDuePushJobs, expoPushTransport, isExpoPushToken, queueGameAlerts, type PushJob, type PushTransport } from './push';
 import { findSession, issueSession, type StoredAccountSession } from './sessions';
 import { createWebHandler } from './web';
 
-type Db = { groups: Group[]; accounts: Account[]; authSessions: StoredAccountSession[]; pushJobs: PushJob[]; playerRequests: PlayerRequest[] };
+type Db = { groups: Group[]; accounts: Account[]; authSessions: StoredAccountSession[]; pushJobs: PushJob[]; playerRequests: PlayerRequest[]; usernameHolds: UsernameHold[] };
 type Api = {
   db: Db;
   enqueue: <T>(job: () => Promise<T>) => Promise<T>;
@@ -23,6 +24,7 @@ type Api = {
   flushNotifications: () => Promise<void>;
   cardCheckout: CardCheckout | null;
   demoMode: boolean;
+  limitIdentityLookup: (key: string) => void;
 };
 
 const defaultFile = path.join(process.cwd(), 'server', 'data.json');
@@ -89,7 +91,22 @@ export async function startServer(options: ServerOptions = {}) {
     return sending;
   }
 
-  const api: Api = { db, enqueue, save, cardCheckout, demoMode, pushEnabled: Boolean(push), flushNotifications };
+  const identityLookups = new Map<string, number>();
+  let lookupMinute = -1;
+  function limitIdentityLookup(key: string) {
+    const minute = Math.floor(Date.now() / 60000);
+    if (minute !== lookupMinute) {
+      identityLookups.clear();
+      lookupMinute = minute;
+    }
+    const count = identityLookups.get(key) ?? 0;
+    if (count >= 60 || (!identityLookups.has(key) && identityLookups.size >= 10000)) {
+      throw new GroupError('Too many username checks. Try again in a minute.', 429);
+    }
+    identityLookups.set(key, count + 1);
+  }
+
+  const api: Api = { db, enqueue, save, cardCheckout, demoMode, pushEnabled: Boolean(push), flushNotifications, limitIdentityLookup };
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://localhost');
@@ -132,7 +149,7 @@ export async function startServer(options: ServerOptions = {}) {
   };
 }
 
-async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, save, cardCheckout, demoMode, pushEnabled, flushNotifications }: Api, url: URL) {
+async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, save, cardCheckout, demoMode, pushEnabled, flushNotifications, limitIdentityLookup }: Api, url: URL) {
   setCors(res);
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
@@ -170,10 +187,26 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
     return { profile, token, expiresAt: session.expiresAt };
   }
 
+  if (req.method === 'POST' && url.pathname === '/people/username-availability') {
+    limitIdentityLookup(`availability:${req.socket.remoteAddress ?? 'unknown'}`);
+    const body = await readBody(req);
+    const username = claimableUsername(string(body.username));
+    if (!username) throw new GroupError(usernameClaimHelp);
+    const viewer = findSession(db.authSessions, req.headers.authorization)?.accountId;
+    send(res, 200, { available: usernameAvailable(db.accounts, db.usernameHolds, username, viewer) });
+    return;
+  }
+
   if (req.method === 'POST' && url.pathname === '/accounts') {
+    limitIdentityLookup(`registration:${req.socket.remoteAddress ?? 'unknown'}`);
     const body = await readBody(req);
     const session = await enqueue(async () => {
-      const { accounts, profile } = registerAccount(db.accounts, { name: string(body.name), email: string(body.email), password: string(body.password) });
+      const username = claimableUsername(string(body.username));
+      if (!username) throw new GroupError(usernameClaimHelp);
+      if (!usernameAvailable(db.accounts, db.usernameHolds, username)) throw new GroupError('That username is already taken.', 409);
+      const { accounts, profile } = registerAccount(db.accounts, {
+        name: string(body.name), email: string(body.email), password: string(body.password), username,
+      });
       return startSession(profile, accounts);
     });
     send(res, 200, session);
@@ -269,6 +302,7 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
       const { account } = requireSession();
       await save({
         groups: removeAccountFromGroups(db.groups, account.id),
+        usernameHolds: holdUsername(db.usernameHolds, account, true),
         accounts: db.accounts.filter((item) => item.id !== account.id),
         authSessions: db.authSessions.filter((item) => item.accountId !== account.id),
         playerRequests: db.playerRequests.filter((item) => item.senderId !== account.id && item.recipientId !== account.id),
@@ -309,6 +343,8 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
   }
 
   if (req.method === 'GET' && url.pathname === '/people/search') {
+    if (!actor.username) throw new GroupError('Choose a username before finding players.', 403);
+    limitIdentityLookup(`search:${actor.id}`);
     send(res, 200, { player: findPlayer(actor, peopleAccounts(), url.searchParams.get('q') ?? '') });
     return;
   }
@@ -318,8 +354,12 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
     const directory = await enqueue(async () => {
       let { account } = requireSession();
       if (body.type === 'username') {
-        account = saveUsername(account, db.accounts, string(body.username));
-        await save({ accounts: db.accounts.map((item) => item.id === actorId ? account : item) });
+        const previous = account;
+        account = saveUsername(previous, db.accounts, db.usernameHolds, string(body.username));
+        if (account !== previous) {
+          const usernameHolds = holdUsername(db.usernameHolds, previous).filter((hold) => hold.username !== account.username);
+          await save({ usernameHolds, accounts: db.accounts.map((item) => item.id === actorId ? account : item) });
+        }
       } else if (body.type === 'request') {
         const recipient = peopleAccounts().find((item) => item.id === body.playerId);
         const playerRequests = requestPlayer(account, recipient, db.playerRequests);
@@ -527,6 +567,7 @@ async function load(file: string, demoMode: boolean): Promise<Db> {
     groups: demoMode ? ensureDemoGroups(migratedGroups) : migratedGroups,
     accounts: demoMode ? ensureDemoAccounts(accounts) : accounts,
     authSessions, pushJobs, playerRequests,
+    usernameHolds: Array.isArray(parsed.usernameHolds) ? parsed.usernameHolds : [],
   };
   if (db.groups !== migratedGroups || migratedGroups.some((group, index) => group !== groups[index]) || db.accounts !== accounts) await persist(file, db);
   return db;

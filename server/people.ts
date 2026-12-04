@@ -1,7 +1,26 @@
 import { randomUUID } from 'node:crypto';
 import { GroupError } from '../src/groups';
-import { normalizeUsername, usernameHelp, type PlayerDirectory, type PlayerIdentity } from '../src/people';
+import { claimableUsername, normalizeUsername, usernameClaimHelp, usernameHelp, type PlayerDirectory, type PlayerIdentity } from '../src/people';
 import type { Account } from './accounts';
+
+export type UsernameHold = { username: string; accountId: string | null; expiresAt: number };
+
+export function usernameAvailable(
+  accounts: Account[], holds: UsernameHold[], username: string, viewer?: string, now = Date.now(),
+): boolean {
+  return !accounts.some((account) => account.username === username && account.id !== viewer) &&
+    !holds.some((hold) => hold.username === username && hold.expiresAt > now && (hold.accountId === null || hold.accountId !== viewer));
+}
+
+export function holdUsername(holds: UsernameHold[], account: Account, deleting = false, now = Date.now()): UsernameHold[] {
+  const active = holds.filter((hold) => hold.expiresAt > now && hold.username !== account.username);
+  const retained = deleting
+    ? active.map((hold) => hold.accountId === account.id ? { ...hold, accountId: null } : hold)
+    : active;
+  return account.username
+    ? [...retained, { username: account.username, accountId: deleting ? null : account.id, expiresAt: now + 30 * 86400000 }]
+    : retained;
+}
 
 export type PlayerRequest = { id: string; senderId: string; recipientId: string; accepted: boolean };
 
@@ -34,10 +53,11 @@ export function findPlayer(actor: Account, accounts: Account[], query: string): 
   return account ? identity(account) : null;
 }
 
-export function saveUsername(actor: Account, accounts: Account[], value: string): Account {
-  const username = normalizeUsername(value);
-  if (!username) throw new GroupError(usernameHelp);
-  if (accounts.some((account) => account.username === username && account.id !== actor.id)) {
+export function saveUsername(actor: Account, accounts: Account[], holds: UsernameHold[], value: string): Account {
+  if (normalizeUsername(value) === actor.username) return actor;
+  const username = claimableUsername(value);
+  if (!username) throw new GroupError(usernameClaimHelp);
+  if (!usernameAvailable(accounts, holds, username, actor.id)) {
     throw new GroupError('That username is already taken.', 409);
   }
   return { ...actor, username };

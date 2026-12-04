@@ -13,7 +13,16 @@ export type PlayerAction =
   | { type: 'request'; playerId: string }
   | { type: 'respond'; requestId: string; accept: boolean };
 
+const reservedUsernames = new Set(['admin', 'administrator', 'help', 'moderator', 'support', 'system', 'who_s_in', 'whosin']);
+
+export function claimableUsername(value: string): string | null {
+  const username = normalizeUsername(value);
+  return username && !reservedUsernames.has(username) && !username.startsWith('demo_') ? username : null;
+}
+
 export const usernameHelp = 'Use 3–24 letters, numbers, or underscores.';
+
+export const usernameClaimHelp = 'Use 3–24 letters, numbers, or underscores. Some system names are reserved.';
 
 export function normalizeUsername(value: string): string | null {
   const candidate = value.trim().replace(/^@/, '');

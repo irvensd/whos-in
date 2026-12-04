@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SignInForm } from '../src/components/SignInForm';
 import { Screen, textStyles } from '../src/components/ui';
@@ -15,7 +15,7 @@ export default function SignInScreen() {
   const creating = mode === 'up';
 
   useEffect(() => {
-    if (ready && state.profile) router.replace('/');
+    if (ready && state.profile) router.replace('/username-setup');
   }, [ready, router, state.profile]);
 
   if (!ready || state.profile) {
@@ -30,6 +30,8 @@ export default function SignInScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <Screen>
         <ScrollView
+          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}

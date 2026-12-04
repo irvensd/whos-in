@@ -1,6 +1,7 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, ScrollView } from 'react-native';
+import { ActivityIndicator, Platform, ScrollView } from 'react-native';
+import { UsernameSetup } from '../src/components/UsernameSetup';
 import { SignInForm } from '../src/components/SignInForm';
 import { Button, Hint, Lede, Screen, Title } from '../src/components/ui';
 import { useApp } from '../src/context';
@@ -17,6 +18,18 @@ export default function InviteScreen() {
   if (!target) return <InviteProblem message="This link is incomplete. Ask the organizer for a new invite." />;
 
   if (!state.profile) return <JoinFromInvite target={target} />;
+  if (!state.profile.username) {
+    return (
+      <Screen>
+        <ScrollView
+          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: 24, paddingBottom: 36 }}>
+          <UsernameSetup key={state.profile.id} />
+        </ScrollView>
+      </Screen>
+    );
+  }
 
   return <OpenInvite key={`${state.profile.id}/${target.code ?? target.groupId}/${target.sessionId ?? ''}`} target={target} />;
 }
@@ -43,9 +56,13 @@ function JoinFromInvite({ target }: { target: InviteTarget }) {
 
   return (
     <Screen>
-      <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 24, paddingBottom: 36, gap: 16 }}>
+      <ScrollView
+          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 24, paddingBottom: 36, gap: 16 }}>
         <ViewDetails preview={preview} />
         <SignInForm
+          invite={target}
           title={preview.when ? 'Join this game' : 'Join this group'}
           description={preview.when ? 'Create an account or sign in. You will land on this game.' : 'Create an account or sign in to join the group.'}
         />
@@ -79,6 +96,7 @@ function OpenInvite({ target }: { target: InviteTarget }) {
       const { code, groupId, sessionId } = target;
       const group = code === undefined ? await store.joinOpen(groupId) : await store.join(code, sessionId);
       if (!active) return;
+      void store.clearSignupInvite(target).catch(() => undefined);
       if (sessionId) {
         if (!group.sessions.some((session) => session.id === sessionId)) throw new SyncError(missingInviteGameMessage, 404);
         setFlash('');
@@ -90,6 +108,9 @@ function OpenInvite({ target }: { target: InviteTarget }) {
     }
     void open().catch((error: unknown) => {
       if (!active) return;
+      if (error instanceof SyncError && [400, 403, 404, 410].includes(error.status ?? 0)) {
+        void store.clearSignupInvite(target).catch(() => undefined);
+      }
       setFailure({
         attempt,
         message: error instanceof Error ? error.message : 'Could not open this invite.',

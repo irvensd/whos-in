@@ -28,17 +28,15 @@ begin
   perform set_config('request.jwt.claim.sub', blake::text, true);
   perform public.save_player_username('backhand_2');
   perform set_config('request.jwt.claim.sub', avery::text, true);
-  if public.search_player('backhand_2') is distinct from
-    jsonb_build_object('id', blake, 'name', 'Blake', 'username', 'backhand_2') then
-    raise exception 'username search returned the wrong projection';
-  end if;
-  if public.search_player('backhand') is not null or exists (select from public.profiles where id = blake) then
-    raise exception 'partial username or full private profile was visible';
-  end if;
   begin
     perform public.send_player_request(blake);
     raise exception 'sender without username sent a request';
   exception when invalid_parameter_value then null;
+  end;
+  begin
+    perform public.search_player('backhand_2');
+    raise exception 'discovery allowed a player without a username';
+  exception when insufficient_privilege then null;
   end;
   begin
     perform public.save_player_username('backhand_2');
@@ -46,6 +44,13 @@ begin
   exception when unique_violation then null;
   end;
   perform public.save_player_username('drop_shot');
+  if public.search_player('backhand_2') is distinct from
+    jsonb_build_object('id', blake, 'name', 'Blake', 'username', 'backhand_2') then
+    raise exception 'username search returned the wrong projection';
+  end if;
+  if public.search_player('backhand') is not null or exists (select from public.profiles where id = blake) then
+    raise exception 'partial username or full private profile was visible';
+  end if;
   if public.search_player('drop_shot') is not null then
     raise exception 'search returned viewer';
   end if;

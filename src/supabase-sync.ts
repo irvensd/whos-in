@@ -14,9 +14,10 @@ import {
   type GroupCommand,
 } from './groups';
 import { normalizeHandle } from './logic';
-import { presentInvitePreview } from './invites';
-import type { PlayerDirectory, PlayerIdentity } from './people';
+import { presentInvitePreview, readInvite, type InviteParams, type InviteTarget } from './invites';
+import { claimableUsername, usernameClaimHelp, type PlayerDirectory, type PlayerIdentity } from './people';
 import { recoveryCredentials } from './recovery';
+import { verificationCredentials } from './verification';
 import { SyncError, type SyncClient } from './sync-client';
 import { supabase } from './supabase';
 import type { AccountSession, AppState, Group, Profile, ProfileUpdate } from './types';
@@ -36,31 +37,51 @@ function offline(error: { message?: string }) {
 
 function fail(error: { message: string; code?: string }): never {
   if (offline(error)) throw new SyncError("Can't reach Who's In, so other phones can't see this yet.");
-  const status = error.code === '42501' ? 403 : error.code === '28000' ? 401 : error.code === '40001' ? 409 : 400;
+  const status = error.code === '42501' ? 403 : error.code === '28000' ? 401
+    : error.code === '40001' || error.code === '23505' ? 409 : error.code === 'PT429' ? 429 : 400;
   throw new SyncError(error.message, status);
 }
 
 async function profile(): Promise<Profile> {
   const { data: userData, error: userError } = await supabase.auth.getUser();
+  if (userError && offline(userError)) fail(userError);
   if (userError || !userData.user) throw new SyncError('Sign in to continue.', 401);
   const user = userData.user;
-  const name = String(user.user_metadata?.name || user.email?.split('@')[0] || '').trim();
-  const { data, error } = await supabase.from('profiles').select('id, name, venmo, cashapp').eq('id', user.id).maybeSingle();
+  const name = String(user.user_metadata?.name || 'Player').trim() || 'Player';
+  const requestedUsername = typeof user.user_metadata?.requested_username === 'string'
+    ? claimableUsername(user.user_metadata.requested_username) ?? undefined : undefined;
+  const { data, error } = await supabase.from('profiles').select('id, name, venmo, cashapp, username').eq('id', user.id).maybeSingle();
   if (error) fail(error);
   if (!data) {
     const { error: insertError } = await supabase.from('profiles').insert({ id: user.id, name, venmo: '', cashapp: '' });
     if (insertError) fail(insertError);
-    return { id: user.id, name, venmo: '', cashapp: '', email: user.email };
+    return { id: user.id, name, venmo: '', cashapp: '', email: user.email, username: null, requestedUsername };
   }
-  return { id: data.id, name: data.name, venmo: data.venmo, cashapp: data.cashapp, email: user.email };
+  return {
+    id: data.id, name: data.name, venmo: data.venmo, cashapp: data.cashapp, email: user.email,
+    username: data.username, ...(!data.username && requestedUsername ? { requestedUsername } : {}),
+  };
 }
 
-async function peopleRpc<T>(name: string, params?: Record<string, string | boolean>): Promise<T> {
+async function peopleRpc<T>(name: string, params?: Record<string, string | boolean | InviteTarget>): Promise<T> {
   const { data, error } = await supabase.rpc(name, params);
   if (error?.code === 'P0002') throw new SyncError(error.message, 404);
   if (error?.code === '23505') throw new SyncError(error.message, 409);
   if (error) fail(error);
   return data as T;
+}
+
+async function activatedProfile(): Promise<Profile> {
+  const person = await profile();
+  if (person.username || !person.requestedUsername) return person;
+  try {
+    const saved = await peopleRpc<PlayerDirectory>('save_player_username', { next_username: person.requestedUsername });
+    return { ...person, username: saved.username, requestedUsername: undefined };
+  } catch (error) {
+    // A username can become unavailable between signup and verification.
+    if (error instanceof SyncError && (error.status === undefined || [400, 409].includes(error.status))) return person;
+    throw error;
+  }
 }
 
 async function visible(): Promise<StoredGroup[]> {
@@ -239,16 +260,61 @@ export function supabaseSync(): SyncClient {
       }
       return presentInvitePreview(data);
     },
+    emailVerification: true,
+    async usernameAvailable(username) {
+      const { data, error } = await supabase.functions.invoke<{ available: boolean }>('username-availability', {
+        body: { username },
+      });
+      if (error || typeof data?.available !== 'boolean') throw new SyncError('Unable to verify username availability.');
+      return data.available;
+    },
     async signUp(input) {
+      const username = claimableUsername(input.username);
+      if (!username) throw new SyncError(usernameClaimHelp, 400);
+      const continuation = input.invite
+        ? await peopleRpc<string>('stage_signup_invite', { target: input.invite })
+        : undefined;
       const { data, error } = await supabase.auth.signUp({
         email: input.email.trim(),
         password: input.password,
-        options: { data: { name: input.name.trim() } },
+        options: {
+          emailRedirectTo: Linking.createURL('verify-email'),
+          data: { name: input.name.trim(), requested_username: username, signup_continuation: continuation },
+        },
+      });
+      if (error?.code === 'user_already_exists' || error?.code === 'email_exists') return { verificationRequired: true };
+      if (error) fail(error);
+      if (!data.session) return { verificationRequired: true };
+      return sessionFrom(data, await activatedProfile());
+    },
+    async resendVerification(email) {
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email,
+        options: { emailRedirectTo: Linking.createURL('verify-email') },
       });
       if (error) fail(error);
-      if (!data.user || !data.session) throw new SyncError('Check your email to finish creating the account.');
-      const person = await profile();
-      return sessionFrom(data, { ...person, name: input.name.trim() || person.name });
+    },
+    async verifyEmail(url) {
+      const credentials = verificationCredentials(url);
+      if (!credentials) throw new SyncError('This verification link is missing or has expired.', 400);
+      const result = 'tokenHash' in credentials
+        ? await supabase.auth.verifyOtp({ token_hash: credentials.tokenHash, type: 'email' })
+        : 'code' in credentials
+          ? await supabase.auth.exchangeCodeForSession(credentials.code)
+          : await supabase.auth.setSession({ access_token: credentials.accessToken, refresh_token: credentials.refreshToken });
+      if (result.error || !result.data.session || !result.data.user?.email_confirmed_at) {
+        if (result.error && offline(result.error)) fail(result.error);
+        throw new SyncError('This verification link is invalid or has expired. You can request a new one.', 400);
+      }
+      return sessionFrom(result.data, await activatedProfile());
+    },
+    async pendingSignupInvite() {
+      const invite = await peopleRpc<InviteParams | null>('pending_signup_invite');
+      return invite ? readInvite(invite) : null;
+    },
+    async clearSignupInvite(target) {
+      await peopleRpc<null>('clear_signup_invite', { opened_target: target });
     },
     async signIn(email, password) {
       const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
@@ -256,7 +322,7 @@ export function supabaseSync(): SyncClient {
         if (offline(error)) fail(error);
         throw new SyncError("That email and password don't match.", 401);
       }
-      return sessionFrom(data, await profile());
+      return sessionFrom(data, await activatedProfile());
     },
     async signOut() {
       const { error } = await supabase.auth.signOut();

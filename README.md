@@ -47,6 +47,29 @@ Set `EXPO_PUBLIC_INVITE_WEB_URL` to the deployed Expo web app's HTTPS base URL w
 
 For local demo testing, add `WHOS_IN_DEMO_MODE=1` to `.env.local` before starting the group server. The app then shows the sample accounts. Each demo button signs in through the same session flow as a regular account.
 
+## Username and email verification
+
+Players choose a username when they register. Supabase claims the username after
+email verification. If someone claims the same name first, the verified player
+chooses another. Existing players can add or edit their handle in **You**.
+Former handles are reserved for 30 days. Player search resolves the current
+handle, and game records and connections stay attached to the account ID.
+
+For local Supabase testing, `supabase start` uses API port 54491 and the local
+mail inbox at port 54494. Use the local project's URL and public key in an
+untracked environment file. Serve the web app at `http://127.0.0.1:8789` to
+match the checked-in Auth redirects. The HTTP fallback supports username signup
+and editing with its own accounts. It has no email verification or password
+recovery service.
+
+Before enabling the new client on hosted Supabase, apply the username migration
+and deploy the `username-availability` Edge Function. Keep its backing RPC
+restricted to the service role. Verify Confirm email and allowlist the exact
+web and native verification and recovery URLs from the release builds. Rehearse
+an existing account and a new verified account in staging before release.
+Keep the additive schema, grants, and active username claims in place during a
+client rollback.
+
 ## Staging on two phones
 
 ```bash

@@ -8,7 +8,7 @@ import { applyGroupAction, createGroup } from './groups';
 import { emptyState, sessionStats, waitlistPosition } from './logic';
 import { gameAlertRouteParams } from './notification-data';
 import { httpSync, type SyncClient } from './sync-client';
-import type { AppState, SessionDraft } from './types';
+import type { AccountSession, AppState, RegistrationInput, SessionDraft } from './types';
 
 const alex = { name: 'Alex', email: 'alex@example.com', password: 'secret1' };
 const blair = { name: 'Blair', email: 'blair@example.com', password: 'secret2' };
@@ -41,19 +41,24 @@ async function fixture(
   }
 }
 
+async function register(sync: SyncClient, input: Omit<RegistrationInput, 'username'> & { username?: string }): Promise<AccountSession> {
+  const result = await sync.signUp({ ...input, username: input.username ?? input.name.toLowerCase() });
+  if ('verificationRequired' in result) throw new Error('Expected an HTTP session.');
+  return result;
+}
+
 describe('group server', () => {
   it('finds players by their username and keeps requests between the two accounts', async () => {
     await fixture(async (sync) => {
-      const sender = await sync.signUp(alex);
-      const recipient = await sync.signUp(blair);
-      const other = await sync.signUp({ ...blair, name: 'Casey', email: 'casey@example.com' });
+      const sender = await register(sync, alex);
+      const recipient = await register(sync, blair);
+      const other = await register(sync, { ...blair, name: 'Casey', email: 'casey@example.com' });
       const device = await sync.signIn(blair.email, blair.password);
       const invite = { type: 'request', playerId: recipient.profile.id } as const;
       await expect(sync.playerDirectory('')).rejects.toMatchObject({ status: 401 });
       await expect(sync.searchPlayer('blair', '')).rejects.toMatchObject({ status: 401 });
-      await expect(sync.searchPlayer('blair', sender.token)).resolves.toBeNull();
+      await expect(sync.searchPlayer('blair', sender.token)).resolves.toEqual({ id: recipient.profile.id, name: 'Blair', username: 'blair' });
       await sync.actOnPeople({ type: 'username', username: '@BLair_7' }, recipient.token);
-      await expect(sync.actOnPeople(invite, sender.token)).rejects.toMatchObject({ status: 400 });
       await expect(sync.actOnPeople({ type: 'username', username: 'blair_7' }, sender.token)).rejects.toMatchObject({ status: 409 });
       await sync.actOnPeople({ type: 'username', username: 'alex' }, sender.token);
 
@@ -71,7 +76,7 @@ describe('group server', () => {
       const respond = { type: 'respond', requestId: sent.requestId, accept: true } as const;
       await expect(sync.actOnPeople(respond, sender.token)).rejects.toMatchObject({ status: 404 });
       await expect(sync.actOnPeople(respond, other.token)).rejects.toMatchObject({ status: 404 });
-      await expect(sync.playerDirectory(other.token)).resolves.toEqual({ username: null, connections: [] });
+      await expect(sync.playerDirectory(other.token)).resolves.toEqual({ username: 'casey', connections: [] });
       await sync.actOnPeople({ ...respond, accept: false }, recipient.token);
       expect((await sync.playerDirectory(sender.token)).connections).toEqual([]);
 
@@ -81,9 +86,31 @@ describe('group server', () => {
       await sync.actOnPeople(nextResponse, device.token);
       await sync.actOnPeople(nextResponse, device.token);
       expect((await sync.playerDirectory(sender.token)).connections).toEqual([{ ...resend.connections[0], status: 'connected' }]);
+      await sync.actOnPeople({ type: 'username', username: 'blair_new' }, recipient.token);
+      expect((await sync.playerDirectory(sender.token)).connections).toEqual([
+        { ...resend.connections[0], player: { ...player, username: 'blair_new' }, status: 'connected' },
+      ]);
+      await expect(sync.usernameAvailable('blair_7', sender.token)).resolves.toBe(false);
+      await expect(sync.usernameAvailable('blair_7', recipient.token)).resolves.toBe(true);
       await sync.deleteAccount(recipient.token);
+      await expect(sync.usernameAvailable('blair_new')).resolves.toBe(false);
       expect((await sync.playerDirectory(sender.token)).connections).toEqual([]);
       await expect(sync.searchPlayer('blair_7', sender.token)).resolves.toBeNull();
+    });
+  });
+
+  it('serializes concurrent normalized registration claims and rejects reserved handles', async () => {
+    await fixture(async (sync) => {
+      await expect(sync.usernameAvailable('side_out')).resolves.toBe(true);
+      const claims = await Promise.allSettled([
+        sync.signUp({ ...alex, username: '@Side_Out' }),
+        sync.signUp({ ...blair, username: 'SIDE_OUT' }),
+      ]);
+      expect(claims.filter((item) => item.status === 'fulfilled')).toHaveLength(1);
+      expect(claims).toContainEqual({ status: 'rejected', reason: expect.objectContaining({ status: 409 }) });
+      await expect(sync.usernameAvailable('side_out')).resolves.toBe(false);
+      await expect(sync.signUp({ name: 'Pat', email: 'pat@example.test', password: 'secret3', username: '@SUPPORT' }))
+        .rejects.toMatchObject({ status: 400 });
     });
   });
 
@@ -99,11 +126,11 @@ describe('group server', () => {
       },
     };
     await fixture(async (sync, _file, server) => {
-      const host = await sync.signUp(alex);
-      const player = await sync.signUp(blair);
+      const host = await register(sync, alex);
+      const player = await register(sync, blair);
       const playerTablet = await sync.signIn(blair.email, blair.password);
-      const maybe = await sync.signUp({ ...blair, name: 'Casey', email: 'casey@example.com' });
-      const outsider = await sync.signUp({ ...blair, name: 'Drew', email: 'drew@example.com' });
+      const maybe = await register(sync, { ...blair, name: 'Casey', email: 'casey@example.com' });
+      const outsider = await register(sync, { ...blair, name: 'Drew', email: 'drew@example.com' });
       const playerPhone = 'ExpoPushToken[blair-phone]';
       const tablet = 'ExpoPushToken[blair-tablet]';
       const maybePhone = 'ExponentPushToken[casey-phone]';
@@ -194,8 +221,8 @@ describe('group server', () => {
     try {
       server = await startServer(options);
       const sync = httpSync('http://127.0.0.1:' + server.port);
-      const host = await sync.signUp(alex);
-      const player = await sync.signUp(blair);
+      const host = await register(sync, alex);
+      const player = await register(sync, blair);
       const group = await sync.createGroup({ name: 'League', venue: draft.venue, visibility: 'private' }, host.token);
       await sync.join(group.code, player.token);
       await sync.setNotificationToken('ExpoPushToken[retry-phone]', player.token);
@@ -241,7 +268,7 @@ describe('group server', () => {
       server = await startServer(options);
       const origin = `http://127.0.0.1:${server.port}`;
       const sync = httpSync(`${origin}/api`);
-      const host = await sync.signUp(alex);
+      const host = await register(sync, alex);
       const group = await sync.createGroup({ name: 'Staging league', venue: draft.venue, visibility: 'private' }, host.token);
       const { sessions: [game] } = await sync.act(group.id, { type: 'create-session', draft }, host.token);
 
@@ -277,7 +304,7 @@ describe('group server', () => {
 
   it('rejects invalid schedule or fee inputs on create and edit without changing stored games', async () => {
     await fixture(async (sync) => {
-      const host = await sync.signUp(alex);
+      const host = await register(sync, alex);
       const group = await sync.createGroup({ name: 'Tuesday night', venue: 'Memorial Park', visibility: 'private' }, host.token);
       const invalidDrafts: Partial<SessionDraft>[] = [
         { courts: 0 }, { cap: 0 }, { totalCost: -12 }, { date: '2026-04-31' }, { time: '09:60' },
@@ -307,7 +334,7 @@ describe('group server', () => {
     await fixture(async (sync, file) => {
       await expect(sync.list('')).rejects.toMatchObject({ status: 401 });
       await expect(sync.signIn('maya@demo.whos.in', 'demo')).rejects.toMatchObject({ status: 401 });
-      const created = await sync.signUp(alex);
+      const created = await register(sync, alex);
       await expect(sync.gameAlertsAvailable(created.token)).resolves.toBe(false);
       const again = await sync.signIn('Alex@Example.com', alex.password);
       expect(again.profile).toEqual(created.profile);
@@ -329,7 +356,7 @@ describe('group server', () => {
     try {
       server = await startServer(options);
       const sync = httpSync('http://127.0.0.1:' + server.port);
-      const current = await sync.signUp(alex);
+      const current = await register(sync, alex);
       const expiring = await sync.signIn(alex.email, alex.password);
       await server.close();
       server = undefined;
@@ -359,8 +386,8 @@ describe('group server', () => {
 
   it('requires a private invitation and applies player, host, and delegate roles on the server', async () => {
     await fixture(async (sync) => {
-      const host = await sync.signUp(alex);
-      const player = await sync.signUp(blair);
+      const host = await register(sync, alex);
+      const player = await register(sync, blair);
       const group = await sync.createGroup({ name: 'Tuesday night', venue: 'Memorial Park', visibility: 'private' }, host.token);
       expect(group.createdBy).toBe(host.profile.id);
       expect(group.members).toHaveLength(1);
@@ -401,8 +428,8 @@ describe('group server', () => {
 
   it('shows public games and aggregate attendance before join while keeping member details private', async () => {
     await fixture(async (sync) => {
-      const host = await sync.signUp(alex);
-      const player = await sync.signUp(blair);
+      const host = await register(sync, alex);
+      const player = await register(sync, blair);
       const group = await sync.createGroup({ name: 'Park open play', venue: 'Memorial Park', visibility: 'public' }, host.token);
       const { sessions: [game] } = await sync.act(group.id, { type: 'create-session', draft }, host.token);
       await sync.act(group.id, { type: 'rsvp', sessionId: game.id, memberId: host.profile.id, status: 'in' }, host.token);
@@ -426,8 +453,8 @@ describe('group server', () => {
 
   it('accepts a private game invite only with a verified account and a game in that group', async () => {
     await fixture(async (sync) => {
-      const host = await sync.signUp(alex);
-      const player = await sync.signUp(blair);
+      const host = await register(sync, alex);
+      const player = await register(sync, blair);
       const group = await sync.createGroup({ name: 'Private league', venue: draft.venue, visibility: 'private' }, host.token);
       const other = await sync.createGroup({ name: 'Another game', venue: draft.venue, visibility: 'private' }, host.token);
       const { sessions: [game] } = await sync.act(group.id, { type: 'create-session', draft }, host.token);
@@ -449,8 +476,8 @@ describe('group server', () => {
 
   it('keeps a canceled game and its payments accessible through the original invite', async () => {
     await fixture(async (sync, file) => {
-      const host = await sync.signUp(alex);
-      const player = await sync.signUp(blair);
+      const host = await register(sync, alex);
+      const player = await register(sync, blair);
       const group = await sync.createGroup({ name: 'Private league', venue: draft.venue, visibility: 'private' }, host.token);
       const { sessions: [game] } = await sync.act(group.id, { type: 'create-session', draft }, host.token);
       await sync.act(group.id, { type: 'rsvp', sessionId: game.id, memberId: host.profile.id, status: 'in' }, host.token);
@@ -481,8 +508,8 @@ describe('group server', () => {
 
   it('joins a full game once, advances in order, and syncs the spot confirmation', async () => {
     await fixture(async (sync) => {
-      const host = await sync.signUp(alex);
-      const player = await sync.signUp(blair);
+      const host = await register(sync, alex);
+      const player = await register(sync, blair);
       const group = await sync.createGroup({ name: 'League', venue: draft.venue, visibility: 'public' }, host.token);
       const guestGroup = await sync.act(group.id, { type: 'add-guest', name: 'Casey' }, host.token);
       const casey = guestGroup.members.find((member) => member.guest)!;
@@ -514,7 +541,7 @@ describe('group server', () => {
       expect(current.waitlistPromotions).toEqual({ [casey.id]: true, [player.profile.id]: true });
       expect(current.waitlistOrder).toEqual([]);
 
-      const outsider = await sync.signUp({ ...blair, name: 'Drew', email: 'drew@example.com' });
+      const outsider = await register(sync, { ...blair, name: 'Drew', email: 'drew@example.com' });
       const afterPromotion = (await sync.open(group.id, outsider.token)).sessions[0];
       expect(afterPromotion.waitlistPromotions).toBeUndefined();
     });
@@ -522,7 +549,7 @@ describe('group server', () => {
 
   it('imports existing local rosters once and maps the host’s history to their verified account', async () => {
     await fixture(async (sync) => {
-      const host = await sync.signUp(alex);
+      const host = await register(sync, alex);
       const legacy: AppState = {
         ...emptyState(),
         players: [
@@ -575,8 +602,8 @@ describe('group server', () => {
 
   it('only allows an authorized host to record or correct a manual payment', async () => {
     await fixture(async (sync) => {
-      const host = await sync.signUp(alex);
-      const player = await sync.signUp(blair);
+      const host = await register(sync, alex);
+      const player = await register(sync, blair);
       const group = await sync.createGroup({ name: 'Tuesday night', venue: 'Memorial Park', visibility: 'private' }, host.token);
       await sync.join(group.code, player.token);
       const { sessions: [game] } = await sync.act(group.id, { type: 'create-session', draft }, host.token);
@@ -609,8 +636,8 @@ describe('group server', () => {
       },
     };
     await fixture(async (sync) => {
-      const host = await sync.signUp(alex);
-      const player = await sync.signUp(blair);
+      const host = await register(sync, alex);
+      const player = await register(sync, blair);
       const group = await sync.createGroup({ name: 'Tuesday night', venue: 'Memorial Park', visibility: 'private' }, host.token);
       const { sessions: [{ id: sessionId }] } = await sync.act(group.id, { type: 'create-session', draft }, host.token);
       const returnUrl = 'http://localhost:8081/pay-return';
@@ -644,8 +671,8 @@ describe('group server', () => {
 
   it('deletes an account and hands a hosted group to the other player', async () => {
     await fixture(async (sync) => {
-      const host = await sync.signUp(alex);
-      const player = await sync.signUp(blair);
+      const host = await register(sync, alex);
+      const player = await register(sync, blair);
       const group = await sync.createGroup({ name: 'Tuesday night', venue: 'Memorial Park', visibility: 'public' }, host.token);
       await sync.join(group.code, player.token);
       await sync.deleteAccount(host.token);
@@ -655,14 +682,14 @@ describe('group server', () => {
       expect(kept.members.map((member) => member.id)).toEqual([player.profile.id]);
       expect(kept.members[0].role).toBe('organizer');
       await sync.deleteAccount(player.token);
-      const outsider = await sync.signUp({ name: 'Casey', email: 'casey@example.com', password: 'secret3' });
+      const outsider = await register(sync, { name: 'Casey', email: 'casey@example.com', password: 'secret3' });
       expect(await sync.search('Tuesday', outsider.token)).toEqual([]);
     });
   });
 
   it('shows an invited game before someone has an account, and hides a private game without its code', async () => {
     await fixture(async (sync) => {
-      const host = await sync.signUp(alex);
+      const host = await register(sync, alex);
       const group = await sync.createGroup({ name: 'Tuesday night', venue: 'Memorial Park', visibility: 'private' }, host.token);
       const game = await sync.act(group.id, { type: 'create-session', draft }, host.token);
       const session = game.sessions.find((item) => item.time === '08:00')!;

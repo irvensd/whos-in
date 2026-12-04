@@ -40,3 +40,42 @@ done
 sql -f "$here/payment-access.sql"
 sql -f "$here/invite-preview.sql"
 sql -f "$here/player-connections.sql"
+sql -f "$here/username-registration.sql"
+
+# Two real connections race for one normalized username. Accept either winner.
+sql >/dev/null <<'SQL'
+insert into auth.users(id,email) values
+  ('52000000-0000-0000-0000-000000000001','claim-a@example.test'),
+  ('52000000-0000-0000-0000-000000000002','claim-b@example.test');
+SQL
+
+claim_username() {
+  sql -v id="$1" -v handle="$2" <<'SQL'
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', :'id', true);
+\set VERBOSITY verbose
+select public.save_player_username(:'handle');
+select pg_sleep(0.3);
+commit;
+SQL
+}
+
+claim_username 52000000-0000-0000-0000-000000000001 '@Task01_Race' >"$root/claim-a.log" 2>&1 &
+claim_a=$!
+claim_username 52000000-0000-0000-0000-000000000002 'task01_race' >"$root/claim-b.log" 2>&1 &
+claim_b=$!
+result_a=0
+result_b=0
+wait "$claim_a" || result_a=$?
+wait "$claim_b" || result_b=$?
+if [[ "$result_a" = 0 && "$result_b" = 3 ]] && grep -q '23505' "$root/claim-b.log"; then
+  :
+elif [[ "$result_a" = 3 && "$result_b" = 0 ]] && grep -q '23505' "$root/claim-a.log"; then
+  :
+else
+  cat "$root/claim-a.log" "$root/claim-b.log" >&2
+  exit 1
+fi
+[[ "$(sql -Atc "select count(*) from public.profiles where username = 'task01_race'")" = 1 ]]
+echo "Username registration, authorization, and concurrent claims passed."

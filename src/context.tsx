@@ -3,7 +3,7 @@ import { usePathname } from 'expo-router';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { emptyLocal } from './groups';
 import { accountSessionStorage } from './session-storage';
-import { createStore, type Store } from './store';
+import { createStore, LOCAL_KEY, type Store } from './store';
 import { supabaseSync } from './supabase-sync';
 import { supabaseConfigured } from './supabase';
 import { httpSync } from './sync-client';
@@ -35,7 +35,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const store = useMemo(() => {
     const server = supabaseConfigured() ? process.env.EXPO_PUBLIC_SUPABASE_URL || '' : syncBaseUrl();
     const client = supabaseConfigured() ? supabaseSync() : httpSync(server);
-    return createStore(AsyncStorage, client, accountSessionStorage(server));
+    return createStore(AsyncStorage, client, accountSessionStorage(server), `${LOCAL_KEY}:${server}`);
   }, []);
   const [state, setState] = useState<LocalState>(emptyLocal());
   const [ready, setReady] = useState(false);

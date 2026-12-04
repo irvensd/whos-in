@@ -2,10 +2,10 @@ import { isDemoProfile } from './demo';
 import { applyGroupAction, emptyLocal, isMember, type GroupCommand, type GroupDefaults } from './groups';
 import { STORAGE_KEY, emptyState } from './logic';
 import { cacheOwnPaymentStatus } from './payments';
-import { normalizeUsername, usernameHelp, type PlayerAction } from './people';
+import { claimableUsername, normalizeUsername, usernameClaimHelp, usernameHelp, type PlayerAction } from './people';
 import { isSyncUnavailable, SyncError, type SyncClient } from './sync-client';
 import type { InviteTarget } from './invites';
-import type { AccountSession, AppState, Group, GroupVisibility, KeyValueStorage, LocalState, ManualPaymentMethod, Profile, ProfileUpdate, RsvpReply, Session, SessionDraft } from './types';
+import type { AccountSession, AppState, Group, GroupVisibility, KeyValueStorage, LocalState, ManualPaymentMethod, Profile, ProfileUpdate, RegistrationInput, RsvpReply, Session, SessionDraft } from './types';
 
 export const LOCAL_KEY = 'whosin.local.v2';
 
@@ -122,7 +122,9 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     }
     state = { ...state, profile, groups };
     emit();
-    if (previous && previous.accountId !== next.accountId) void client.signOut(previous.token).catch(() => undefined);
+    if (previous && previous.accountId !== next.accountId) {
+      void client.retireSession?.(previous.token).catch(() => undefined);
+    }
     return profile;
   }
 
@@ -153,6 +155,18 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     const group = await withSession((token) => client.importLegacy(legacy, token));
     state = { ...state, legacy: null, migrated: true };
     replaceGroup(group);
+  }
+
+  async function saveUsername(value: string) {
+    const username = claimableUsername(value);
+    if (!username) throw new SyncError(usernameClaimHelp, 400);
+    const profileId = state.profile?.id;
+    const directory = await withSession((token) => client.actOnPeople({ type: 'username', username }, token));
+    if (state.profile?.id === profileId && state.profile) {
+      state = { ...state, profile: { ...state.profile, username: directory.username, requestedUsername: undefined } };
+      emit();
+    }
+    return directory;
   }
 
   return {
@@ -198,8 +212,39 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     previewInvite(target: InviteTarget) {
       return client.previewInvite(target);
     },
-    signUp(input: { name: string; email: string; password: string }) {
-      return changeSession(() => signInWith(() => client.signUp(input)));
+    signUp(input: RegistrationInput) {
+      const name = input.name.trim();
+      const email = input.email.trim();
+      const username = claimableUsername(input.username);
+      if (!name) return Promise.reject(new SyncError('Add your name first.', 400));
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return Promise.reject(new SyncError('Enter a valid email address.', 400));
+      if (input.password.trim().length < 6) return Promise.reject(new SyncError('Use at least 6 characters.', 400));
+      if (!username) return Promise.reject(new SyncError(usernameClaimHelp, 400));
+      return changeSession(async () => {
+        const result = await client.signUp({ ...input, name, email, username });
+        if ('verificationRequired' in result) return null;
+        return signInWith(async () => result);
+      });
+    },
+    supportsEmailVerification: client.emailVerification,
+    usernameAvailable(username: string) {
+      if (!claimableUsername(username)) return Promise.resolve(false);
+      return client.usernameAvailable(username, session?.token);
+    },
+    saveUsername,
+    verifyEmail(url: string) {
+      return changeSession(() => signInWith(() => client.verifyEmail(url)));
+    },
+    resendVerification(email: string) {
+      const trimmed = email.trim();
+      if (!trimmed) return Promise.reject(new SyncError('Enter your email address.', 400));
+      return client.resendVerification(trimmed);
+    },
+    pendingSignupInvite() {
+      return withSession(client.pendingSignupInvite);
+    },
+    clearSignupInvite(target: InviteTarget) {
+      return withSession((token) => client.clearSignupInvite(target, token));
     },
     signIn(email: string, password: string) {
       return changeSession(() => signInWith(() => client.signIn(email, password)));
@@ -252,11 +297,7 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
       return withSession((token) => client.searchPlayer(username, token));
     },
     async actOnPeople(action: PlayerAction) {
-      if (action.type === 'username') {
-        const username = normalizeUsername(action.username);
-        if (!username) throw new SyncError(usernameHelp);
-        return withSession((token) => client.actOnPeople({ ...action, username }, token));
-      }
+      if (action.type === 'username') return saveUsername(action.username);
       return withSession((token) => client.actOnPeople(action, token));
     },
     async openGroup(id: string) {

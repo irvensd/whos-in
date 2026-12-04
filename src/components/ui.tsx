@@ -1,5 +1,5 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useState, type ComponentRef, type ReactNode, type Ref } from 'react';
 import {
   Platform,
   Pressable,
@@ -202,39 +202,56 @@ export function Field({
   value,
   onChangeText,
   onSubmitEditing,
+  inputRef,
+  returnKeyType,
+  submitBehavior,
   placeholder,
   keyboardType,
   secureTextEntry,
   autoCapitalize,
+  prefix,
+  endControl,
   error,
 }: {
   label: string;
   value: string;
   onChangeText: (value: string) => void;
   onSubmitEditing?: () => void;
+  inputRef?: Ref<ComponentRef<typeof TextInput>>;
+  returnKeyType?: 'next' | 'done';
+  submitBehavior?: 'submit' | 'blurAndSubmit';
   placeholder?: string;
   keyboardType?: 'default' | 'numeric' | 'decimal-pad' | 'email-address';
   secureTextEntry?: boolean;
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
+  prefix?: string;
+  endControl?: ReactNode;
   error?: string;
 }) {
   return (
     <View style={styles.field}>
       <Text style={styles.fieldLabel}>{label}</Text>
-      <TextInput
-        accessibilityLabel={label}
-        accessibilityHint={error}
-        value={value}
-        onChangeText={onChangeText}
-        onSubmitEditing={onSubmitEditing}
-        placeholder={placeholder}
-        placeholderTextColor={colors.faint}
-        keyboardType={keyboardType}
-        secureTextEntry={secureTextEntry}
-        autoCapitalize={autoCapitalize}
-        autoCorrect={autoCapitalize === 'none' ? false : undefined}
-        style={[styles.input, error && styles.inputError]}
-      />
+      <View style={prefix || endControl ? styles.fieldControls : undefined}>
+        {prefix ? <Text style={styles.prefix} accessible={false}>{prefix}</Text> : null}
+        <TextInput
+          accessibilityLabel={label}
+          accessibilityHint={error}
+          value={value}
+          onChangeText={onChangeText}
+          onSubmitEditing={onSubmitEditing}
+          ref={inputRef}
+          returnKeyType={returnKeyType}
+          submitBehavior={submitBehavior}
+          placeholder={placeholder}
+          placeholderTextColor={colors.faint}
+          keyboardType={keyboardType}
+          secureTextEntry={secureTextEntry}
+          autoCapitalize={autoCapitalize}
+          autoCorrect={autoCapitalize === 'none' ? false : undefined}
+          style={[styles.input, prefix && styles.prefixedInput, endControl ? styles.controlledInput : undefined, error && styles.inputError]}
+        />
+        {endControl ? <View style={styles.fieldEndControl}>{endControl}</View> : null}
+      </View>
       {error ? <Text accessibilityRole="alert" style={styles.fieldError}>{error}</Text> : null}
     </View>
   );
@@ -567,6 +584,11 @@ const styles = StyleSheet.create({
     color: colors.muted,
     letterSpacing: -0.1,
   },
+  fieldControls: { position: 'relative', justifyContent: 'center' },
+  prefix: { position: 'absolute', left: 14, zIndex: 1, color: colors.muted, fontSize: 16 },
+  prefixedInput: { paddingLeft: 34 },
+  controlledInput: { paddingRight: 58 },
+  fieldEndControl: { position: 'absolute', right: 4 },
   input: {
     ...type,
     minHeight: 52,

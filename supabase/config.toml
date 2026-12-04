@@ -1,0 +1,23 @@
+project_id = "whos-in-local"
+
+[auth]
+site_url = "http://127.0.0.1:8789"
+additional_redirect_urls = ["http://127.0.0.1:8789/verify-email", "http://127.0.0.1:8789/reset-password", "whosin://verify-email", "whosin://reset-password"]
+
+[auth.email]
+enable_confirmations = true
+
+[functions.username-availability]
+verify_jwt = false
+
+[api]
+port = 54491
+
+[db]
+port = 54492
+shadow_port = 54490
+
+[inbucket]
+port = 54494
+smtp_port = 54495
+pop3_port = 54496

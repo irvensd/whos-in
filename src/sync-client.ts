@@ -1,7 +1,7 @@
 import type { GroupCommand } from './groups';
 import type { InvitePreview, InviteTarget } from './invites';
 import type { PlayerAction, PlayerDirectory, PlayerIdentity } from './people';
-import type { AccountSession, AppState, Group, GroupSummary, GroupVisibility, Profile, ProfileUpdate } from './types';
+import type { AccountSession, AppState, Group, GroupSummary, GroupVisibility, Profile, ProfileUpdate, RegistrationInput } from './types';
 
 export class SyncError extends Error {
   constructor(message: string, readonly status?: number) {
@@ -14,6 +14,7 @@ export function isSyncUnavailable(error: unknown): boolean {
   return error instanceof SyncError && (error.status === undefined || error.status >= 500);
 }
 
+export type Registration = AccountSession | { verificationRequired: true };
 export type SyncClient = {
   list(token: string): Promise<Group[]>;
   search(query: string, token: string): Promise<GroupSummary[]>;
@@ -32,9 +33,16 @@ export type SyncClient = {
   ): Promise<{ url: string; checkoutSessionId: string; totalCents: number }>;
   confirmCheckout(groupId: string, sessionId: string, checkoutSessionId: string, token: string): Promise<Group>;
   previewInvite(target: InviteTarget): Promise<InvitePreview | null>;
-  signUp(input: { name: string; email: string; password: string }): Promise<AccountSession>;
+  signUp(input: RegistrationInput): Promise<Registration>;
+  usernameAvailable(username: string, token?: string): Promise<boolean>;
+  verifyEmail(url: string): Promise<AccountSession>;
+  resendVerification(email: string): Promise<void>;
+  pendingSignupInvite(token: string): Promise<InviteTarget | null>;
+  clearSignupInvite(target: InviteTarget, token: string): Promise<void>;
+  emailVerification: boolean;
   signIn(email: string, password: string): Promise<AccountSession>;
   signOut(token: string): Promise<void>;
+  retireSession?(token: string): Promise<void>;
   deleteAccount(token: string): Promise<void>;
   /** A still-valid sign-in, refreshed when the saved access token has expired. */
   restoreSession(): Promise<AccountSession | null>;
@@ -71,6 +79,14 @@ export function httpSync(baseUrl: string): SyncClient {
     const body = (await response.json().catch(() => ({}))) as { error?: string };
     if (!response.ok) throw new SyncError(body.error || 'The group server rejected that.', response.status);
     return body as T;
+  }
+
+  async function signOut(token: string) {
+    try {
+      await request('/accounts/logout', token, { method: 'POST' });
+    } catch (error) {
+      if (!(error instanceof SyncError && error.status === 401)) throw error;
+    }
   }
 
   return {
@@ -144,6 +160,21 @@ export function httpSync(baseUrl: string): SyncClient {
       const body = await request<{ preview: InvitePreview | null }>(`/invites/preview?${query}`);
       return body.preview;
     },
+    emailVerification: false,
+    async usernameAvailable(username, token) {
+      const result = await request<{ available: boolean }>('/people/username-availability', token, {
+        method: 'POST', body: JSON.stringify({ username }),
+      });
+      return result.available;
+    },
+    async verifyEmail() {
+      throw new SyncError('Email verification is unavailable on this server.', 404);
+    },
+    async resendVerification() {
+      throw new SyncError('Email verification is unavailable on this server.', 404);
+    },
+    async pendingSignupInvite() { return null; },
+    async clearSignupInvite() {},
     async signUp(input) {
       return request<AccountSession>('/accounts', undefined, { method: 'POST', body: JSON.stringify(input) });
     },
@@ -153,13 +184,8 @@ export function httpSync(baseUrl: string): SyncClient {
         body: JSON.stringify({ email, password }),
       });
     },
-    async signOut(token) {
-      try {
-        await request('/accounts/logout', token, { method: 'POST' });
-      } catch (error) {
-        if (!(error instanceof SyncError && error.status === 401)) throw error;
-      }
-    },
+    retireSession: signOut,
+    signOut,
     async restoreSession() {
       return null;
     },

@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -21,6 +21,7 @@ import type { RsvpChoice } from '../src/types';
 
 export default function HomeScreen() {
   const router = useRouter();
+  const { existing } = useLocalSearchParams<{ existing?: string }>();
   const { store, state, ready, online, demoMode, flash, setFlash, refresh } = useApp();
   const [refreshing, setRefreshing] = useState(false);
   const [savingReply, setSavingReply] = useState(false);
@@ -47,6 +48,8 @@ export default function HomeScreen() {
       </SafeAreaView>
     );
   }
+
+  if (!profile.username && existing !== '1') return <Redirect href="/username-setup" />;
 
   const guide = demoMode ? demoPeople.find((person) => person.profile.id === profile.id)?.note : null;
   const { upcoming } = gameSchedule(state.groups);
@@ -100,6 +103,7 @@ export default function HomeScreen() {
         >
           <HomeHeader name={profile.name} onProfile={() => router.push('/you')} />
           <Flash text={flash} />
+          {!profile.username ? <Button label="Choose a username" onPress={() => router.push('/username-setup')} /> : null}
           <Button label="Find players" variant="secondary" style={{ flex: 0 }} onPress={() => router.push('/players')} />
           {!online ? <Hint>Other phones can't see changes until Who's In is reachable.</Hint> : null}
           {state.groups.length === 0 ? (

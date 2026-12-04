@@ -2,10 +2,12 @@
 -- tables, policies, permissions, projections or save logic are mocked.
 create role anon nologin;
 create role authenticated nologin;
+create role service_role nologin;
 create schema auth;
 create table auth.users (
   id uuid primary key,
   email text not null,
+  email_confirmed_at timestamptz default now(),
   raw_user_meta_data jsonb not null default '{}'
 );
 create function auth.uid() returns uuid language sql stable as $$

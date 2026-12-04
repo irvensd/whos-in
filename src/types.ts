@@ -82,6 +82,16 @@ export type Profile = {
   venmo: string;
   cashapp: string;
   email?: string;
+  username?: string | null;
+  requestedUsername?: string;
+};
+
+export type RegistrationInput = {
+  name: string;
+  username: string;
+  email: string;
+  password: string;
+  invite?: import('./invites').InviteTarget;
 };
 
 export type ProfileUpdate = Pick<Profile, 'name' | 'venmo' | 'cashapp'>;

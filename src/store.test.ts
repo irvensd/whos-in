@@ -25,8 +25,8 @@ function memoryCredentials(): SessionStorage {
   };
 }
 
-const alex = { name: 'Alex', email: 'alex@example.com', password: 'secret1' };
-const blair = { name: 'Blair', email: 'blair@example.com', password: 'secret2' };
+const alex = { name: 'Alex', username: 'alex', email: 'alex@example.com', password: 'secret1' };
+const blair = { name: 'Blair', username: 'blair', email: 'blair@example.com', password: 'secret2' };
 const groupInput = { name: 'Tuesday night', venue: 'Memorial Park', visibility: 'private' } as const;
 
 async function fixture(run: (sync: SyncClient) => Promise<void>) {
@@ -44,6 +44,51 @@ async function fixture(run: (sync: SyncClient) => Promise<void>) {
 }
 
 describe('shared groups', () => {
+  it('keeps unverified registration signed out and restores a verified profile with a pending handle', async () => {
+    const credentials = memoryCredentials();
+    const base = httpSync('http://localhost');
+    const signUp = jest.fn(async () => ({ verificationRequired: true as const }));
+    const profile = { id: 'new-player', name: 'Alex', username: null, requestedUsername: 'alex', venmo: '', cashapp: '' };
+    const store = createStore(memoryStorage(), {
+      ...base, signUp, emailVerification: true,
+      verifyEmail: async () => ({ profile, token: 'test-session', expiresAt: Date.now() + 60000 }),
+      list: async () => [],
+      actOnPeople: async () => ({ username: 'alex', connections: [] }),
+    }, credentials);
+    await expect(store.signUp({ ...alex, username: 'system' })).rejects.toMatchObject({ status: 400 });
+    expect(signUp).not.toHaveBeenCalled();
+    await expect(store.signUp({ ...alex, username: '@ALEX', invite: { code: 'BC2345' } })).resolves.toBeNull();
+    expect(signUp).toHaveBeenCalledWith({ ...alex, invite: { code: 'BC2345' } });
+    expect(store.getState().profile).toBeNull();
+    await expect(credentials.read()).resolves.toBeNull();
+    await store.verifyEmail('whosin://verify-email');
+    expect(store.getState().profile).toMatchObject(profile);
+    await store.saveUsername('alex');
+    expect(store.getState().profile).toMatchObject({ id: profile.id, username: 'alex' });
+  });
+
+  it('replaces the active profile on account switch without signing out the new backend session', async () => {
+    const base = httpSync('http://localhost');
+    const signOut = jest.fn(async () => undefined);
+    const credentials = memoryCredentials();
+    const store = createStore(memoryStorage(), {
+      ...base, retireSession: undefined, signOut,
+      signIn: async (email) => {
+        const person = email === alex.email ? alex : blair;
+        return {
+          profile: { id: person.username, name: person.name, username: person.username, venmo: '', cashapp: '' },
+          token: `${person.username}-session`, expiresAt: Date.now() + 60000,
+        };
+      },
+      list: async () => [],
+    }, credentials);
+    await store.signIn(alex.email, alex.password);
+    await store.signIn(blair.email, blair.password);
+    expect(signOut).not.toHaveBeenCalled();
+    expect(store.getState().profile).toMatchObject({ id: 'blair', username: 'blair' });
+    expect(JSON.parse((await credentials.read())!)).toMatchObject({ accountId: 'blair', token: 'blair-session' });
+  });
+
   it('shows the same game to both verified players', async () => {
     await fixture(async (sync) => {
       const organizer = createStore(memoryStorage(), sync, memoryCredentials());
@@ -52,6 +97,7 @@ describe('shared groups', () => {
       await player.hydrate();
       await organizer.signUp(alex);
       const blairProfile = await player.signUp(blair);
+      if (!blairProfile) throw new Error('Expected an HTTP profile.');
 
       const group = await organizer.createGroup(groupInput);
       await player.join(group.code);

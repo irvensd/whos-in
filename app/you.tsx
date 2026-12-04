@@ -1,6 +1,7 @@
 import { Link, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text } from 'react-native';
+import { UsernameSettings } from '../src/components/UsernameSetup';
 import { GameNotificationSettings } from '../src/components/GameNotificationSettings';
 import { Button, Confirm, Field, Flash, Lede, Screen, textStyles } from '../src/components/ui';
 import { useApp } from '../src/context';
@@ -88,7 +89,8 @@ export default function YouScreen() {
           }}
         />
         <GameNotificationSettings />
-        <Button label="Username and player requests" variant="secondary" onPress={() => router.push('/players')} />
+        <UsernameSettings key={profile.id} />
+        <Button label="Player requests" variant="secondary" onPress={() => router.push('/players')} />
         <Button
           label="Sign out"
           variant="ghost"
