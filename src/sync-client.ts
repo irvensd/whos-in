@@ -1,5 +1,6 @@
 import type { GroupCommand } from './groups';
 import type { InvitePreview, InviteTarget } from './invites';
+import type { PlayerAction, PlayerDirectory, PlayerIdentity } from './people';
 import type { AccountSession, AppState, Group, GroupSummary, GroupVisibility, Profile, ProfileUpdate } from './types';
 
 export class SyncError extends Error {
@@ -46,6 +47,9 @@ export type SyncClient = {
   notificationsEnabled(token: string): Promise<boolean>;
   setNotificationToken(pushToken: string | null, token: string): Promise<boolean>;
   saveAccount(profile: ProfileUpdate, token: string): Promise<Profile>;
+  playerDirectory(token: string): Promise<PlayerDirectory>;
+  searchPlayer(username: string, token: string): Promise<PlayerIdentity | null>;
+  actOnPeople(action: PlayerAction, token: string): Promise<PlayerDirectory>;
   demoAvailable(): Promise<boolean>;
   cardsConnected(): Promise<boolean>;
 };
@@ -196,6 +200,16 @@ export function httpSync(baseUrl: string): SyncClient {
         method: 'POST', body: JSON.stringify({ name, venmo, cashapp }),
       });
       return body.profile;
+    },
+    playerDirectory(token) {
+      return request<PlayerDirectory>('/people', token);
+    },
+    async searchPlayer(username, token) {
+      const body = await request<{ player: PlayerIdentity | null }>(`/people/search?q=${encodeURIComponent(username)}`, token);
+      return body.player;
+    },
+    actOnPeople(action, token) {
+      return request<PlayerDirectory>('/people', token, { method: 'POST', body: JSON.stringify(action) });
     },
     async demoAvailable() {
       const body = await request<{ demoMode?: boolean }>('/health');

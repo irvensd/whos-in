@@ -9,6 +9,7 @@ export type Account = {
   email: string;
   name: string;
   passwordHash: string;
+  username?: string;
   venmo: string;
   cashapp: string;
 };

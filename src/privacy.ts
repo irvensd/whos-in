@@ -1,4 +1,4 @@
-export const privacyUpdated = 'December 2, 2026';
+export const privacyUpdated = 'December 3, 2026';
 
 export const privacySections: { heading: string; paragraphs: string[] }[] = [
   {
@@ -12,6 +12,7 @@ export const privacySections: { heading: string; paragraphs: string[] }[] = [
     paragraphs: [
       'When you create an account, Who\'s In stores your name and email address. Your password is kept by Supabase, the service that signs you in. Other players cannot see the password or the email.',
       'You can also save a Venmo username and a Cash App cashtag on your profile. Those are optional. The pay buttons on a game use the handles the host saves for the group.',
+      'If you set a Who’s In username, signed-in players who search for that username can see it and your display name. Who’s In stores pending player requests and accepted connections so the people involved can see them across devices.',
     ],
   },
   {

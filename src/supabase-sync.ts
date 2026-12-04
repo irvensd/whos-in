@@ -15,6 +15,7 @@ import {
 } from './groups';
 import { normalizeHandle } from './logic';
 import { presentInvitePreview } from './invites';
+import type { PlayerDirectory, PlayerIdentity } from './people';
 import { recoveryCredentials } from './recovery';
 import { SyncError, type SyncClient } from './sync-client';
 import { supabase } from './supabase';
@@ -52,6 +53,14 @@ async function profile(): Promise<Profile> {
     return { id: user.id, name, venmo: '', cashapp: '', email: user.email };
   }
   return { id: data.id, name: data.name, venmo: data.venmo, cashapp: data.cashapp, email: user.email };
+}
+
+async function peopleRpc<T>(name: string, params?: Record<string, string | boolean>): Promise<T> {
+  const { data, error } = await supabase.rpc(name, params);
+  if (error?.code === 'P0002') throw new SyncError(error.message, 404);
+  if (error?.code === '23505') throw new SyncError(error.message, 409);
+  if (error) fail(error);
+  return data as T;
 }
 
 async function visible(): Promise<StoredGroup[]> {
@@ -353,6 +362,25 @@ export function supabaseSync(): SyncClient {
         }), row.updated_at);
       }
       return next;
+    },
+    playerDirectory() {
+      return peopleRpc<PlayerDirectory>('player_directory');
+    },
+    searchPlayer(username) {
+      return peopleRpc<PlayerIdentity | null>('search_player', { username_query: username });
+    },
+    actOnPeople(action) {
+      switch (action.type) {
+        case 'username':
+          return peopleRpc<PlayerDirectory>('save_player_username', { next_username: action.username });
+        case 'request':
+          return peopleRpc<PlayerDirectory>('send_player_request', { target_player: action.playerId });
+        case 'respond':
+          return peopleRpc<PlayerDirectory>('respond_player_request', {
+            target_request: action.requestId,
+            accept_request: action.accept,
+          });
+      }
     },
     async demoAvailable() {
       return false;

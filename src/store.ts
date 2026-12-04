@@ -2,6 +2,7 @@ import { isDemoProfile } from './demo';
 import { applyGroupAction, emptyLocal, isMember, type GroupCommand, type GroupDefaults } from './groups';
 import { STORAGE_KEY, emptyState } from './logic';
 import { cacheOwnPaymentStatus } from './payments';
+import { normalizeUsername, usernameHelp, type PlayerAction } from './people';
 import { isSyncUnavailable, SyncError, type SyncClient } from './sync-client';
 import type { InviteTarget } from './invites';
 import type { AccountSession, AppState, Group, GroupVisibility, KeyValueStorage, LocalState, ManualPaymentMethod, Profile, ProfileUpdate, RsvpReply, Session, SessionDraft } from './types';
@@ -241,6 +242,22 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     },
     async search(query: string) {
       return withSession((token) => client.search(query, token));
+    },
+    playerDirectory() {
+      return withSession(client.playerDirectory);
+    },
+    async searchPlayer(query: string) {
+      const username = normalizeUsername(query);
+      if (!username) throw new SyncError(usernameHelp);
+      return withSession((token) => client.searchPlayer(username, token));
+    },
+    async actOnPeople(action: PlayerAction) {
+      if (action.type === 'username') {
+        const username = normalizeUsername(action.username);
+        if (!username) throw new SyncError(usernameHelp);
+        return withSession((token) => client.actOnPeople({ ...action, username }, token));
+      }
+      return withSession((token) => client.actOnPeople(action, token));
     },
     async openGroup(id: string) {
       const active = session;

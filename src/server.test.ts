@@ -42,6 +42,51 @@ async function fixture(
 }
 
 describe('group server', () => {
+  it('finds players by their username and keeps requests between the two accounts', async () => {
+    await fixture(async (sync) => {
+      const sender = await sync.signUp(alex);
+      const recipient = await sync.signUp(blair);
+      const other = await sync.signUp({ ...blair, name: 'Casey', email: 'casey@example.com' });
+      const device = await sync.signIn(blair.email, blair.password);
+      const invite = { type: 'request', playerId: recipient.profile.id } as const;
+      await expect(sync.playerDirectory('')).rejects.toMatchObject({ status: 401 });
+      await expect(sync.searchPlayer('blair', '')).rejects.toMatchObject({ status: 401 });
+      await expect(sync.searchPlayer('blair', sender.token)).resolves.toBeNull();
+      await sync.actOnPeople({ type: 'username', username: '@BLair_7' }, recipient.token);
+      await expect(sync.actOnPeople(invite, sender.token)).rejects.toMatchObject({ status: 400 });
+      await expect(sync.actOnPeople({ type: 'username', username: 'blair_7' }, sender.token)).rejects.toMatchObject({ status: 409 });
+      await sync.actOnPeople({ type: 'username', username: 'alex' }, sender.token);
+
+      const player = { id: recipient.profile.id, name: 'Blair', username: 'blair_7' };
+      await expect(sync.searchPlayer('@BLAIR_7', sender.token)).resolves.toEqual(player);
+      await expect(sync.searchPlayer('bla', sender.token)).resolves.toBeNull();
+      await expect(sync.searchPlayer('alex', sender.token)).resolves.toBeNull();
+      await expect(sync.actOnPeople({ ...invite, playerId: sender.profile.id }, sender.token)).rejects.toMatchObject({ status: 404 });
+
+      const [first, retry] = await Promise.all([sync.actOnPeople(invite, sender.token), sync.actOnPeople(invite, sender.token)]);
+      const [sent] = first.connections;
+      expect(retry.connections).toEqual([{ requestId: sent.requestId, player, status: 'outgoing' }]);
+      expect((await sync.actOnPeople({ ...invite, playerId: sender.profile.id }, device.token)).connections)
+        .toEqual([{ requestId: sent.requestId, player: { id: sender.profile.id, name: 'Alex', username: 'alex' }, status: 'incoming' }]);
+      const respond = { type: 'respond', requestId: sent.requestId, accept: true } as const;
+      await expect(sync.actOnPeople(respond, sender.token)).rejects.toMatchObject({ status: 404 });
+      await expect(sync.actOnPeople(respond, other.token)).rejects.toMatchObject({ status: 404 });
+      await expect(sync.playerDirectory(other.token)).resolves.toEqual({ username: null, connections: [] });
+      await sync.actOnPeople({ ...respond, accept: false }, recipient.token);
+      expect((await sync.playerDirectory(sender.token)).connections).toEqual([]);
+
+      const resend = await sync.actOnPeople(invite, sender.token);
+      expect(resend.connections[0].requestId).not.toBe(sent.requestId);
+      const nextResponse = { ...respond, requestId: resend.connections[0].requestId };
+      await sync.actOnPeople(nextResponse, device.token);
+      await sync.actOnPeople(nextResponse, device.token);
+      expect((await sync.playerDirectory(sender.token)).connections).toEqual([{ ...resend.connections[0], status: 'connected' }]);
+      await sync.deleteAccount(recipient.token);
+      expect((await sync.playerDirectory(sender.token)).connections).toEqual([]);
+      await expect(sync.searchPlayer('blair_7', sender.token)).resolves.toBeNull();
+    });
+  });
+
   it('sends game alerts only to eligible signed-in devices after a promotion or schedule change', async () => {
     const sent: Parameters<PushTransport['send']>[0][] = [];
     const pushTransport: PushTransport = {
