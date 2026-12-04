@@ -15,7 +15,7 @@ export default function VerifyEmailScreen() {
   const [email, setEmail] = useState('');
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState('');
-  const attempt = useRef<{ url: string; result: Promise<unknown> } | null>(null);
+  const attempt = useRef<{ url: string; result: Promise<string | undefined> } | null>(null);
 
   useEffect(() => {
     if (!ready) return;
@@ -23,8 +23,8 @@ export default function VerifyEmailScreen() {
     const link = webUrl || url || '';
     const operation = attempt.current?.url === link ? attempt.current.result : store.verifyEmail(link);
     attempt.current = { url: link, result: operation };
-    operation.then(() => {
-      if (active) router.replace('/username-setup');
+    operation.then((playerId) => {
+      if (active) router.replace(playerId ? { pathname: '/profile/[playerId]', params: { playerId } } : '/username-setup');
     }).catch((error: unknown) => {
       if (!active) return;
       setMessage(error instanceof Error ? error.message : 'Could not verify your email.');

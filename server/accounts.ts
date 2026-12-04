@@ -3,6 +3,7 @@ import { DEMO_PASSWORD, demoPeople } from '../src/demo';
 import { GroupError } from '../src/groups';
 import { claimableUsername, usernameClaimHelp } from '../src/people';
 import { normalizeHandle } from '../src/logic';
+import type { PlayerProfileUpdate } from '../src/player-profile';
 import type { Profile, ProfileUpdate } from '../src/types';
 
 export type Account = {
@@ -11,6 +12,9 @@ export type Account = {
   name: string;
   passwordHash: string;
   username?: string;
+  createdAt?: string;
+  playingProfile?: Omit<PlayerProfileUpdate, 'name'>;
+  profileRevision?: number;
   venmo: string;
   cashapp: string;
 };
@@ -77,6 +81,7 @@ export function registerAccount(accounts: Account[], input: { name: string; emai
     email,
     name,
     passwordHash: hashPassword(input.password),
+    createdAt: new Date().toISOString(),
     username,
     venmo: '',
     cashapp: '',
@@ -91,7 +96,7 @@ export function loginAccount(accounts: Account[], email: string, password: strin
 }
 
 export function updateAccount(account: Account, update: ProfileUpdate): Account {
-  const name = update.name.trim();
-  if (!name) throw new GroupError('Add your name first.');
-  return { ...account, name, venmo: normalizeHandle(update.venmo), cashapp: normalizeHandle(update.cashapp) };
+  const name = update.name?.trim() ?? account.name;
+  if (update.name !== undefined && !name) throw new GroupError('Add your name first.');
+  return { ...account, name, profileRevision: name === account.name ? account.profileRevision : (account.profileRevision ?? 0) + 1, venmo: normalizeHandle(update.venmo), cashapp: normalizeHandle(update.cashapp) };
 }

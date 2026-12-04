@@ -92,14 +92,16 @@ export type RegistrationInput = {
   email: string;
   password: string;
   invite?: import('./invites').InviteTarget;
+  playerProfileTarget?: string;
 };
 
-export type ProfileUpdate = Pick<Profile, 'name' | 'venmo' | 'cashapp'>;
+export type ProfileUpdate = Pick<Profile, 'venmo' | 'cashapp'> & Partial<Pick<Profile, 'name'>>;
 
 export type AccountSession = {
   profile: Profile;
   token: string;
   expiresAt: number;
+  playerProfileTarget?: string;
 };
 
 export type GroupVisibility = 'public' | 'private';

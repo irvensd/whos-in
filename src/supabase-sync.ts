@@ -1,3 +1,5 @@
+import { FunctionsHttpError } from '@supabase/supabase-js';
+import { playerProfileId, type PlayerProfile } from './player-profile';
 import * as Linking from 'expo-linking';
 import {
   applyGroupAction,
@@ -14,7 +16,7 @@ import {
   type GroupCommand,
 } from './groups';
 import { normalizeHandle } from './logic';
-import { presentInvitePreview, readInvite, type InviteParams, type InviteTarget } from './invites';
+import { presentInvitePreview, readInvite, type InviteParams } from './invites';
 import { claimableUsername, usernameClaimHelp, type PlayerDirectory, type PlayerIdentity } from './people';
 import { recoveryCredentials } from './recovery';
 import { verificationCredentials } from './verification';
@@ -63,12 +65,22 @@ async function profile(): Promise<Profile> {
   };
 }
 
-async function peopleRpc<T>(name: string, params?: Record<string, string | boolean | InviteTarget>): Promise<T> {
+async function peopleRpc<T>(name: string, params?: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.rpc(name, params);
   if (error?.code === 'P0002') throw new SyncError(error.message, 404);
   if (error?.code === '23505') throw new SyncError(error.message, 409);
   if (error) fail(error);
   return data as T;
+}
+
+async function avatarRequest<T>(operation: string, options: Parameters<typeof supabase.functions.invoke>[1]): Promise<T> {
+  const { data, error } = await supabase.functions.invoke<T>(operation, options);
+  if (error instanceof FunctionsHttpError) {
+    const result = await error.context.json().catch(() => null);
+    throw new SyncError(result?.error || 'Photo service unavailable.', error.context.status);
+  }
+  if (error || !data) throw new SyncError('Could not reach the photo service.');
+  return data;
 }
 
 async function activatedProfile(): Promise<Profile> {
@@ -279,10 +291,12 @@ export function supabaseSync(): SyncClient {
         password: input.password,
         options: {
           emailRedirectTo: Linking.createURL('verify-email'),
-          data: { name: input.name.trim(), requested_username: username, signup_continuation: continuation },
+          data: { name: input.name.trim(), requested_username: username, signup_continuation: continuation, player_profile_target: playerProfileId(input.playerProfileTarget) ?? undefined },
         },
       });
-      if (error?.code === 'user_already_exists' || error?.code === 'email_exists') return { verificationRequired: true };
+      if (error?.code === 'user_already_exists' || error?.code === 'email_exists') {
+        throw new SyncError('Could not create an account with those details. Try signing in or resetting your password.', 400);
+      }
       if (error) fail(error);
       if (!data.session) return { verificationRequired: true };
       return sessionFrom(data, await activatedProfile());
@@ -307,7 +321,8 @@ export function supabaseSync(): SyncClient {
         if (result.error && offline(result.error)) fail(result.error);
         throw new SyncError('This verification link is invalid or has expired. You can request a new one.', 400);
       }
-      return sessionFrom(result.data, await activatedProfile());
+      const playerProfileTarget = playerProfileId(result.data.user.user_metadata?.player_profile_target);
+      return { ...sessionFrom(result.data, await activatedProfile()), playerProfileTarget: playerProfileTarget ?? undefined };
     },
     async pendingSignupInvite() {
       const invite = await peopleRpc<InviteParams | null>('pending_signup_invite');
@@ -407,27 +422,45 @@ export function supabaseSync(): SyncClient {
     },
     async saveAccount(update: ProfileUpdate) {
       const person = await profile();
-      const name = update.name.trim();
-      if (!name) throw new SyncError('Add your name first.');
-      const next = { ...person, name, venmo: normalizeHandle(update.venmo), cashapp: normalizeHandle(update.cashapp) };
-      const { error } = await supabase.from('profiles').update({
-        name: next.name,
-        venmo: next.venmo,
-        cashapp: next.cashapp,
+      const name = update.name?.trim();
+      if (update.name !== undefined && !name) throw new SyncError('Add your name first.');
+      const { data, error } = await supabase.from('profiles').update({
+        ...(name ? { name } : {}),
+        venmo: normalizeHandle(update.venmo),
+        cashapp: normalizeHandle(update.cashapp),
         updated_at: new Date().toISOString(),
-      }).eq('id', person.id);
+      }).eq('id', person.id).select('name, venmo, cashapp, username').single();
       if (error) fail(error);
+      const next = { ...person, ...data };
       const mine = (await visible()).filter((row) => isMember(row.body, person.id));
       for (const row of mine) {
         await commit(applyGroupAction(row.body, {
           type: 'update-self',
           actorId: person.id,
-          name: next.name,
+          name: name ?? row.body.members.find((member) => member.id === person.id)?.name ?? next.name,
           venmo: next.venmo,
           cashapp: next.cashapp,
         }), row.updated_at);
       }
       return next;
+    },
+    profilePhotos: true,
+    playerProfile(target) {
+      return peopleRpc<PlayerProfile>('get_player_profile', target ? { target_id: target } : {});
+    },
+    savePlayerProfile(profile, revision) {
+      return peopleRpc<PlayerProfile>('save_player_profile', { profile_input: profile, expected_revision: revision });
+    },
+    async playerAvatar(id) {
+      const { storagePath } = await avatarRequest<{ storagePath: string }>(`player-avatar?target=${encodeURIComponent(id)}`, { method: 'GET' });
+      if (!storagePath.startsWith('/object/sign/')) throw new SyncError('Photo unavailable.', 404);
+      return `${(process.env.EXPO_PUBLIC_SUPABASE_URL || '').replace(/\/$/, '')}/storage/v1${storagePath}`;
+    },
+    savePlayerAvatar(photo, revision) {
+      return avatarRequest<PlayerProfile>('player-avatar', {
+        method: photo ? 'POST' : 'DELETE', body: photo ?? undefined,
+        headers: { 'x-profile-revision': String(revision), ...(photo ? { 'content-type': 'image/jpeg' } : {}) },
+      });
     },
     playerDirectory() {
       return peopleRpc<PlayerDirectory>('player_directory');

@@ -35,11 +35,13 @@ export function SignInForm({
   description = 'Sign in and this account is yours on the next phone.',
   initialMode = 'in',
   invite,
+  playerProfileTarget,
 }: {
   title?: string;
   description?: string;
   initialMode?: 'in' | 'up';
   invite?: InviteTarget;
+  playerProfileTarget?: string;
 }) {
   const { store, flash, setFlash } = useApp();
   const { authenticate, signingIn } = useSignIn();
@@ -147,7 +149,7 @@ export function SignInForm({
             disabled={signingIn || (mode === 'up' && blocked)}
             onPress={() => authenticate(async () => {
               if (mode !== 'up' || !username) return store.signIn(email, password);
-              const person = await store.signUp({ name, email, password, username, invite });
+              const person = await store.signUp({ name, email, password, username, invite, playerProfileTarget });
               setPassword('');
               setShowPassword(false);
               if (!person) setVerificationEmail(email.trim());

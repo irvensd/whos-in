@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GameCard } from '../../../src/components/GameCard';
@@ -208,7 +208,11 @@ function PeopleList({
             style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }}
           >
             <Avatar name={person.name} />
-            <Text style={[textStyles.strong, { flex: 1 }]}>{person.id === youId ? `${person.name} · You` : person.name}</Text>
+            {person.guest ? <Text style={[textStyles.strong, { flex: 1 }]}>{person.name}</Text> : (
+              <Link href={{ pathname: '/profile/[playerId]', params: { playerId: person.id } }} style={[textStyles.strong, { flex: 1 }]}>
+                {person.id === youId ? `${person.name} · You` : person.name}
+              </Link>
+            )}
             {note ? <Text style={{ ...textStyles.strong, color: colors.faint }}>{note}</Text> : null}
           </View>
         );

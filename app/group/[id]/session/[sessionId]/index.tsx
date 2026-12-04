@@ -317,6 +317,13 @@ export default function TallyScreen() {
                   {position ? <Text style={{ ...textStyles.strong, color: colors.waitInk }}>{`#${position}`}</Text> : null}
                 </View>
               </Pressable>
+              {!person.guest && !yours ? (
+                <Link
+                  href={{ pathname: '/profile/[playerId]', params: { playerId: person.id } }}
+                  accessibilityLabel={`View ${person.name}’s profile`}
+                  style={textStyles.strong}
+                >View profile</Link>
+              ) : null}
               {open ? (
                 <Segment>
                   {choices.map((choice) => {

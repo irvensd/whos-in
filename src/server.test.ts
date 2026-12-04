@@ -6,6 +6,7 @@ import { startServer } from '../server/index';
 import type { PushJob, PushTransport } from '../server/push';
 import { applyGroupAction, createGroup } from './groups';
 import { emptyState, sessionStats, waitlistPosition } from './logic';
+import { emptyPlayingDetails } from './player-profile';
 import { gameAlertRouteParams } from './notification-data';
 import { httpSync, type SyncClient } from './sync-client';
 import type { AccountSession, AppState, RegistrationInput, SessionDraft } from './types';
@@ -48,6 +49,38 @@ async function register(sync: SyncClient, input: Omit<RegistrationInput, 'userna
 }
 
 describe('group server', () => {
+  it('persists profile edits without exposing private fields or accepting stale data', async () => {
+    await fixture(async (sync) => {
+      const a = await register(sync, alex);
+      const b = await register(sync, blair);
+      const c = await register(sync, { name: 'Casey', email: 'casey@example.com', password: 'secret3' });
+      await expect(sync.playerProfile(a.profile.id, '')).rejects.toMatchObject({ status: 401 });
+      const existing = await sync.playerProfile(null, a.token);
+      expect(existing.owner?.revision).toBe(0);
+      const fields = { ...emptyPlayingDetails, name: 'Alex River', visibility: 'connections' as const, bio: 'Morning doubles' };
+      const saved = await sync.savePlayerProfile(fields, 0, a.token);
+      expect(saved.details?.bio).toBe(fields.bio);
+      await expect(sync.savePlayerProfile(fields, 0, a.token)).rejects.toMatchObject({ status: 409 });
+      const secondDevice = await sync.signIn(alex.email, alex.password);
+      expect((await sync.playerProfile(null, secondDevice.token)).details?.bio).toBe(fields.bio);
+      await sync.saveAccount({ venmo: 'court-pay', cashapp: '' }, secondDevice.token);
+      expect((await sync.playerProfile(null, a.token)).name).toBe(fields.name);
+
+      expect(await sync.playerProfile(a.profile.id, b.token)).toEqual({
+        id: a.profile.id, name: fields.name, username: 'alex', relationship: null,
+      });
+      const request = await sync.actOnPeople({ type: 'request', playerId: a.profile.id }, b.token);
+      expect((await sync.playerProfile(a.profile.id, b.token)).details).toBeUndefined();
+      await sync.actOnPeople({ type: 'respond', requestId: request.connections[0].requestId, accept: true }, a.token);
+      expect((await sync.playerProfile(a.profile.id, b.token)).details).toMatchObject({ bio: fields.bio, connectionCount: 1 });
+      await sync.actOnPeople({ type: 'username', username: 'alex_2' }, a.token);
+      expect((await sync.playerProfile(a.profile.id, b.token)).username).toBe('alex_2');
+      expect((await sync.playerProfile(a.profile.id, c.token)).details).toBeUndefined();
+      expect(sync.profilePhotos).toBe(false);
+      await expect(sync.savePlayerAvatar(null, 1, b.token)).rejects.toMatchObject({ status: 404 });
+    });
+  });
+
   it('finds players by their username and keeps requests between the two accounts', async () => {
     await fixture(async (sync) => {
       const sender = await register(sync, alex);

@@ -1,7 +1,6 @@
 import { Link, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text } from 'react-native';
-import { UsernameSettings } from '../src/components/UsernameSetup';
 import { GameNotificationSettings } from '../src/components/GameNotificationSettings';
 import { Button, Confirm, Field, Flash, Lede, Screen, textStyles } from '../src/components/ui';
 import { useApp } from '../src/context';
@@ -11,7 +10,6 @@ export default function YouScreen() {
   const router = useRouter();
   const { store, state, ready, flash, setFlash } = useApp();
   const profile = state.profile;
-  const [name, setName] = useState(profile?.name || '');
   const [deleting, setDeleting] = useState(false);
   const [venmo, setVenmo] = useState(profile?.venmo || '');
   const [cashapp, setCashapp] = useState(profile?.cashapp || '');
@@ -19,7 +17,6 @@ export default function YouScreen() {
 
   useEffect(() => {
     if (!profile || edited.current) return;
-    setName(profile.name || '');
     setVenmo(profile.venmo || '');
     setCashapp(profile.cashapp || '');
   }, [profile]);
@@ -46,14 +43,6 @@ export default function YouScreen() {
         <Lede>{profile.email ? `Signed in as ${profile.email}. This account stays yours when you switch phones.` : 'This name is on this phone. Sign in to keep an account when you switch phones.'}</Lede>
         <Flash text={flash} />
         <Field
-          label="Name"
-          value={name}
-          onChangeText={(value) => {
-            edited.current = true;
-            setName(value);
-          }}
-        />
-        <Field
           label="Venmo"
           value={venmo}
           onChangeText={(value) => {
@@ -74,13 +63,8 @@ export default function YouScreen() {
         <Button
           label="Save"
           onPress={async () => {
-            const trimmed = name.trim();
-            if (!trimmed) {
-              setFlash('Add your name first.');
-              return;
-            }
             try {
-              await store.saveProfile({ name: trimmed, venmo, cashapp });
+              await store.saveProfile({ venmo, cashapp });
               setFlash('Saved.', { nextScreen: true });
               router.back();
             } catch (error) {
@@ -89,8 +73,16 @@ export default function YouScreen() {
           }}
         />
         <GameNotificationSettings />
-        <UsernameSettings key={profile.id} />
-        <Button label="Player requests" variant="secondary" onPress={() => router.push('/players')} />
+        {store.supportsEmailVerification && profile.email ? (
+          <Button label="Email me a password reset link" variant="secondary" onPress={async () => {
+            try {
+              await store.requestPasswordReset(profile.email ?? '');
+              setFlash('Check your email for the password reset link.');
+            } catch (error) {
+              setFlash(error instanceof Error ? error.message : 'Could not send the password reset link.');
+            }
+          }} />
+        ) : null}
         <Button
           label="Sign out"
           variant="ghost"

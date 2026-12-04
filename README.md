@@ -47,11 +47,12 @@ Set `EXPO_PUBLIC_INVITE_WEB_URL` to the deployed Expo web app's HTTPS base URL w
 
 For local demo testing, add `WHOS_IN_DEMO_MODE=1` to `.env.local` before starting the group server. The app then shows the sample accounts. Each demo button signs in through the same session flow as a regular account.
 
-## Username and email verification
+## Username and signup
 
-Players choose a username when they register. Supabase claims the username after
-email verification. If someone claims the same name first, the verified player
-chooses another. Existing players can add or edit their handle in **You**.
+Players choose a username when they register. The local Supabase preview signs
+players in immediately and claims the username without sending a confirmation
+email. If someone claims the name first, the player chooses another. Existing
+players can add or edit their handle in **Edit Profile**.
 Former handles are reserved for 30 days. Player search resolves the current
 handle, and game records and connections stay attached to the account ID.
 
@@ -64,11 +65,33 @@ recovery service.
 
 Before enabling the new client on hosted Supabase, apply the username migration
 and deploy the `username-availability` Edge Function. Keep its backing RPC
-restricted to the service role. Verify Confirm email and allowlist the exact
-web and native verification and recovery URLs from the release builds. Rehearse
-an existing account and a new verified account in staging before release.
+restricted to the service role. Review the hosted Confirm email setting before
+launch and allowlist the exact web and native recovery and verification URLs
+used by the release builds. Rehearse existing-account sign-in and new signup
+in staging before release.
 Keep the additive schema, grants, and active username claims in place during a
 client rollback.
+
+## Player profiles
+
+Open **My Profile** from Home. Use **Edit Profile** for your playing identity
+and **Account Settings** for account, payment, and notification controls.
+Authenticated players can find display names and usernames. Full profile
+details are shared with accepted connections by default. The owner can choose
+to share playing details with all signed-in players.
+
+Supabase stores photos in the private `player-avatars` bucket. The
+`player-avatar` Edge Function issues short-lived photo links after checking
+the current profile visibility. The HTTP backend supports text profiles,
+privacy, and connections. Photo controls are available on Supabase.
+
+Apply both profile migrations and deploy the `player-avatar` Edge Function
+before releasing the new app. Configure a trusted recurring call to
+`POST /functions/v1/player-avatar?sweep=1` using the server-only service role
+credential. The sweep retries cleanup of replaced photos, abandoned uploads,
+and deleted-account photos. Keep the private bucket and its access policies
+during a client rollback. Verify photo reads and attempted writes with two
+independent accounts against a disposable Supabase project before rollout.
 
 ## Staging on two phones
 

@@ -79,3 +79,4 @@ else
 fi
 [[ "$(sql -Atc "select count(*) from public.profiles where username = 'task01_race'")" = 1 ]]
 echo "Username registration, authorization, and concurrent claims passed."
+sql -f "$here/player-profiles.sql"

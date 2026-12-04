@@ -39,7 +39,10 @@ export default function RootLayout() {
         <Stack.Screen name="sign-in" options={{ headerShown: false, title: 'Sign in', headerBackTitle: 'Home' }} />
         <Stack.Screen name="username-setup" options={{ title: 'Username' }} />
         <Stack.Screen name="verify-email" options={{ title: 'Verify email' }} />
-        <Stack.Screen name="you" options={{ title: 'You' }} />
+        <Stack.Screen name="profile/index" options={{ title: 'My Profile' }} />
+        <Stack.Screen name="profile/edit" options={{ title: 'Edit Profile' }} />
+        <Stack.Screen name="profile/[playerId]" options={{ title: 'Player profile' }} />
+        <Stack.Screen name="you" options={{ title: 'Account Settings' }} />
         <Stack.Screen name="privacy" options={{ title: 'Privacy' }} />
         <Stack.Screen name="reset-password" options={{ title: 'New password' }} />
         <Stack.Screen name="new-group" options={{ title: 'New group' }} />

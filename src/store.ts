@@ -1,3 +1,4 @@
+import type { PlayerProfileUpdate } from './player-profile';
 import { isDemoProfile } from './demo';
 import { applyGroupAction, emptyLocal, isMember, type GroupCommand, type GroupDefaults } from './groups';
 import { STORAGE_KEY, emptyState } from './logic';
@@ -233,7 +234,11 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     },
     saveUsername,
     verifyEmail(url: string) {
-      return changeSession(() => signInWith(() => client.verifyEmail(url)));
+      return changeSession(async () => {
+        const result = await client.verifyEmail(url);
+        await signInWith(async () => result);
+        return result.playerProfileTarget;
+      });
     },
     resendVerification(email: string) {
       const trimmed = email.trim();
@@ -287,6 +292,25 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     },
     async search(query: string) {
       return withSession((token) => client.search(query, token));
+    },
+    profileScope: key,
+    supportsProfilePhotos: client.profilePhotos,
+    playerProfile(id: string | null = null) {
+      return withSession((token) => client.playerProfile(id, token));
+    },
+    async savePlayerProfile(profile: PlayerProfileUpdate, revision: number) {
+      const saved = await withSession((token) => client.savePlayerProfile(profile, revision, token));
+      if (state.profile?.id === saved.id) {
+        state = { ...state, profile: { ...state.profile, name: saved.name } };
+        emit();
+      }
+      return saved;
+    },
+    playerAvatar(id: string) {
+      return withSession((token) => client.playerAvatar(id, token));
+    },
+    savePlayerAvatar(photo: ArrayBuffer | null, revision: number) {
+      return withSession((token) => client.savePlayerAvatar(photo, revision, token));
     },
     playerDirectory() {
       return withSession(client.playerDirectory);

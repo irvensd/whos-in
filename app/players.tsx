@@ -1,4 +1,4 @@
-import { Redirect, useFocusEffect, useRouter } from 'expo-router';
+import { Link, Redirect, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Avatar, Button, Card, Field, Flash, Hint, Lede, Row, Screen, SectionLabel, textStyles } from '../src/components/ui';
@@ -148,7 +148,9 @@ function PlayerRow({ player, children }: { player: PlayerIdentity; children?: Re
       <View style={styles.player}>
         <Avatar name={player.name} />
         <View style={styles.handle}>
-          <Text style={textStyles.cardTitle}>{player.name}</Text>
+          <Link href={{ pathname: '/profile/[playerId]', params: { playerId: player.id } }} style={textStyles.cardTitle}>
+            {player.name}
+          </Link>
           {player.username ? <Hint>{`@${player.username}`}</Hint> : null}
         </View>
       </View>

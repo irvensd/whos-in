@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { GroupError } from '../src/groups';
 import { claimableUsername, normalizeUsername, usernameClaimHelp, usernameHelp, type PlayerDirectory, type PlayerIdentity } from '../src/people';
+import { canSeePlayingDetails, emptyPlayingDetails, type PlayerProfile, type ProfileRelationship } from '../src/player-profile';
 import type { Account } from './accounts';
 
 export type UsernameHold = { username: string; accountId: string | null; expiresAt: number };
@@ -85,4 +86,28 @@ export function respondToPlayer(actorId: string, requestId: string, accept: bool
 
   if (!accept) return requests.filter(({ id }) => id !== requestId);
   return requests.map((item) => item === request ? { ...item, accepted: true } : item);
+}
+
+export function projectPlayerProfile(viewer: Account, target: Account, requests: PlayerRequest[]): PlayerProfile {
+  const self = viewer.id === target.id;
+  if (!self && (!viewer.username || !target.username)) throw new GroupError('This player profile is unavailable.', 404);
+  const request = requests.find(({ senderId, recipientId }) =>
+    (senderId === viewer.id && recipientId === target.id) || (senderId === target.id && recipientId === viewer.id));
+  const relationship: ProfileRelationship | null = request ? {
+    requestId: request.id, status: request.accepted ? 'connected' : request.senderId === viewer.id ? 'outgoing' : 'incoming',
+  } : null;
+  const visibility = target.playingProfile?.visibility ?? 'connections';
+  const profile: PlayerProfile = { ...identity(target), relationship };
+  if (canSeePlayingDetails(self, visibility, relationship)) {
+    const details = target.playingProfile ?? emptyPlayingDetails;
+    profile.details = {
+      bio: details.bio, city: details.city, region: details.region, countryCode: details.countryCode,
+      skillLevel: details.skillLevel, duprRating: details.duprRating, playingStyle: details.playingStyle,
+      preferredFormat: details.preferredFormat, dominantHand: details.dominantHand, availability: details.availability,
+      avatarVersion: null, memberSince: target.createdAt?.slice(0, 7) ?? null,
+      connectionCount: requests.filter((item) => item.accepted && [item.senderId, item.recipientId].includes(target.id)).length,
+    };
+  }
+  if (self) profile.owner = { revision: target.profileRevision ?? 0, visibility };
+  return profile;
 }

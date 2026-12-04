@@ -16,6 +16,7 @@
   ],
   "exclude": [
     "**/*.test.ts",
-    "server"
+    "server",
+    "supabase/functions/player-avatar/index.ts"
   ]
 }

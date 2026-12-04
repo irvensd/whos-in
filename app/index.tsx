@@ -101,7 +101,7 @@ export default function HomeScreen() {
             />
           }
         >
-          <HomeHeader name={profile.name} onProfile={() => router.push('/you')} />
+          <HomeHeader name={profile.name} onProfile={() => router.push('/profile')} />
           <Flash text={flash} />
           {!profile.username ? <Button label="Choose a username" onPress={() => router.push('/username-setup')} /> : null}
           <Button label="Find players" variant="secondary" style={{ flex: 0 }} onPress={() => router.push('/players')} />

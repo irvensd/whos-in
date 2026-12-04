@@ -40,6 +40,14 @@
       ],
       "expo-secure-store",
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Who’s In to select your profile photo.",
+          "cameraPermission": "Allow Who’s In to take your profile photo.",
+          "microphonePermission": false
+        }
+      ],
+      [
         "expo-notifications",
         {
           "defaultChannel": "game-updates"

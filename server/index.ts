@@ -6,11 +6,12 @@ import { ensureDemoGroups, isDemoProfile } from '../src/demo';
 import { applyGroupAction, createGroup, createGroupCode, creatorId, findByCode, groupFromLegacy, isMember, joinGroup, joinOpenGroup, removeAccountFromGroups, searchGroups, viewGroup, withStandingWeek, GroupError, type GroupCommand } from '../src/groups';
 import { missingInviteGameMessage, previewInviteGroup, readInvite } from '../src/invites';
 import type { AccountSession, AppState, Group, Profile } from '../src/types';
+import { playerProfileId, validatePlayerProfile } from '../src/player-profile';
 import { claimableUsername, usernameClaimHelp } from '../src/people';
 import { migrateGroupPayments } from '../src/payments';
 import { allowedReturnUrl, applyConfirmedCharge, quoteCardPay, stripeCheckout, type CardCheckout } from './checkout';
 import { ensureDemoAccounts, loginAccount, registerAccount, toProfile, updateAccount, type Account } from './accounts';
-import { findPlayer, holdUsername, playerDirectory, requestPlayer, respondToPlayer, saveUsername, usernameAvailable, type PlayerRequest, type UsernameHold } from './people';
+import { findPlayer, holdUsername, playerDirectory, projectPlayerProfile, requestPlayer, respondToPlayer, saveUsername, usernameAvailable, type PlayerRequest, type UsernameHold } from './people';
 import { deliverDuePushJobs, expoPushTransport, isExpoPushToken, queueGameAlerts, type PushJob, type PushTransport } from './push';
 import { findSession, issueSession, type StoredAccountSession } from './sessions';
 import { createWebHandler } from './web';
@@ -325,7 +326,7 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
     const body = await readBody(req);
     const updated = await enqueue(async () => {
       const { account } = requireSession();
-      const next = updateAccount(account, { name: string(body.name), venmo: string(body.venmo), cashapp: string(body.cashapp) });
+      const next = updateAccount(account, { name: body.name === undefined ? undefined : string(body.name), venmo: string(body.venmo), cashapp: string(body.cashapp) });
       const groups = db.groups.map((group) => groupAvailable(group) && isMember(group, actorId)
         ? applyGroupAction(group, { type: 'update-self', actorId, name: next.name, venmo: next.venmo, cashapp: next.cashapp })
         : group,
@@ -334,6 +335,40 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
       return { profile: toProfile(next) };
     });
     send(res, 200, updated);
+    return;
+  }
+
+  if (req.method === 'GET' && parts[0] === 'player-profile' && parts.length === 2) {
+    limitIdentityLookup(`profile:${actor.id}`);
+    const id = parts[1] === 'me' ? actor.id : playerProfileId(parts[1]);
+    const target = peopleAccounts().find((account) => account.id === id);
+    if (!target) throw new GroupError('This player profile is unavailable.', 404);
+    send(res, 200, projectPlayerProfile(actor, target, db.playerRequests));
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/player-profile/me') {
+    const body = await readBody(req);
+    const result = await enqueue(async () => {
+      const { account } = requireSession();
+      const revision = account.profileRevision ?? 0;
+      if (body.revision !== revision) throw new GroupError('Your profile changed on another device. Reload it and try again.', 409);
+      let edit;
+      try {
+        edit = validatePlayerProfile(body.profile);
+      } catch (error) {
+        throw new GroupError(error instanceof Error ? error.message : 'Enter a valid player profile.');
+      }
+      const { name, ...playingProfile } = edit;
+      const updated = { ...account, name, playingProfile, profileRevision: revision + 1 };
+      const groups = name === account.name ? db.groups : db.groups.map((group) =>
+        isMember(group, account.id)
+          ? applyGroupAction(group, { type: 'update-self', actorId: account.id, name, venmo: account.venmo, cashapp: account.cashapp })
+          : group);
+      await save({ groups, accounts: db.accounts.map((item) => item.id === updated.id ? updated : item) });
+      return projectPlayerProfile(updated, updated, db.playerRequests);
+    });
+    send(res, 200, result);
     return;
   }
 

@@ -1,3 +1,4 @@
+import type { PlayerProfile, PlayerProfileUpdate } from './player-profile';
 import type { GroupCommand } from './groups';
 import type { InvitePreview, InviteTarget } from './invites';
 import type { PlayerAction, PlayerDirectory, PlayerIdentity } from './people';
@@ -55,6 +56,11 @@ export type SyncClient = {
   notificationsEnabled(token: string): Promise<boolean>;
   setNotificationToken(pushToken: string | null, token: string): Promise<boolean>;
   saveAccount(profile: ProfileUpdate, token: string): Promise<Profile>;
+  profilePhotos: boolean;
+  playerProfile(id: string | null, token: string): Promise<PlayerProfile>;
+  savePlayerProfile(profile: PlayerProfileUpdate, revision: number, token: string): Promise<PlayerProfile>;
+  playerAvatar(id: string, token: string): Promise<string>;
+  savePlayerAvatar(photo: ArrayBuffer | null, revision: number, token: string): Promise<PlayerProfile>;
   playerDirectory(token: string): Promise<PlayerDirectory>;
   searchPlayer(username: string, token: string): Promise<PlayerIdentity | null>;
   actOnPeople(action: PlayerAction, token: string): Promise<PlayerDirectory>;
@@ -227,6 +233,15 @@ export function httpSync(baseUrl: string): SyncClient {
       });
       return body.profile;
     },
+    profilePhotos: false,
+    playerProfile(id, token) {
+      return request<PlayerProfile>(`/player-profile/${id ? encodeURIComponent(id) : 'me'}`, token);
+    },
+    savePlayerProfile(profile, revision, token) {
+      return request<PlayerProfile>('/player-profile/me', token, { method: 'POST', body: JSON.stringify({ profile, revision }) });
+    },
+    async playerAvatar() { throw new SyncError('Photos are unavailable on this server.', 404); },
+    async savePlayerAvatar() { throw new SyncError('Photos are unavailable on this server.', 404); },
     playerDirectory(token) {
       return request<PlayerDirectory>('/people', token);
     },

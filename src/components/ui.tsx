@@ -203,6 +203,7 @@ export function Field({
   onChangeText,
   onSubmitEditing,
   inputRef,
+  multiline,
   returnKeyType,
   submitBehavior,
   placeholder,
@@ -218,6 +219,7 @@ export function Field({
   onChangeText: (value: string) => void;
   onSubmitEditing?: () => void;
   inputRef?: Ref<ComponentRef<typeof TextInput>>;
+  multiline?: boolean;
   returnKeyType?: 'next' | 'done';
   submitBehavior?: 'submit' | 'blurAndSubmit';
   placeholder?: string;
@@ -240,6 +242,7 @@ export function Field({
           onChangeText={onChangeText}
           onSubmitEditing={onSubmitEditing}
           ref={inputRef}
+          multiline={multiline}
           returnKeyType={returnKeyType}
           submitBehavior={submitBehavior}
           placeholder={placeholder}
@@ -248,7 +251,7 @@ export function Field({
           secureTextEntry={secureTextEntry}
           autoCapitalize={autoCapitalize}
           autoCorrect={autoCapitalize === 'none' ? false : undefined}
-          style={[styles.input, prefix && styles.prefixedInput, endControl ? styles.controlledInput : undefined, error && styles.inputError]}
+          style={[styles.input, multiline && styles.multilineInput, prefix && styles.prefixedInput, endControl ? styles.controlledInput : undefined, error && styles.inputError]}
         />
         {endControl ? <View style={styles.fieldEndControl}>{endControl}</View> : null}
       </View>
@@ -586,6 +589,7 @@ const styles = StyleSheet.create({
   },
   fieldControls: { position: 'relative', justifyContent: 'center' },
   prefix: { position: 'absolute', left: 14, zIndex: 1, color: colors.muted, fontSize: 16 },
+  multilineInput: { minHeight: 84, textAlignVertical: 'top' },
   prefixedInput: { paddingLeft: 34 },
   controlledInput: { paddingRight: 58 },
   fieldEndControl: { position: 'absolute', right: 4 },
