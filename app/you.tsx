@@ -1,7 +1,8 @@
-import { Link, Redirect, useRouter } from 'expo-router';
+import { Link, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text } from 'react-native';
 import { GameNotificationSettings } from '../src/components/GameNotificationSettings';
+import { ReturnHome } from '../src/components/ReturnHome';
 import { SignOutButton } from '../src/components/SignOutButton';
 import { Button, Confirm, Field, Flash, Lede, Screen, textStyles } from '../src/components/ui';
 import { useApp } from '../src/context';
@@ -30,7 +31,7 @@ export default function YouScreen() {
     );
   }
 
-  if (!profile) return <Redirect href="/" />;
+  if (!profile) return <ReturnHome />;
 
   return (
     <Screen>
@@ -89,7 +90,7 @@ export default function YouScreen() {
             setDeleting(true);
             try {
               await store.deleteAccount();
-              router.replace('/');
+              router.dismissTo('/');
             } catch (error) {
               setDeleting(false);
               setFlash(error instanceof Error ? error.message : 'Could not delete the account.');

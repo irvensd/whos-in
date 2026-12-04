@@ -47,7 +47,7 @@ export default function ResetPasswordScreen() {
     try {
       await store.changePassword(password);
       setFlash('Password saved.', { nextScreen: true });
-      router.replace('/');
+      router.dismissTo('/');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not save that password.');
       setSaving(false);

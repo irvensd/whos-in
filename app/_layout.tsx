@@ -32,6 +32,7 @@ export default function RootLayout() {
           headerTitleStyle: { fontWeight: '600', fontSize: 17 },
           headerShadowVisible: false,
           headerBackButtonDisplayMode: 'minimal',
+          headerBackButtonMenuEnabled: false,
           contentStyle: { backgroundColor: colors.canvas },
         }}
       >

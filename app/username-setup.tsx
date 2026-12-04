@@ -27,7 +27,7 @@ function ResumeAccount() {
     store.pendingSignupInvite().then((target) => {
       if (!active) return;
       if (target) router.replace({ pathname: '/invite', params: target });
-      else router.replace(next === 'players' ? '/players' : '/');
+      else router.dismissTo(next === 'players' ? '/players' : '/');
     }).catch(() => {
       if (active) setProblem('Could not check for your pending invitation.');
     });
@@ -45,7 +45,7 @@ function ResumeAccount() {
         ) : <ActivityIndicator accessibilityLabel="Opening your account" color={colors.court} />}
         {!username || problem ? (
           <>
-            {state.groups.length > 0 || username ? <Button label="Go to my games" variant="secondary" onPress={() => router.replace({ pathname: '/', params: { existing: '1' } })} /> : null}
+            {state.groups.length > 0 || username ? <Button label="Go to my games" variant="secondary" onPress={() => router.dismissTo({ pathname: '/', params: { existing: '1' } })} /> : null}
             <Button label="Account settings" variant="ghost" onPress={() => router.push('/you')} />
           </>
         ) : null}

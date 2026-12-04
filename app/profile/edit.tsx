@@ -208,7 +208,7 @@ function ProfileEditor({ initial, reload }: { initial: PlayerProfile; reload: ()
         if (preview) setNotice(returnMessage);
         else {
           setFlash(returnMessage, { nextScreen: true });
-          router.replace('/profile');
+          router.dismissTo('/profile');
         }
       })} />
       <UsernameSettings />
