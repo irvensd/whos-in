@@ -11,7 +11,7 @@ import { DemoAccountSwitcher, SignInForm } from '../src/components/SignInForm';
 import { Button, Card, Flash, Hero, Hint, Row, Screen, SectionLabel, textStyles } from '../src/components/ui';
 import { useApp } from '../src/context';
 import { demoPeople } from '../src/demo';
-import { canRunWeek, isCreator } from '../src/groups';
+import { canRunWeek, canViewHostCalendar, isCreator } from '../src/groups';
 import { askMaybesText, courtPayLinks, courtPayText, formatSessionWhen, formatWeekday, nightBeforeSummary, owesSummary, playerOweLine, replyForTap, sessionStats } from '../src/logic';
 import { canMoveIndoors, canMoveOutdoors, gameSchedule, gamesForPlayer, gameVenue, type ScheduledGame } from '../src/schedule';
 import { openLink, shareText } from '../src/share';
@@ -56,6 +56,7 @@ export default function HomeScreen() {
     return !reply || reply === 'maybe';
   });
   const schedulingGroups = state.groups.filter((group) => canRunWeek(group, profile.id));
+  const showCalendar = state.groups.some((group) => canViewHostCalendar(group, profile.id));
 
   function openSchedule(groupId: string) {
     setChoosingGroup(false);
@@ -96,7 +97,11 @@ export default function HomeScreen() {
             />
           }
         >
-          <HomeHeader name={profile.name} onProfile={() => router.push('/you')} />
+          <HomeHeader
+            name={profile.name}
+            onProfile={() => router.push('/you')}
+            onCalendar={showCalendar ? () => router.push('/calendar') : undefined}
+          />
           <Flash text={flash} />
           {!online ? <Hint>Other phones can't see changes until Who's In is reachable.</Hint> : null}
           {state.groups.length === 0 ? (

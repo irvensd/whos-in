@@ -13,7 +13,11 @@ function greeting(now = new Date()): string {
   return 'Good evening';
 }
 
-export function HomeHeader({ name, onProfile }: { name: string; onProfile: () => void }) {
+export function HomeHeader({ name, onProfile, onCalendar }: {
+  name: string;
+  onProfile: () => void;
+  onCalendar?: () => void;
+}) {
   const fullName = name.trim();
   const letter = fullName.charAt(0).toUpperCase() || '?';
   return (
@@ -22,6 +26,17 @@ export function HomeHeader({ name, onProfile }: { name: string; onProfile: () =>
         <Text style={styles.greeting}>{greeting()}</Text>
         <Text style={styles.headerName} numberOfLines={1}>{fullName}</Text>
       </View>
+      {onCalendar ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Calendar"
+          onPress={onCalendar}
+          style={({ pressed }) => [styles.calendar, pressed && styles.pressed]}
+        >
+          <Ionicons name="calendar-outline" size={19} color={colors.court} />
+          <Text style={styles.calendarLabel}>Calendar</Text>
+        </Pressable>
+      ) : null}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Your profile"
@@ -117,6 +132,18 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingTop: 4 },
   greeting: { ...textStyles.strong, fontSize: 14, color: colors.faint, fontWeight: '500' },
   headerName: { ...textStyles.strong, fontSize: 30, fontWeight: '700', letterSpacing: -0.9, marginTop: 2 },
+  calendar: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.line,
+    backgroundColor: colors.card,
+  },
+  calendarLabel: { ...textStyles.strong, fontSize: 14 },
   avatar: {
     width: 44,
     height: 44,

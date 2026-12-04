@@ -6,7 +6,7 @@ import { GameCard } from '../../../src/components/GameCard';
 import { GroupLoadNotice, GroupLoadScreen } from '../../../src/components/GroupLoadNotice';
 import { Avatar, Button, Confirm, Field, Flash, Hint, Lede, Row, Screen, SectionLabel, textStyles } from '../../../src/components/ui';
 import { useApp } from '../../../src/context';
-import { canRunWeek, creatorId, groupShareText, isCreator, isMember, isOrganizer, weekDelegate } from '../../../src/groups';
+import { canRunWeek, canViewHostCalendar, creatorId, groupShareText, isCreator, isMember, isOrganizer, weekDelegate } from '../../../src/groups';
 import { gameSchedule } from '../../../src/schedule';
 import { shareText } from '../../../src/share';
 import { colors } from '../../../src/theme';
@@ -53,9 +53,12 @@ export default function GroupScreen() {
       <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 8, paddingBottom: 40, gap: 14 }}>
         <Flash text={flash} />
         {group.venue ? <Hint>{`Home court · ${group.venue}`}</Hint> : null}
-        <Row>
-          {runner ? <Button label="Schedule game" onPress={() => router.push({ pathname: '/group/[id]/new', params: { id: group.id } })} /> : null}
-          <Button label="History" variant="secondary" onPress={() => router.push({ pathname: '/history', params: { groupId: group.id } })} />
+        <Row style={styles.actions}>
+          {runner ? <Button label="Schedule game" style={styles.action} onPress={() => router.push({ pathname: '/group/[id]/new', params: { id: group.id } })} /> : null}
+          {canViewHostCalendar(group, profile.id) ? (
+            <Button label="Calendar" variant="secondary" style={styles.action} onPress={() => router.push({ pathname: '/calendar', params: { groupId: group.id } })} />
+          ) : null}
+          <Button label="History" variant="secondary" style={styles.action} onPress={() => router.push({ pathname: '/history', params: { groupId: group.id } })} />
         </Row>
         {member && group.visibility === 'private' ? (
           <View style={styles.codeCard}>
@@ -218,6 +221,8 @@ function PeopleList({
 }
 
 const styles = StyleSheet.create({
+  actions: { flexWrap: 'wrap' },
+  action: { flexBasis: 'auto' },
   codeCard: {
     flexDirection: 'row',
     alignItems: 'center',

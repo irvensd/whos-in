@@ -40,6 +40,7 @@ export default function RootLayout() {
         <Stack.Screen name="privacy" options={{ title: 'Privacy' }} />
         <Stack.Screen name="reset-password" options={{ title: 'New password' }} />
         <Stack.Screen name="new-group" options={{ title: 'New group' }} />
+        <Stack.Screen name="calendar" options={{ title: 'Host calendar' }} />
         <Stack.Screen name="history" options={{ title: 'History' }} />
         <Stack.Screen name="search" options={{ title: 'Search groups' }} />
         <Stack.Screen name="invite" options={{ title: 'Invite' }} />

@@ -103,6 +103,10 @@ export function canRunWeek(group: Group, memberId: string, now = new Date()): bo
   return isCreator(group, memberId);
 }
 
+export function canViewHostCalendar(group: Group, memberId: string, now = new Date()): boolean {
+  return isCreator(group, memberId) || canRunWeek(group, memberId, now);
+}
+
 export function isMember(group: Group, memberId: string): boolean {
   return group.members.some((member) => member.id === memberId && !member.guest);
 }
