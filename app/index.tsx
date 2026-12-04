@@ -5,9 +5,10 @@ import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, T
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GameCard } from '../src/components/GameCard';
 import { HomeHeader, QuickActions, Welcome } from '../src/components/HomeStart';
+import { Landing } from '../src/components/Landing';
 import { RsvpButtons } from '../src/components/RsvpButtons';
 import { CourtPayLinks } from '../src/components/CourtPay';
-import { DemoAccountSwitcher, SignInForm } from '../src/components/SignInForm';
+import { DemoAccountSwitcher } from '../src/components/SignInForm';
 import { Button, Card, Flash, Hero, Hint, Row, Screen, SectionLabel, textStyles } from '../src/components/ui';
 import { useApp } from '../src/context';
 import { demoPeople } from '../src/demo';
@@ -36,11 +37,12 @@ export default function HomeScreen() {
   const profile = state.profile;
   if (!profile) {
     return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: colors.canvas }} edges={['top']}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.canvas }} edges={['top', 'bottom']}>
         <Screen>
-          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 28, gap: 18 }}>
-            <SignInForm />
-          </ScrollView>
+          <Landing
+            onCreate={() => router.push({ pathname: '/sign-in', params: { mode: 'up' } })}
+            onSignIn={() => router.push('/sign-in')}
+          />
         </Screen>
       </SafeAreaView>
     );

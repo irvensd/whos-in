@@ -36,6 +36,7 @@ export default function RootLayout() {
         }}
       >
         <Stack.Screen name="index" options={{ headerShown: false, title: 'Home', headerBackTitle: 'Home' }} />
+        <Stack.Screen name="sign-in" options={{ headerShown: false, title: 'Sign in', headerBackTitle: 'Home' }} />
         <Stack.Screen name="you" options={{ title: 'You' }} />
         <Stack.Screen name="privacy" options={{ title: 'Privacy' }} />
         <Stack.Screen name="reset-password" options={{ title: 'New password' }} />

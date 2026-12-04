@@ -31,13 +31,15 @@ function useSignIn() {
 export function SignInForm({
   title = "Who's in.",
   description = 'Sign in and this account is yours on the next phone.',
+  initialMode = 'in',
 }: {
   title?: string;
   description?: string;
+  initialMode?: 'in' | 'up';
 }) {
-  const { store, demoMode, flash, setFlash } = useApp();
-  const { authenticate, signingIn, signInAsDemo } = useSignIn();
-  const [mode, setMode] = useState<'in' | 'up' | 'reset'>('in');
+  const { store, flash, setFlash } = useApp();
+  const { authenticate, signingIn } = useSignIn();
+  const [mode, setMode] = useState<'in' | 'up' | 'reset'>(initialMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -90,16 +92,23 @@ export function SignInForm({
         </Pressable>
       </Link>
       <Flash text={flash} />
-      {demoMode ? (
-        <View style={{ gap: 10 }}>
-          <SectionLabel>Demo people</SectionLabel>
-          <Hint>{`Tap a name, or sign in as ${demoEmail('Maya')} with password ${DEMO_PASSWORD}.`}</Hint>
-          {demoPeople.map(({ profile }) => (
-            <Button key={profile.id} label={profile.name} variant="secondary" disabled={signingIn} onPress={() => signInAsDemo(profile)} />
-          ))}
-        </View>
-      ) : null}
+      <DemoSignInButtons />
     </>
+  );
+}
+
+export function DemoSignInButtons() {
+  const { demoMode } = useApp();
+  const { signingIn, signInAsDemo } = useSignIn();
+  if (!demoMode) return null;
+  return (
+    <View style={{ gap: 10 }}>
+      <SectionLabel>Demo people</SectionLabel>
+      <Hint>{`Tap a name, or sign in as ${demoEmail('Maya')} with password ${DEMO_PASSWORD}.`}</Hint>
+      {demoPeople.map(({ profile }) => (
+        <Button key={profile.id} label={profile.name} variant="secondary" disabled={signingIn} onPress={() => signInAsDemo(profile)} />
+      ))}
+    </View>
   );
 }
 
