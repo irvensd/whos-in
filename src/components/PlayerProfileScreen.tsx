@@ -10,7 +10,7 @@ import { avatarInitials, playerProfileLink, profileSuggestions, type PlayerProfi
 import { copyText, shareText } from '../share';
 import { colors } from '../theme';
 import { SignOutButton } from './SignOutButton';
-import { Button, Card, Flash, Hint, Lede, Row, Screen, SectionLabel, textStyles, Title } from './ui';
+import { Button, Card, Confirm, Flash, Hint, Lede, Row, Screen, SectionLabel, textStyles, Title } from './ui';
 
 export function ProfileScroll({ children }: { children: React.ReactNode }) {
   return (
@@ -42,12 +42,15 @@ export function usePlayerProfile(target: string | null) {
         if (active && request === generation) setState({ profile: null, error: error instanceof Error ? error.message : 'Could not open this player profile.' });
       });
     };
+    const clearAndRefresh = () => { setState(null); refresh(); };
+    const unsubscribe = store.subscribeToSafety(clearAndRefresh);
     refreshRef.current = refresh;
     refresh();
-    const foreground = AppState.addEventListener('change', (state) => { if (state === 'active') refresh(); });
+    const foreground = AppState.addEventListener('change', (state) => { if (state === 'active') clearAndRefresh(); });
     const interval = target ? setInterval(refresh, 30000) : undefined;
     return () => {
       active = false;
+      unsubscribe();
       refreshRef.current = null;
       foreground.remove();
       clearInterval(interval);
@@ -71,7 +74,11 @@ export function ProfileLoadNotice({ error, retry }: { error?: string; retry?: ()
   );
 }
 
-export function PlayerAvatar({ profile, preview }: { profile: PlayerProfile; preview?: string }) {
+export function PlayerAvatar({ profile, preview, size = 92 }: {
+  profile: Pick<PlayerProfile, 'id' | 'name'> & { details?: { avatarVersion: string | null } };
+  preview?: string;
+  size?: number;
+}) {
   const { store } = useApp();
   const version = profile.details?.avatarVersion;
   const [image, setImage] = useState<{ version: string; uri: string }>();
@@ -86,10 +93,10 @@ export function PlayerAvatar({ profile, preview }: { profile: PlayerProfile; pre
   }, [preview, profile.id, store, version]);
   const uri = preview || (version && image?.version === version ? image.uri : '');
   return (
-    <View style={styles.avatar}>
+    <View style={[styles.avatar, { width: size, height: size, borderRadius: size / 2 }]}>
       {uri && uri !== failedUri ? (
         <Image accessibilityLabel={`Photo of ${profile.name}`} style={styles.avatarImage} source={{ uri }} onError={() => setFailedUri(uri)} />
-      ) : <Text style={styles.initials}>{avatarInitials(profile.name)}</Text>}
+      ) : <Text style={[styles.initials, { fontSize: Math.round(size / 3) }]}>{avatarInitials(profile.name)}</Text>}
     </View>
   );
 }
@@ -106,6 +113,7 @@ export function PlayerProfileScreen({ target }: { target: string | null }) {
   const { state, retry } = usePlayerProfile(target);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [showActions, setShowActions] = useState(false);
   if (!state?.profile) return <ProfileLoadNotice error={state?.error} retry={retry} />;
   const profile = state.profile;
   const details = profile.details;
@@ -117,9 +125,22 @@ export function PlayerProfileScreen({ target }: { target: string | null }) {
     setMessage('');
     try {
       await store.actOnPeople(action);
-      retry();
+      setShowActions(false);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not update this request.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function blockPlayer() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await store.setPlayerBlock(profile.id, true);
+      router.replace('/profile/blocked');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not block this player.');
     } finally {
       setBusy(false);
     }
@@ -149,9 +170,30 @@ export function PlayerProfileScreen({ target }: { target: string | null }) {
               <Button label="Connections" variant="secondary" onPress={() => router.push('/players')} />
               <Button label="Account Settings" variant="secondary" onPress={() => router.push('/you')} />
             </Row>
+            <Button label="Privacy & Safety" variant="secondary" onPress={() => router.push('/profile/safety')} />
             <SignOutButton />
           </>
-        ) : <ConnectionActions profile={profile} busy={busy} onAction={changeConnection} />}
+        ) : (
+          <>
+            <ConnectionActions profile={profile} busy={busy} onAction={changeConnection} />
+            <Button label={showActions ? 'Close player actions' : 'Player actions'} variant="secondary" onPress={() => setShowActions(!showActions)} />
+            {showActions ? (
+              <View style={{ gap: 12 }}>
+                {profile.relationship?.status === 'connected' ? (
+                  <Confirm label="Remove connection" prompt={`Remove your connection with ${profile.name}?`}
+                    confirmLabel="Remove" cancelLabel="Keep connection"
+                    onConfirm={() => {
+                      if (profile.relationship) void changeConnection({ type: 'remove', requestId: profile.relationship.requestId });
+                    }} subtle />
+                ) : null}
+                {store.supportsPlayerReports ? <Button label="Report player" variant="secondary"
+                  onPress={() => router.push({ pathname: '/profile/report', params: { playerId: profile.id } })} /> : null}
+                <Confirm label="Block player" prompt="This removes your connection and stops direct interactions. You can still share a group or game."
+                  confirmLabel="Block" cancelLabel="Cancel" onConfirm={() => { void blockPlayer(); }} />
+              </View>
+            ) : null}
+          </>
+        )}
         <Flash text={message || flash} />
       </Card>
       {details ? <PlayingProfile details={details} /> : <Hint>Playing details are shared with connections.</Hint>}
@@ -165,7 +207,8 @@ function ConnectionActions({ profile, busy, onAction }: {
 }) {
   const relationship = profile.relationship;
   if (!relationship) return <Button label="Connect" disabled={busy} onPress={() => onAction({ type: 'request', playerId: profile.id })} />;
-  if (relationship.status === 'outgoing') return <Hint>Request sent</Hint>;
+  if (relationship.status === 'outgoing') return <Button label="Cancel request" variant="secondary" disabled={busy}
+    onPress={() => onAction({ type: 'cancel', requestId: relationship.requestId })} />;
   if (relationship.status === 'connected') return <Hint>Connected</Hint>;
   return (
     <Row>

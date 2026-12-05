@@ -94,7 +94,7 @@ function OpenInvite({ target }: { target: InviteTarget }) {
     let active = true;
     async function open() {
       const { code, groupId, sessionId } = target;
-      const group = code === undefined ? await store.joinOpen(groupId) : await store.join(code, sessionId);
+      const group = code === undefined ? await store.joinOpen(groupId, sessionId) : await store.join(code, sessionId);
       if (!active) return;
       void store.clearSignupInvite(target).catch(() => undefined);
       if (sessionId) {

@@ -1,4 +1,4 @@
-import { claimableUsername, normalizeUsername } from './people';
+import { claimableUsername, invitationAllowed, normalizeUsername, validReport } from './people';
 import { checkUsernameAfterDelay } from './username-availability';
 import { verificationCredentials } from './verification';
 
@@ -48,4 +48,17 @@ it('distinguishes verification credentials from recovery and expired redirects',
   expect(verificationCredentials('https://example.test/verify-email?code=c')).toEqual({ code: 'c' });
   expect(verificationCredentials('whosin://verify-email#type=recovery&access_token=a&refresh_token=b')).toBeNull();
   expect(verificationCredentials('whosin://verify-email?error_code=otp_expired&code=c')).toBeNull();
+});
+it('applies invitation preferences and blocks in either direction', () => {
+  expect(invitationAllowed('players', false, false)).toBe(true);
+  expect(invitationAllowed('connections', false, false)).toBe(false);
+  expect(invitationAllowed('connections', true, false)).toBe(true);
+  expect(invitationAllowed('players', true, true)).toBe(false);
+  expect(invitationAllowed('nobody', true, false)).toBe(false);
+});
+
+it('validates report reasons and counts Unicode characters', () => {
+  expect(validReport('spam', '🏓'.repeat(1000))).toBe(true);
+  expect(validReport('spam', '🏓'.repeat(1001))).toBe(false);
+  expect(validReport('toString', '')).toBe(false);
 });

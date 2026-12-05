@@ -1,5 +1,5 @@
 import { FunctionsHttpError } from '@supabase/supabase-js';
-import { playerProfileId, type PlayerProfile } from './player-profile';
+import { displayNameHelp, normalizeDisplayName, playerProfileId, type PlayerProfile } from './player-profile';
 import * as Linking from 'expo-linking';
 import {
   applyGroupAction,
@@ -7,8 +7,6 @@ import {
   createGroupCode,
   groupFromLegacy,
   isMember,
-  joinGroup,
-  joinOpenGroup,
   leaveGroup,
   searchGroups,
   viewGroup,
@@ -17,7 +15,8 @@ import {
 } from './groups';
 import { normalizeHandle } from './logic';
 import { presentInvitePreview, readInvite, type InviteParams } from './invites';
-import { claimableUsername, usernameClaimHelp, type PlayerDirectory, type PlayerIdentity } from './people';
+import { claimableUsername, usernameClaimHelp, type PlayerDirectory, type PlayerIdentity, type PlayerReport, type PlayerSafety } from './people';
+import type { DiscoveryPage } from './player-discovery';
 import { recoveryCredentials } from './recovery';
 import { verificationCredentials } from './verification';
 import { SyncError, type SyncClient } from './sync-client';
@@ -113,18 +112,6 @@ async function commit(group: Group, expected: string | null, attempt = 0): Promi
     fail(error);
   }
   return remember(data as StoredGroup);
-}
-
-async function saveAfter(load: () => Promise<{ row: StoredGroup; next: Group }>): Promise<Group> {
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const { row, next } = await load();
-    try {
-      return await commit(next, row.updated_at);
-    } catch (error) {
-      if (!(error instanceof SyncError) || error.status !== 409 || attempt === 1) throw error;
-    }
-  }
-  throw new SyncError('Someone else updated this group. Try again.', 409);
 }
 
 async function ensureStandingWeek(row: StoredGroup): Promise<Group> {
@@ -224,27 +211,10 @@ export function supabaseSync(): SyncClient {
       return existing ? existing.body : commit(imported, null);
     },
     async join(code, _token, sessionId) {
-      const person = await profile();
-      return saveAfter(async () => {
-        const { data, error } = await supabase.rpc('group_by_code', { invite_code: code });
-        if (error) fail(error);
-        const row = data as StoredGroup;
-        remember(row);
-        if (sessionId !== undefined && !row.body.sessions.some((session) => session.id === sessionId)) {
-          throw new SyncError('That game is not in this group.', 404);
-        }
-        return { row, next: joinGroup(row.body, person, { claimGuestByName: false }) };
-      });
+      return remember(await peopleRpc<StoredGroup>('join_group', { invite_code: code, game_id: sessionId }));
     },
-    async joinOpen(groupId) {
-      const person = await profile();
-      return saveAfter(async () => {
-        const { data, error } = await supabase.rpc('group_for_join', { target_id: groupId });
-        if (error) fail(error);
-        const row = data as StoredGroup;
-        remember(row);
-        return { row, next: joinOpenGroup(row.body, person, { claimGuestByName: false }) };
-      });
+    async joinOpen(groupId, _token, sessionId) {
+      return remember(await peopleRpc<StoredGroup>('join_group', { target_id: groupId, game_id: sessionId }));
     },
     async leave(groupId) {
       const person = await profile();
@@ -281,6 +251,8 @@ export function supabaseSync(): SyncClient {
       return data.available;
     },
     async signUp(input) {
+      const name = normalizeDisplayName(input.name);
+      if (!name) throw new SyncError(displayNameHelp, 400);
       const username = claimableUsername(input.username);
       if (!username) throw new SyncError(usernameClaimHelp, 400);
       const continuation = input.invite
@@ -291,7 +263,7 @@ export function supabaseSync(): SyncClient {
         password: input.password,
         options: {
           emailRedirectTo: Linking.createURL('verify-email'),
-          data: { name: input.name.trim(), requested_username: username, signup_continuation: continuation, player_profile_target: playerProfileId(input.playerProfileTarget) ?? undefined },
+          data: { name, requested_username: username, signup_continuation: continuation, player_profile_target: playerProfileId(input.playerProfileTarget) ?? undefined },
         },
       });
       if (error?.code === 'user_already_exists' || error?.code === 'email_exists') {
@@ -340,7 +312,8 @@ export function supabaseSync(): SyncClient {
       return sessionFrom(data, await activatedProfile());
     },
     async signOut() {
-      const { error } = await supabase.auth.signOut();
+      // Local scope clears the SDK's stored session before attempting network revocation.
+      const { error } = await supabase.auth.signOut({ scope: 'local' });
       if (error && !offline(error)) fail(error);
     },
     async restoreSession() {
@@ -367,24 +340,14 @@ export function supabaseSync(): SyncClient {
     },
     async useRecoveryLink(url) {
       const credentials = recoveryCredentials(url);
-      if (credentials && 'tokenHash' in credentials) {
-        const { error } = await supabase.auth.verifyOtp({ token_hash: credentials.tokenHash, type: 'recovery' });
-        if (error) fail(error);
-        return true;
-      }
-      if (credentials && 'accessToken' in credentials) {
-        const { error } = await supabase.auth.setSession({
+      if (!credentials) return false;
+      const { data, error } = 'tokenHash' in credentials
+        ? await supabase.auth.verifyOtp({ token_hash: credentials.tokenHash, type: 'recovery' })
+        : await supabase.auth.setSession({
           access_token: credentials.accessToken,
           refresh_token: credentials.refreshToken,
         });
-        if (error) fail(error);
-        return true;
-      }
-      const { data, error } = await supabase.auth.getSession();
-      if (error) {
-        if (offline(error)) fail(error);
-        return false;
-      }
+      if (error) fail(error);
       return Boolean(data.session);
     },
     async changePassword(password) {
@@ -422,8 +385,8 @@ export function supabaseSync(): SyncClient {
     },
     async saveAccount(update: ProfileUpdate) {
       const person = await profile();
-      const name = update.name?.trim();
-      if (update.name !== undefined && !name) throw new SyncError('Add your name first.');
+      const name = update.name === undefined ? undefined : normalizeDisplayName(update.name);
+      if (name === null) throw new SyncError(displayNameHelp, 400);
       const { data, error } = await supabase.from('profiles').update({
         ...(name ? { name } : {}),
         venmo: normalizeHandle(update.venmo),
@@ -468,6 +431,12 @@ export function supabaseSync(): SyncClient {
     searchPlayer(username) {
       return peopleRpc<PlayerIdentity | null>('search_player', { username_query: username });
     },
+    discoverPlayers({ query, filters = {}, page = 0, suggestions = false }) {
+      return peopleRpc<DiscoveryPage>('discover_players', { query_text: query, filters, page, suggestions });
+    },
+    setPlayerFavorite(playerId, favorite) {
+      return peopleRpc<PlayerDirectory>('set_player_favorite', { target_player: playerId, favorite });
+    },
     actOnPeople(action) {
       switch (action.type) {
         case 'username':
@@ -479,7 +448,37 @@ export function supabaseSync(): SyncClient {
             target_request: action.requestId,
             accept_request: action.accept,
           });
+        case 'cancel':
+        case 'remove':
+          return peopleRpc<PlayerDirectory>('end_player_connection', { target_request: action.requestId, remove_accepted: action.type === 'remove' });
       }
+    },
+    playerSafety() {
+      return peopleRpc<PlayerSafety>('player_safety');
+    },
+    groupRestrictions(groupId) {
+      return peopleRpc<PlayerIdentity[]>('group_restrictions', { target_group: groupId });
+    },
+    async moderateGroup(groupId, playerId, action) {
+      const result = await peopleRpc<{ group: StoredGroup; restricted: PlayerIdentity[] }>('moderate_group_member', {
+        target_group: groupId, target_player: playerId, operation: action,
+      });
+      return { group: remember(result.group), restricted: result.restricted };
+    },
+    savePlayerSafety(preferences) {
+      return peopleRpc<PlayerSafety>('save_player_safety', {
+        visibility: preferences.visibility, allow_requests: preferences.allowRequests,
+        group_invites: preferences.groupInvites, game_invites: preferences.gameInvites,
+      });
+    },
+    setPlayerBlock(playerId, blocked) {
+      return peopleRpc<PlayerSafety>('set_player_block', { target_player: playerId, blocked });
+    },
+    playerReports: {
+      list() { return peopleRpc<PlayerReport[]>('my_player_reports'); },
+      async submit(playerId, reason, details) {
+        await peopleRpc<string>('submit_player_report', { target_player: playerId, reason_code: reason, description: details });
+      },
     },
     async demoAvailable() {
       return false;

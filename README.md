@@ -85,13 +85,140 @@ Supabase stores photos in the private `player-avatars` bucket. The
 the current profile visibility. The HTTP backend supports text profiles,
 privacy, and connections. Photo controls are available on Supabase.
 
-Apply both profile migrations and deploy the `player-avatar` Edge Function
-before releasing the new app. Configure a trusted recurring call to
-`POST /functions/v1/player-avatar?sweep=1` using the server-only service role
-credential. The sweep retries cleanup of replaced photos, abandoned uploads,
-and deleted-account photos. Keep the private bucket and its access policies
-during a client rollback. Verify photo reads and attempted writes with two
-independent accounts against a disposable Supabase project before rollout.
+Apply the profile, avatar, and display name migrations and deploy the
+`player-avatar` Edge Function with the gateway JWT verification disabled as
+specified in `supabase/config.toml`. The function verifies user sessions and
+authorizes cleanup requests itself. Set a dedicated
+random token of at least 32 characters in the Edge Function secret
+`AVATAR_CLEANUP_TOKEN`. In the same project’s Vault, save that token as
+`whosin_avatar_cleanup_token` and the full
+`https://<project-ref>.supabase.co/functions/v1/player-avatar?sweep=1` URL as
+`whosin_avatar_cleanup_url`.
+
+Run [the avatar cleanup schedule](supabase/ops/schedule-avatar-cleanup.sql) as
+the database owner. It creates or updates the `whosin-avatar-cleanup` job, which
+retries cleanup of replaced photos, abandoned uploads, and deleted-account
+photos every 15 minutes. Verify a successful run in `cron.job_run_details` and
+confirm that the HTTP request succeeded and drained an eligible test upload.
+Disable the job with `select cron.unschedule('whosin-avatar-cleanup');` if needed.
+Keep the private bucket and its access policies during a client rollback.
+
+## Supabase group invites
+
+Stage the updated client alongside the transactional group join migration. Before
+membership, an invite shows the aggregate preview. Joining adds the signed-in
+player on the server before returning member details. After the migration, older
+clients can still open groups they belong to. Players need the updated client to
+join a new group. Keep the member-only reads in place during a rollback.
+
+## Player safety and moderation
+
+Open **My Profile → Privacy & Safety** for profile visibility, requests,
+invitation preferences, blocked players, and reports. Reporting and photos
+require Supabase. Direct person-to-person invitations have no sender or
+delivery flow yet. Their eligibility rule lives in
+`whosin_private.can_invite_player`. The future sender must lock the pair,
+authorize the group or game, and check eligibility in its insert transaction.
+
+A personal block and a group restriction have separate effects. Blocking
+ends the personal relationship while common groups can keep showing the
+identities and attendance needed to run games. Group creators can remove a
+member, restrict rejoining, and lift a restriction. To prevent same-link
+re-entry, restrict rejoining before removing the member. Removal releases
+clearly future, unsettled spots. Past, canceled, potentially same-day, and
+financially committed spots remain for the organizer to reconcile, together
+with their payments. Historic attendance for former members uses a generic
+label. Previously delivered alerts and issued photo links can remain visible
+until the recipient clears them or the link expires. Shared-game alerts on
+the HTTP server continue under their existing membership checks.
+
+On Supabase, the current search budget is 60 exact searches per minute.
+New connection requests are limited to 20 per day and reports to five per
+day. Set the daily limits in the private `safety_limits` table as the
+database owner. Exact report retries reuse the existing report for one day.
+The HTTP server keeps its existing search limiter and the 20-per-day
+connection budget in its server-side data. Legacy data defaults to enabling
+connection requests and connections-only invitations. Profile visibility
+keeps its current value.
+
+### Reviewing a report
+
+Use a trusted database owner session in the intended Supabase project. Keep
+access to the private schema restricted and use named reviewer accounts
+where available. Reports do not send a message to the reported player and
+do not automatically suspend anyone. Establish who checks the queue and
+when before advertising a monitoring policy.
+
+1. In SQL Editor, review the queue by report ID, timestamp, and status.
+   Read the evidence only when it is needed for that report.
+
+   ```sql
+   select id, reported_id, reason, status, created_at
+   from whosin_private.player_reports
+   where status in ('submitted', 'under_review')
+   order by created_at;
+   ```
+
+2. When taking a report for review, call the audited status function as the
+   database owner with the report's ID and a short internal note. Use
+   `under_review`, `resolved`, or `dismissed`. Record the human operator in the
+   note when using a shared database login. The app shows only the
+   reporter's own status and report summary.
+
+   ```sql
+   select whosin_private.review_player_report(
+     '<report UUID>'::uuid, 'under_review', '<operator and decision>'
+   );
+   ```
+
+3. To remove inappropriate text, update only the offending profile fields
+   on the confirmed account in an owner transaction. For an inappropriate
+   avatar, call `public.commit_player_avatar(<account UUID>, null, <current
+   profile revision>)` from that trusted session. It clears the avatar and
+   queues its private Storage object for deletion. Record the action in the
+   same transaction with the report review function. Already issued photo
+   links can work until they expire or the queued object is deleted.
+4. For an account restriction, confirm the account ID, use Supabase Auth's
+   [admin ban operation](https://supabase.com/docs/reference/javascript/auth-admin-updateuserbyid),
+   and log the duration and action in the report audit. A ban prevents
+   new sign-ins. Existing sessions and access tokens have their own
+   lifecycle. Review [Supabase Auth session behavior](https://supabase.com/docs/guides/auth/managing-user-data#removing-account-access)
+   when immediate intervention is required.
+5. The published support contact is `irvensdupuy@gmail.com`. Confirm it and
+   the report retention policy before rollout. Account deletion removes
+   direct report account references. The private report and audit can
+   remain, including any identifying details entered in free text. Restrict
+   those records to authorized reviewers and apply the approved retention
+   policy to the report and its audit together.
+
+Keep server-side restrictions and report data in place during client
+rollback. Coordinate the client rollout with the display-name, group
+admission, player safety, and group moderation migrations. Test moderation
+and the scheduled avatar cleanup on the target staging project before
+enabling the hosted release.
+
+## Player discovery and favorites
+
+Use Players to browse accepted connections and favorites, discover other
+players, and manage incoming and outgoing requests. Exact usernames rank
+above username prefixes and display-name matches. Prefix and partial
+searches start at three characters. The server returns 20 results at a time,
+with at most five pages per search. Skill, style, format, availability, and
+city or region filters use playing details visible to the signed-in player.
+Suggestions use visible playing preferences and exclude existing
+relationships, blocks, and players who disabled connection requests.
+
+Favorites are private, persist across sessions, and are cleared with the
+relationship. Recently connected sorting uses the saved acceptance time
+when available. Your selected order is stored on this device for this
+account. The reusable player selector verifies its selections online and
+returns account IDs to its caller. A future direct invitation action must
+recheck eligibility when it saves the invitation.
+
+Stage the recovered display-name, transactional join, player safety, and
+group moderation migrations before applying the discovery migration.
+Use a development build pointed at the same schema for testing. Keep
+server-side safety and discovery guards enabled during a client rollback.
 
 ## Staging on two phones
 

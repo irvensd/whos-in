@@ -91,7 +91,7 @@ describe('groups', () => {
     expect(() => leaveGroup(replied, alex.id)).toThrow(/created/);
   });
 
-  it('claims a guest when that person joins, and the organizer can mark people who text', () => {
+  it('keeps the RSVP an organizer recorded for a guest when a same-name player joins', () => {
     let group = createGroup({ name: 'Tuesday night', venue: 'Memorial Park', owner: alex });
     group = applyGroupAction(group, { type: 'add-guest', actorId: alex.id, name: 'Blair' });
     const guestId = group.members.find((member) => member.guest)?.id || '';
@@ -100,8 +100,9 @@ describe('groups', () => {
     group = applyGroupAction(group, { type: 'rsvp', actorId: alex.id, sessionId, memberId: guestId, status: 'in' });
     group = joinGroup(group, blair);
     expect(group.members.find((member) => member.id === blair.id)?.guest).toBe(false);
-    expect(group.sessions[0].rsvps[blair.id]).toBe('in');
-    expect(group.members.some((member) => member.id === guestId)).toBe(false);
+    expect(group.sessions[0].rsvps[blair.id]).toBeUndefined();
+    expect(group.sessions[0].rsvps[guestId]).toBe('in');
+    expect(group.members.some((member) => member.id === guestId && member.guest)).toBe(true);
   });
 
   it('waitlists the third player when the cap is full', () => {
@@ -118,13 +119,13 @@ describe('groups', () => {
     expect(group.sessions[0].rsvps[casey?.id || '']).toBe('waitlist');
   });
 
-  it.each([joinGroup, joinOpenGroup])('keeps guest RSVPs and payments separate when name claims are disabled', (join) => {
+  it.each([joinGroup, joinOpenGroup])('keeps guest RSVPs and payments separate when display names match', (join) => {
     let group = createGroup({ name: 'Crew', owner: alex, guests: [{ name: 'Blair', id: 'guest' }], visibility: 'public' });
     group = applyGroupAction(group, { type: 'create-session', actorId: alex.id, draft: draft() });
     const sessionId = group.sessions[0].id;
     group = applyGroupAction(group, { type: 'rsvp', actorId: alex.id, sessionId, memberId: 'guest', status: 'in' });
     group = applyGroupAction(group, { type: 'record-payment', actorId: alex.id, sessionId, memberId: 'guest', method: 'cash', amountCents: 500 });
-    const joined = join(group, blair, { claimGuestByName: false });
+    const joined = join(group, blair);
     expect(joined.members.filter((m) => m.name === 'Blair').map((m) => [m.id, m.guest])).toEqual([['guest', true], [blair.id, false]]);
     expect(joined.sessions).toEqual(group.sessions);
   });
@@ -194,7 +195,7 @@ describe('groups', () => {
 
     group = joinGroup(group, { id: 'u_riley', name: 'Riley', venmo: '', cashapp: '' });
     const rileyPayment = group.sessions[0].payments![0];
-    expect(rileyPayment.memberId).toBe('u_riley');
+    expect(rileyPayment.memberId).toBe(riley?.id);
     group = applyGroupAction(group, { type: 'void-payment', actorId: alex.id, sessionId, paymentId: rileyPayment.id });
     expect(group.sessions[0].payments).toHaveLength(2);
     expect(group.sessions[0].payments![0].voidedAt).toEqual(expect.any(Number));

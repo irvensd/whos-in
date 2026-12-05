@@ -77,7 +77,7 @@ select pg_temp.full_record(pg_temp.save(
 select pg_temp.full_record(result, :'ledger', api || ': host') from pg_temp.reads();
 
 set request.jwt.claim.sub = :'outsider';
-select pg_temp.limited(result, false, api || ': nonmember', true) from pg_temp.reads();
+select pg_temp.limited(public.visible_groups()->0, false, 'public summary: nonmember', true);
 set request.jwt.claim.sub = :'delegate';
 select pg_temp.limited(result, false, api || ': voided player') from pg_temp.reads();
 set request.jwt.claim.sub = :'player';
@@ -172,7 +172,7 @@ set request.jwt.claim.sub = :'player';
 select pg_temp.limited(r,true,'own payment before departure') from pg_temp.next_doc() r;
 select pg_temp.limited(pg_temp.save((r->'body') #- '{members,1}',r->>'updated_at'),
   false, 'leave response', true) from pg_temp.next_doc() r;
-select pg_temp.limited(result,false,api || ': detached',true) from pg_temp.reads();
+select pg_temp.limited(public.visible_groups()->0, false, 'public summary after departure', true);
 set request.jwt.claim.sub = :'delegate';
 select pg_temp.full_record(r, :'final_ledger', 'history after departure') from pg_temp.next_doc() r;
 

@@ -1,4 +1,4 @@
-export const privacyUpdated = 'December 3, 2026';
+export const privacyUpdated = 'December 5, 2026';
 
 export const privacySections: { heading: string; paragraphs: string[] }[] = [
   {
@@ -12,7 +12,16 @@ export const privacySections: { heading: string; paragraphs: string[] }[] = [
     paragraphs: [
       'When you create an account, Who\'s In stores your name and email address. Your password is kept by Supabase, the service that signs you in. Other players cannot see the password or the email.',
       'You can also save a Venmo username and a Cash App cashtag on your profile. Those are optional. The pay buttons on a game use the handles the host saves for the group.',
-      'If you set a Who’s In username, signed-in players who search for that username can see it and your display name. Who’s In stores pending player requests and accepted connections so the people involved can see them across devices.',
+      'Signed-in players can find your display name and username. Privacy & Safety controls who can see your playing details and photo. Who’s In stores requests, connections, and blocks so they work across devices.',
+      'Favorites are private to your account. Discovery filters and player suggestions use playing details visible to the signed-in player.',
+    ],
+  },
+  {
+    heading: 'Player safety',
+    paragraphs: [
+      'Blocking removes your connection and prevents direct player discovery, profile and photo access, and new connection requests between you. Shared groups and games may still show essential attendance and payment information to the people allowed to see it.',
+      'Link invitations can still be shared. Your group and game invitation preferences apply to direct invitations when available. Group organizers can separately restrict rejoining their group.',
+      'On Supabase you can submit a private report and view its status. The player you report does not receive the report. Authorized reviewers can use it to evaluate conduct and record their decisions.',
     ],
   },
   {
@@ -34,7 +43,7 @@ export const privacySections: { heading: string; paragraphs: string[] }[] = [
   {
     heading: 'Phone alerts',
     paragraphs: [
-      "Who's In does not send phone alerts, and it does not keep a notification token from your phone.",
+      'Some Who’s In servers can send shared-game alerts. When you enable alerts, that server uses a device notification token for delivery. An alert already delivered may remain on your device.',
     ],
   },
   {
@@ -46,7 +55,7 @@ export const privacySections: { heading: string; paragraphs: string[] }[] = [
   {
     heading: 'How long it stays',
     paragraphs: [
-      'The information stays while the account and the group exist.',
+      'Group records can remain while the group exists. Private reports and moderation audit records may remain after account deletion. Account references are removed from reports when an account is deleted, and information provided in the report text may remain.',
     ],
   },
   {

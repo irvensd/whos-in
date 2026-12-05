@@ -105,7 +105,12 @@ export default function TallyScreen() {
   const attendanceMessage = promoted ? 'A spot opened. You’re in!' : myPosition ? `You’re #${myPosition} on the waitlist.` : '';
   const inviteLink = showInvite ? inviteHref(gameInviteTarget(group, session)) : '';
   const needle = query.trim().toLowerCase();
-  const roster = needle ? group.members.filter((person) => person.name.toLowerCase().includes(needle)) : group.members;
+  const currentIds = new Set(group.members.map((person) => person.id));
+  const former = Object.keys(session.rsvps || {}).filter((personId) => !currentIds.has(personId)).map((personId) => ({
+    id: personId, name: 'Former player', guest: true,
+  }));
+  const attendance = [...group.members, ...former];
+  const roster = needle ? attendance.filter((person) => person.name.toLowerCase().includes(needle)) : attendance;
   const byId = new Map(roster.map((person) => [person.id, person]));
   const sections = rosterGroups
     .map(({ status, title }) => {
@@ -302,13 +307,14 @@ export default function TallyScreen() {
           const status = session.rsvps?.[person.id] || '';
           const position = positions.get(person.id);
           const yours = person.id === profile.id;
-          const open = organizer && !yours && editingId === person.id;
+          const editable = organizer && !yours && currentIds.has(person.id);
+          const open = editable && editingId === person.id;
           return (
             <View style={{ paddingVertical: 12, gap: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }}>
               <Pressable
-                accessibilityRole={organizer && !yours ? 'button' : undefined}
+                accessibilityRole={editable ? 'button' : undefined}
                 accessibilityLabel={[person.name, position ? `Waitlist #${position}` : section.reply].join(', ')}
-                disabled={!organizer || yours}
+                disabled={!editable}
                 onPress={() => setEditingId(open ? null : person.id)}
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>

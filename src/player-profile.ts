@@ -36,6 +36,14 @@ export function characterCount(text: string): number {
   return Array.from(text).length;
 }
 
+export const displayNameHelp = 'Display name must be between 1 and 60 characters.';
+
+export function normalizeDisplayName(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const name = value.trim();
+  return name && characterCount(name) <= 60 ? name : null;
+}
+
 export function validatePlayerProfile(value: unknown): PlayerProfileUpdate {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Enter a valid player profile.');
   const fields = value as Record<string, unknown>;
@@ -52,8 +60,8 @@ export function validatePlayerProfile(value: unknown): PlayerProfileUpdate {
     return result;
   }
 
-  const name = text('name', 60, 'Display name');
-  if (!name) throw new Error('Enter a display name.');
+  const name = normalizeDisplayName(fields.name);
+  if (!name) throw new Error(displayNameHelp);
   const city = text('city', 60, 'City');
   const region = text('region', 60, 'Region');
   const preciseLocation = /https?:\/\/|\b\d+\s+[^,]+\s(?:street|st|road|rd|avenue|ave|lane|ln|drive|dr)\b|[+-]?\d+\.\d+\s*,\s*[+-]?\d+\.\d+/i;

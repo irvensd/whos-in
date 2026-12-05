@@ -1,9 +1,10 @@
-import type { PlayerProfileUpdate } from './player-profile';
+import { displayNameHelp, normalizeDisplayName, type PlayerProfileUpdate } from './player-profile';
 import { isDemoProfile } from './demo';
-import { applyGroupAction, emptyLocal, isMember, type GroupCommand, type GroupDefaults } from './groups';
+import { applyGroupAction, emptyLocal, isMember, type GroupCommand, type GroupDefaults, type GroupModerationAction } from './groups';
 import { STORAGE_KEY, emptyState } from './logic';
 import { cacheOwnPaymentStatus } from './payments';
-import { claimableUsername, normalizeUsername, usernameClaimHelp, usernameHelp, type PlayerAction } from './people';
+import { claimableUsername, normalizeUsername, usernameClaimHelp, usernameHelp, type PlayerAction, type ReportReason, type SafetyPreferences } from './people';
+import type { DiscoveryQuery } from './player-discovery';
 import { isSyncUnavailable, SyncError, type SyncClient } from './sync-client';
 import type { InviteTarget } from './invites';
 import type { AccountSession, AppState, Group, GroupVisibility, KeyValueStorage, LocalState, ManualPaymentMethod, Profile, ProfileUpdate, RegistrationInput, RsvpReply, Session, SessionDraft } from './types';
@@ -65,6 +66,13 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
   let localWrite = Promise.resolve();
   let authQueue = Promise.resolve();
   const listeners = new Set<(next: LocalState) => void>();
+  const safetyListeners = new Set<() => void>();
+  let safetyVersion = 0;
+
+  function invalidatePeople() {
+    safetyVersion += 1;
+    for (const listener of safetyListeners) listener();
+  }
 
   function changeSession<T>(operation: () => Promise<T>): Promise<T> {
     const next = authQueue.then(operation);
@@ -214,10 +222,10 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
       return client.previewInvite(target);
     },
     signUp(input: RegistrationInput) {
-      const name = input.name.trim();
+      const name = normalizeDisplayName(input.name);
       const email = input.email.trim();
       const username = claimableUsername(input.username);
-      if (!name) return Promise.reject(new SyncError('Add your name first.', 400));
+      if (!name) return Promise.reject(new SyncError(displayNameHelp, 400));
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return Promise.reject(new SyncError('Enter a valid email address.', 400));
       if (input.password.trim().length < 6) return Promise.reject(new SyncError('Use at least 6 characters.', 400));
       if (!username) return Promise.reject(new SyncError(usernameClaimHelp, 400));
@@ -295,6 +303,42 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     },
     profileScope: key,
     supportsProfilePhotos: client.profilePhotos,
+    supportsPlayerReports: Boolean(client.playerReports),
+    safetyVersion: () => safetyVersion,
+    subscribeToSafety(listener: () => void) {
+      safetyListeners.add(listener);
+      return () => { safetyListeners.delete(listener); };
+    },
+    playerSafety() {
+      return withSession(client.playerSafety);
+    },
+    async savePlayerSafety(preferences: SafetyPreferences) {
+      const result = await withSession((token) => client.savePlayerSafety(preferences, token));
+      invalidatePeople();
+      return result;
+    },
+    async setPlayerBlock(playerId: string, blocked: boolean) {
+      const result = await withSession((token) => client.setPlayerBlock(playerId, blocked, token));
+      invalidatePeople();
+      return result;
+    },
+    playerReports() {
+      if (!client.playerReports) throw new SyncError('Player reporting is unavailable on this server.', 404);
+      return withSession(client.playerReports.list);
+    },
+    submitPlayerReport(playerId: string, reason: ReportReason, details: string) {
+      const reports = client.playerReports;
+      if (!reports) throw new SyncError('Player reporting is unavailable on this server.', 404);
+      return withSession((token) => reports.submit(playerId, reason, details, token));
+    },
+    groupRestrictions(groupId: string) {
+      return withSession((token) => client.groupRestrictions(groupId, token));
+    },
+    async moderateGroup(groupId: string, playerId: string, action: GroupModerationAction) {
+      const result = await withSession((token) => client.moderateGroup(groupId, playerId, action, token));
+      replaceGroup(result.group);
+      return result.restricted;
+    },
     playerProfile(id: string | null = null) {
       return withSession((token) => client.playerProfile(id, token));
     },
@@ -304,6 +348,7 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
         state = { ...state, profile: { ...state.profile, name: saved.name } };
         emit();
       }
+      invalidatePeople();
       return saved;
     },
     playerAvatar(id: string) {
@@ -315,6 +360,12 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     playerDirectory() {
       return withSession(client.playerDirectory);
     },
+    discoverPlayers(query: DiscoveryQuery) {
+      return withSession((token) => client.discoverPlayers(query, token));
+    },
+    setPlayerFavorite(playerId: string, favorite: boolean) {
+      return withSession((token) => client.setPlayerFavorite(playerId, favorite, token));
+    },
     async searchPlayer(query: string) {
       const username = normalizeUsername(query);
       if (!username) throw new SyncError(usernameHelp);
@@ -322,7 +373,9 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     },
     async actOnPeople(action: PlayerAction) {
       if (action.type === 'username') return saveUsername(action.username);
-      return withSession((token) => client.actOnPeople(action, token));
+      const result = await withSession((token) => client.actOnPeople(action, token));
+      invalidatePeople();
+      return result;
     },
     async openGroup(id: string) {
       const active = session;
@@ -339,8 +392,8 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     async join(code: string, sessionId?: string) {
       return replaceGroup(await withSession((token) => client.join(code, token, sessionId)));
     },
-    async joinOpen(groupId: string) {
-      return replaceGroup(await withSession((token) => client.joinOpen(groupId, token)));
+    async joinOpen(groupId: string, sessionId?: string) {
+      return replaceGroup(await withSession((token) => client.joinOpen(groupId, token, sessionId)));
     },
     async leave(groupId: string) {
       await withSession((token) => client.leave(groupId, token));

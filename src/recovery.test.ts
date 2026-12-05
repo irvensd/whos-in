@@ -8,6 +8,11 @@ describe('password recovery links', () => {
       .toEqual({ tokenHash: 'abc' });
   });
 
+  it('rejects failed redirects even when the URL also contains recovery credentials', () => {
+    expect(recoveryCredentials('whosin://reset-password?type=recovery&token_hash=abc#error_code=otp_expired')).toBeNull();
+    expect(recoveryCredentials('https://example.test/reset-password?error=access_denied#type=recovery&access_token=a&refresh_token=b')).toBeNull();
+  });
+
   it('ignores other sign-in links', () => {
     expect(recoveryCredentials('http://localhost:8081/reset-password#access_token=a&refresh_token=b&type=signup')).toBeNull();
     expect(recoveryCredentials('http://localhost:8081/')).toBeNull();

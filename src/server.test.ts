@@ -49,6 +49,145 @@ async function register(sync: SyncClient, input: Omit<RegistrationInput, 'userna
 }
 
 describe('group server', () => {
+  it('searches by username and display name, filters authorized details, and keeps favorites private', async () => {
+    await fixture(async (sync) => {
+      const viewer = await register(sync, alex);
+      const publicPlayer = await register(sync, { ...blair, name: 'Morgan Court', username: 'morgan' });
+      const hiddenPlayer = await register(sync, { name: 'Morgan Lane', username: 'private_player', email: 'third@example.com', password: 'secret3' });
+      const playing = { ...emptyPlayingDetails, city: 'Houston', skillLevel: '3.5', playingStyle: 'Competitive', preferredFormat: 'Both' } as const;
+      for (const [person, visibility] of [[viewer, 'connections'], [publicPlayer, 'players'], [hiddenPlayer, 'connections']] as const) {
+        await sync.savePlayerProfile({ ...playing, name: person.profile.name, visibility }, 0, person.token);
+      }
+      const search = (query: string) => sync.discoverPlayers({ query }, viewer.token);
+      const id = publicPlayer.profile.id;
+      expect((await search('MORgan')).players.map((person) => person.id)).toEqual([id, hiddenPlayer.profile.id]);
+      expect((await search('@morg')).players).toHaveLength(1);
+      expect((await search('Lane')).players).toEqual([{ id: hiddenPlayer.profile.id, name: 'Morgan Lane', username: 'private_player' }]);
+      expect((await sync.discoverPlayers({ query: 'Morgan', filters: { skill: '3.5', locality: 'Houston', format: 'Doubles' } }, viewer.token)).players.map((person) => person.id)).toEqual([id]);
+      expect((await sync.discoverPlayers({ query: '', suggestions: true }, viewer.token)).players.map((person) => person.id)).toEqual([id]);
+      await expect(sync.setPlayerFavorite(id, true, viewer.token)).rejects.toMatchObject({ status: 404 });
+      const { connections: [request] } = await sync.actOnPeople({ type: 'request', playerId: id }, viewer.token);
+      expect((await sync.discoverPlayers({ query: '', suggestions: true }, viewer.token)).players).toEqual([]);
+      await sync.actOnPeople({ type: 'respond', requestId: request.requestId, accept: true }, publicPlayer.token);
+      await sync.setPlayerFavorite(id, true, viewer.token);
+      await sync.setPlayerFavorite(id, true, viewer.token);
+      const refreshed = await sync.signIn(alex.email, alex.password);
+      expect((await sync.playerDirectory(refreshed.token)).connections).toEqual([
+        expect.objectContaining({ requestId: request.requestId, status: 'connected', favorite: true, connectedAt: expect.any(String) }),
+      ]);
+      expect((await sync.playerDirectory(publicPlayer.token)).connections[0].favorite).toBe(false);
+      expect((await sync.setPlayerFavorite(id, false, viewer.token)).connections[0].favorite).toBe(false);
+      await sync.setPlayerFavorite(id, true, viewer.token);
+      await sync.actOnPeople({ type: 'remove', requestId: request.requestId }, viewer.token);
+      expect((await sync.playerDirectory(viewer.token)).connections).toEqual([]);
+      await sync.setPlayerBlock(id, true, viewer.token);
+      expect((await search('morgan')).players.map((person) => person.id)).toEqual([hiddenPlayer.profile.id]);
+      expect(await sync.searchPlayer('morgan', viewer.token)).toBeNull();
+    });
+  });
+
+  it('enforces directional blocks, request preferences, and creator-only group moderation', async () => {
+    await fixture(async (sync) => {
+      const host = await register(sync, alex);
+      const player = await register(sync, blair);
+      const other = await register(sync, { name: 'Casey', email: 'casey@example.com', password: 'secret3' });
+      const id = player.profile.id;
+      const preferences = { visibility: 'players', allowRequests: false, groupInvites: 'connections', gameInvites: 'nobody' } as const;
+      await sync.savePlayerSafety(preferences, player.token);
+      await expect(sync.actOnPeople({ type: 'request', playerId: id }, host.token)).rejects.toMatchObject({ status: 404 });
+      expect((await sync.playerProfile(id, host.token)).details).toBeDefined();
+      await sync.savePlayerSafety({ ...preferences, allowRequests: true }, player.token);
+      const request = () => sync.actOnPeople({ type: 'request', playerId: id }, host.token);
+      const { connections: [first] } = await request();
+      expect((await sync.actOnPeople({ type: 'cancel', requestId: first.requestId }, host.token)).connections).toEqual([]);
+      const { connections: [second] } = await request();
+      await sync.actOnPeople({ type: 'respond', requestId: second.requestId, accept: true }, player.token);
+      await sync.actOnPeople({ type: 'remove', requestId: second.requestId }, player.token);
+      expect((await sync.playerDirectory(host.token)).connections).toEqual([]);
+      const { connections: [third] } = await request();
+      await sync.actOnPeople({ type: 'respond', requestId: third.requestId, accept: true }, player.token);
+
+      const group = await sync.createGroup({ name: 'Club', venue: draft.venue, visibility: 'private' }, host.token);
+      await sync.join(group.code, player.token);
+      await sync.join(group.code, other.token);
+      const { sessions: [game] } = await sync.act(group.id, { type: 'create-session', draft }, host.token);
+      await sync.act(group.id, { type: 'rsvp', sessionId: game.id, memberId: id, status: 'in' }, host.token);
+      const { sessions: [past] } = await sync.act(group.id, {
+        type: 'record-payment', sessionId: game.id, memberId: id, method: 'cash', amountCents: 800,
+      }, host.token);
+      await sync.setPlayerBlock(id, true, host.token);
+      expect(await sync.searchPlayer('blair', host.token)).toBeNull();
+      expect((await sync.playerDirectory(player.token)).connections).toEqual([]);
+      await expect(sync.playerProfile(host.profile.id, player.token)).rejects.toMatchObject({ status: 404 });
+      expect((await sync.open(group.id, player.token)).sessions[0].rsvps[id]).toBe('in');
+      await sync.setPlayerBlock(host.profile.id, true, player.token);
+      await sync.setPlayerBlock(id, false, host.token);
+      await expect(request()).rejects.toMatchObject({ status: 404 });
+      await expect(sync.moderateGroup(group.id, id, 'remove', other.token)).rejects.toMatchObject({ status: 403 });
+      await sync.moderateGroup(group.id, id, 'restrict', host.token);
+      const removed = await sync.moderateGroup(group.id, id, 'remove', host.token);
+      expect(removed.group.sessions[0]).toEqual(past);
+      expect(removed.group.members.some((member) => member.id === id)).toBe(false);
+      await expect(sync.open(group.id, player.token)).rejects.toMatchObject({ status: 403 });
+      await expect(sync.join(group.code, player.token)).rejects.toMatchObject({ status: 403 });
+      await sync.moderateGroup(group.id, id, 'allow', host.token);
+      expect((await sync.join(group.code, player.token)).members.some((member) => member.id === id)).toBe(true);
+      expect(sync.playerReports).toBeUndefined();
+    });
+  });
+
+  it('uses the same display-name limits at registration and when editing a profile', async () => {
+    await fixture(async (sync) => {
+      const limit = 'A'.repeat(60);
+      const profile = { ...emptyPlayingDetails, visibility: 'connections' as const };
+      for (const name of ['   ', limit + 'B']) {
+        await expect(sync.signUp({ ...alex, name, username: 'display_fixture' })).rejects.toMatchObject({ status: 400 });
+      }
+      const account = await register(sync, { ...alex, name: `  ${limit}  `, username: 'display_fixture' });
+      expect(account.profile.name).toBe(limit);
+      const view = await sync.playerProfile(null, account.token);
+      for (const name of ['   ', limit + 'B']) {
+        await expect(sync.savePlayerProfile({ ...profile, name }, view.owner!.revision, account.token)).rejects.toMatchObject({ status: 400 });
+      }
+      const next = await sync.savePlayerProfile({ ...profile, name: `  ${'é'.repeat(60)}  ` }, view.owner!.revision, account.token);
+      expect(next.name).toBe('é'.repeat(60));
+    });
+  });
+
+  it.each(['private', 'public'] as const)('keeps a same-name guest’s payment and RSVP when a player joins a %s group', async (visibility) => {
+    await fixture(async (sync) => {
+      const host = await register(sync, alex);
+      const player = await register(sync, blair);
+      const group = await sync.createGroup({ name: 'League', venue: draft.venue, visibility }, host.token);
+      const roster = await sync.act(group.id, { type: 'add-guest', name: blair.name }, host.token);
+      const guest = roster.members.find((member) => member.guest)!;
+      const { sessions: [game] } = await sync.act(group.id, { type: 'create-session', draft }, host.token);
+      await sync.act(group.id, { type: 'rsvp', sessionId: game.id, memberId: guest.id, status: 'in' }, host.token);
+      const paid = await sync.act(group.id, {
+        type: 'record-payment', sessionId: game.id, memberId: guest.id, method: 'cash', amountCents: 400,
+      }, host.token);
+      const originalPayment = paid.sessions[0].payments?.[0];
+      expect(originalPayment).toMatchObject({ memberId: guest.id, amountCents: 400 });
+
+      const joinGame = (sessionId: string) => visibility === 'private'
+        ? sync.join(group.code, player.token, sessionId)
+        : sync.joinOpen(group.id, player.token, sessionId);
+      await expect(joinGame('unavailable-game')).rejects.toMatchObject({ status: 404 });
+      expect((await sync.open(group.id, host.token)).members.some((member) => member.id === player.profile.id)).toBe(false);
+      const joined = await joinGame(game.id);
+      expect(joined.members.filter((member) => member.name === blair.name)).toEqual([
+        expect.objectContaining({ id: guest.id, guest: true }),
+        expect.objectContaining({ id: player.profile.id, guest: false }),
+      ]);
+      const hostView = await sync.open(group.id, host.token);
+      const current = hostView.sessions.find((session) => session.id === game.id)!;
+      expect(current.rsvps[guest.id]).toBe('in');
+      expect(current.inOrder).toContain(guest.id);
+      expect(current.rsvps[player.profile.id]).toBeUndefined();
+      expect(current.payments).toEqual([originalPayment]);
+    });
+  });
+
   it('persists profile edits without exposing private fields or accepting stale data', async () => {
     await fixture(async (sync) => {
       const a = await register(sync, alex);
@@ -118,10 +257,11 @@ describe('group server', () => {
       const nextResponse = { ...respond, requestId: resend.connections[0].requestId };
       await sync.actOnPeople(nextResponse, device.token);
       await sync.actOnPeople(nextResponse, device.token);
-      expect((await sync.playerDirectory(sender.token)).connections).toEqual([{ ...resend.connections[0], status: 'connected' }]);
+      const accepted = { ...resend.connections[0], status: 'connected', favorite: false, connectedAt: expect.any(String) };
+      expect((await sync.playerDirectory(sender.token)).connections).toEqual([accepted]);
       await sync.actOnPeople({ type: 'username', username: 'blair_new' }, recipient.token);
       expect((await sync.playerDirectory(sender.token)).connections).toEqual([
-        { ...resend.connections[0], player: { ...player, username: 'blair_new' }, status: 'connected' },
+        { ...accepted, player: { ...player, username: 'blair_new' } },
       ]);
       await expect(sync.usernameAvailable('blair_7', sender.token)).resolves.toBe(false);
       await expect(sync.usernameAvailable('blair_7', recipient.token)).resolves.toBe(true);

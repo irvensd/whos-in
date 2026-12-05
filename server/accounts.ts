@@ -1,9 +1,9 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DEMO_PASSWORD, demoPeople } from '../src/demo';
 import { GroupError } from '../src/groups';
-import { claimableUsername, usernameClaimHelp } from '../src/people';
+import { claimableUsername, usernameClaimHelp, type InteractionPreferences } from '../src/people';
 import { normalizeHandle } from '../src/logic';
-import type { PlayerProfileUpdate } from '../src/player-profile';
+import { displayNameHelp, normalizeDisplayName, type PlayerProfileUpdate } from '../src/player-profile';
 import type { Profile, ProfileUpdate } from '../src/types';
 
 export type Account = {
@@ -15,6 +15,9 @@ export type Account = {
   createdAt?: string;
   playingProfile?: Omit<PlayerProfileUpdate, 'name'>;
   profileRevision?: number;
+  privacy?: InteractionPreferences;
+  blockedPlayerIds?: string[];
+  recentConnectionRequests?: number[];
   venmo: string;
   cashapp: string;
 };
@@ -68,9 +71,9 @@ export function ensureDemoAccounts(accounts: Account[]): Account[] {
 }
 
 export function registerAccount(accounts: Account[], input: { name: string; email: string; password: string; username: string }): { accounts: Account[]; profile: Profile } {
-  const name = input.name.trim();
+  const name = normalizeDisplayName(input.name);
   const email = normalizeEmail(input.email);
-  if (!name) throw new GroupError('Add your name first.');
+  if (!name) throw new GroupError(displayNameHelp);
   if (!email.includes('@') || !email.split('@')[1]?.includes('.')) throw new GroupError('Use an email like you@example.com.');
   if (input.password.trim().length < 6) throw new GroupError('Use at least 6 characters.');
   if (accounts.some((account) => account.email === email)) throw new GroupError('An account already uses that email.');
@@ -96,7 +99,7 @@ export function loginAccount(accounts: Account[], email: string, password: strin
 }
 
 export function updateAccount(account: Account, update: ProfileUpdate): Account {
-  const name = update.name?.trim() ?? account.name;
-  if (update.name !== undefined && !name) throw new GroupError('Add your name first.');
+  const name = update.name === undefined ? account.name : normalizeDisplayName(update.name);
+  if (name === null) throw new GroupError(displayNameHelp);
   return { ...account, name, profileRevision: name === account.name ? account.profileRevision : (account.profileRevision ?? 0) + 1, venmo: normalizeHandle(update.venmo), cashapp: normalizeHandle(update.cashapp) };
 }

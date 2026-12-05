@@ -42,6 +42,10 @@ export default function RootLayout() {
         <Stack.Screen name="verify-email" options={{ title: 'Verify email' }} />
         <Stack.Screen name="profile/index" options={{ title: 'My Profile' }} />
         <Stack.Screen name="profile/edit" options={{ title: 'Edit Profile' }} />
+        <Stack.Screen name="profile/safety" options={{ title: 'Privacy & Safety' }} />
+        <Stack.Screen name="profile/blocked" options={{ title: 'Blocked Players' }} />
+        <Stack.Screen name="profile/report" options={{ title: 'Report Player' }} />
+        <Stack.Screen name="profile/reports" options={{ title: 'My Reports' }} />
         <Stack.Screen name="profile/[playerId]" options={{ title: 'Player profile' }} />
         <Stack.Screen name="you" options={{ title: 'Account Settings' }} />
         <Stack.Screen name="privacy" options={{ title: 'Privacy' }} />

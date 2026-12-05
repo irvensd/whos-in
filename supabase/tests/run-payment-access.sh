@@ -80,3 +80,77 @@ fi
 [[ "$(sql -Atc "select count(*) from public.profiles where username = 'task01_race'")" = 1 ]]
 echo "Username registration, authorization, and concurrent claims passed."
 sql -f "$here/player-profiles.sql"
+sql -f "$here/display-name-validation.sql"
+sql -f "$here/group-join-privacy.sql"
+sql -f "$here/player-safety.sql"
+
+# Use two connections so a request waits on the real advisory lock held by
+# a block. Either ordering must leave the blocked pair without a relationship.
+sql >/dev/null <<'SQL'
+insert into auth.users(id,email) values
+  ('57000000-0000-4000-8000-000000000001','race-block@example.test'),
+  ('57000000-0000-4000-8000-000000000002','race-request@example.test');
+update public.profiles set username = 'safety_race_' || right(id::text,1)
+where id::text like '57000000-0000-4000-8000-%';
+SQL
+
+sql >"$root/block-race.log" 2>&1 <<'SQL' &
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','57000000-0000-4000-8000-000000000001',true);
+select public.set_player_block('57000000-0000-4000-8000-000000000002',true);
+select pg_sleep(0.3);
+commit;
+SQL
+block_race=$!
+sql >"$root/request-race.log" 2>&1 <<'SQL' &
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','57000000-0000-4000-8000-000000000002',true);
+do $$ begin
+  perform public.send_player_request('57000000-0000-4000-8000-000000000001');
+exception when no_data_found then null;
+end $$;
+commit;
+SQL
+request_race=$!
+wait "$block_race" || { cat "$root/block-race.log" >&2; exit 1; }
+wait "$request_race" || { cat "$root/request-race.log" >&2; exit 1; }
+[[ "$(sql -Atc "select count(*) from whosin_private.player_requests where sender_id = '57000000-0000-4000-8000-000000000002'")" = 0 ]]
+echo "Concurrent request and block left the pair disconnected."
+sql -f "$here/player-discovery.sql"
+
+# Two authenticated sessions race to favorite and end a new accepted relationship.
+sql >/dev/null <<'SQL'
+insert into auth.users(id,email) values
+  ('59000000-0000-4000-8000-000000000001','favorite-race-a@example.test'),
+  ('59000000-0000-4000-8000-000000000002','favorite-race-b@example.test');
+update public.profiles set username = 'favorite_race_' || right(id::text,1)
+where id::text like '59000000-0000-4000-8000-%';
+insert into whosin_private.player_requests(id,sender_id,recipient_id,accepted) values
+  ('59000000-0000-4000-8000-000000000010','59000000-0000-4000-8000-000000000001','59000000-0000-4000-8000-000000000002',true);
+SQL
+sql >"$root/favorite-race.log" 2>&1 <<'SQL' &
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','59000000-0000-4000-8000-000000000001',true);
+do $$ begin
+  perform public.set_player_favorite('59000000-0000-4000-8000-000000000002',true);
+exception when no_data_found then null;
+end $$;
+select pg_sleep(0.3);
+commit;
+SQL
+favorite_race=$!
+sql >"$root/removal-race.log" 2>&1 <<'SQL' &
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','59000000-0000-4000-8000-000000000002',true);
+select public.end_player_connection('59000000-0000-4000-8000-000000000010', true);
+commit;
+SQL
+removal_race=$!
+wait "$favorite_race" || { cat "$root/favorite-race.log" >&2; exit 1; }
+wait "$removal_race" || { cat "$root/removal-race.log" >&2; exit 1; }
+[[ "$(sql -Atc "select count(*) from whosin_private.player_favorites where owner_id = '59000000-0000-4000-8000-000000000001'")" = 0 ]]
+echo "Concurrent favoriting and removal left no stale favorite."

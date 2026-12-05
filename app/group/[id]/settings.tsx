@@ -1,10 +1,13 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import { Avatar, Button, Card, Field, Flash, Hint, Lede, Row, Screen, textStyles } from '../../../src/components/ui';
+import { Avatar, Button, Card, Confirm, Field, Flash, Hint, Lede, Row, Screen, textStyles } from '../../../src/components/ui';
+import { SafetyLoading, safetyError, useSafetyData } from '../../../src/components/SafetyControls';
 import { useApp } from '../../../src/context';
-import { isCreator, weekDelegate } from '../../../src/groups';
+import { isCreator, weekDelegate, type GroupModerationAction } from '../../../src/groups';
 import { cashAppPayUrl, venmoPayUrl } from '../../../src/logic';
+import { playerProfileId } from '../../../src/player-profile';
+import type { Group } from '../../../src/types';
 
 export default function GroupSettingsScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -106,6 +109,7 @@ export default function GroupSettingsScreen() {
       <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 8, paddingBottom: 40, gap: 14 }}>
         <Lede>You own {group.name}.</Lede>
         <Flash text={flash} />
+        <MemberManagement key={group.id} group={group} ownerId={profile.id} />
 
         <Card>
           <Text style={textStyles.cardTitle}>{group.visibility === 'public' ? 'Public' : 'Private'}</Text>
@@ -168,5 +172,70 @@ export default function GroupSettingsScreen() {
         ) : null}
       </ScrollView>
     </Screen>
+  );
+}
+
+function MemberManagement({ group, ownerId }: { group: Group; ownerId: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Card>
+      <Text style={textStyles.cardTitle}>Group members</Text>
+      <Button label={open ? 'Close member controls' : 'Manage members'} variant="secondary" onPress={() => setOpen(!open)} />
+      {open ? <MemberControls group={group} ownerId={ownerId} /> : null}
+    </Card>
+  );
+}
+
+function MemberControls({ group, ownerId }: { group: Group; ownerId: string }) {
+  const { store } = useApp();
+  const load = useCallback(() => store.groupRestrictions(group.id), [group.id, store]);
+  const { data, setData, error, retry } = useSafetyData(load);
+  const [selected, setSelected] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const members = group.members.filter((member) => !member.guest && member.id !== ownerId && playerProfileId(member.id));
+  if (!data) return <SafetyLoading error={error} retry={retry} />;
+
+  async function act(playerId: string, action: GroupModerationAction) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      setData(await store.moderateGroup(group.id, playerId, action));
+      setSelected('');
+      setMessage(action === 'remove' ? 'Member removed.' : action === 'restrict' ? 'Rejoining restricted.' : 'Rejoining allowed.');
+    } catch (problem) {
+      setMessage(safetyError(problem));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <Flash text={message} />
+      {!members.length ? <Hint>No other registered members.</Hint> : null}
+      {members.map((member) => (
+        <View key={member.id} style={{ gap: 10 }}>
+          <Button label={member.name} variant="secondary" disabled={busy} onPress={() => setSelected(selected === member.id ? '' : member.id)} />
+          {selected === member.id ? (
+            <>
+              <Confirm label="Remove from group" prompt="Remove access to this group? Past attendance and payment records will stay."
+                confirmLabel="Remove member" cancelLabel="Cancel" onConfirm={() => { void act(member.id, 'remove'); }} />
+              {!data.some((player) => player.id === member.id) ? (
+                <Confirm label="Restrict rejoining" prompt="If this player leaves or is removed, they will need you to lift the restriction before rejoining."
+                  confirmLabel="Restrict rejoining" cancelLabel="Cancel" onConfirm={() => { void act(member.id, 'restrict'); }} subtle />
+              ) : <Hint>Rejoining is restricted.</Hint>}
+            </>
+          ) : null}
+        </View>
+      ))}
+      {data.length ? <Text style={textStyles.strong}>Restricted from rejoining</Text> : null}
+      {data.map((player) => (
+        <View key={player.id} style={{ gap: 8 }}>
+          <Hint>{player.name}</Hint>
+          <Button label={`Allow ${player.name} to rejoin`} variant="secondary" disabled={busy} onPress={() => { void act(player.id, 'allow'); }} />
+        </View>
+      ))}
+    </>
   );
 }

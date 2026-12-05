@@ -2,25 +2,20 @@ export type RecoveryCredentials =
   | { accessToken: string; refreshToken: string }
   | { tokenHash: string };
 
-function read(url: string, key: string): string {
-  const parsed = new URL(url);
-  const hash = parsed.hash.startsWith('#') ? parsed.hash.slice(1) : parsed.hash;
-  return new URLSearchParams(hash).get(key) || parsed.searchParams.get(key) || '';
-}
-
 /** Tokens from a Supabase password-recovery redirect. Other sign-in links are ignored. */
 export function recoveryCredentials(url: string): RecoveryCredentials | null {
-  if (!url) return null;
-  let type = '';
   try {
-    type = read(url, 'type');
-    if (type !== 'recovery') return null;
-    const tokenHash = read(url, 'token_hash');
+    const parsed = new URL(url);
+    const hash = new URLSearchParams(parsed.hash.slice(1));
+    const query = parsed.searchParams;
+    if (['error', 'error_code'].some((key) => hash.has(key) || query.has(key))) return null;
+    const read = (key: string) => hash.get(key) || query.get(key);
+    if (read('type') !== 'recovery') return null;
+    const tokenHash = read('token_hash');
     if (tokenHash) return { tokenHash };
-    const accessToken = read(url, 'access_token');
-    const refreshToken = read(url, 'refresh_token');
-    if (!accessToken || !refreshToken) return null;
-    return { accessToken, refreshToken };
+    const accessToken = read('access_token');
+    const refreshToken = read('refresh_token');
+    return accessToken && refreshToken ? { accessToken, refreshToken } : null;
   } catch {
     return null;
   }

@@ -1,6 +1,6 @@
 import * as Linking from 'expo-linking';
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, Field, Flash, Lede, Screen, Title } from '../src/components/ui';
@@ -10,38 +10,39 @@ import { colors } from '../src/theme';
 export default function ResetPasswordScreen() {
   const router = useRouter();
   const { store, ready, setFlash } = useApp();
-  const [linkReady, setLinkReady] = useState<boolean | null>(null);
+  const nativeUrl = Linking.useLinkingURL();
+  const [webUrl] = useState(() => Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.href : null);
+  const url = webUrl ?? nativeUrl ?? '';
+  const attempt = useRef<{ url: string; result: Promise<boolean> } | null>(null);
+  const [checked, setChecked] = useState<{ url: string; accepted: boolean; error?: string }>();
+  const linkReady = checked?.url === url ? checked.accepted : null;
   const [password, setPassword] = useState('');
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
 
   useEffect(() => {
-    if (!ready) return undefined;
-    let cancel = false;
-    (async () => {
-      const url = Platform.OS === 'web' && typeof window !== 'undefined'
-        ? window.location.href
-        : await Linking.getInitialURL();
-      if (cancel) return;
-      try {
-        const accepted = await store.useRecoveryLink(url || '');
-        if (!cancel) setLinkReady(accepted);
-      } catch (error) {
-        if (!cancel) {
-          setMessage(error instanceof Error ? error.message : 'That reset link has expired. Request another one.');
-          setLinkReady(false);
-        }
-      } finally {
-        if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location.hash) {
-          window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`);
-        }
+    if (!ready) return;
+    let active = true;
+    const result = attempt.current?.url === url ? attempt.current.result : store.useRecoveryLink(url);
+    attempt.current = { url, result };
+    void result.then((accepted) => {
+      if (active) setChecked({ url, accepted });
+    }).catch((error: unknown) => {
+      if (active) setChecked({
+        url,
+        accepted: false,
+        error: error instanceof Error ? error.message : 'That reset link has expired. Request another one.',
+      });
+    }).finally(() => {
+      if (active && webUrl && window.location.href === webUrl && (window.location.hash || window.location.search)) {
+        window.history.replaceState(window.history.state, '', window.location.pathname);
       }
-    })();
-    return () => { cancel = true; };
-  }, [ready, store]);
+    });
+    return () => { active = false; };
+  }, [ready, store, url, webUrl]);
 
   async function save() {
-    if (saving) return;
+    if (!linkReady || saving) return;
     setSaving(true);
     setMessage('');
     try {
@@ -71,7 +72,7 @@ export default function ResetPasswordScreen() {
               <Button label="Back to sign in" onPress={() => router.replace('/')} />
             </>
           )}
-          <Flash text={message} />
+          <Flash text={message || (checked?.url === url ? checked.error : undefined) || ''} />
         </ScrollView>
       </Screen>
     </SafeAreaView>

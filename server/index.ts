@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ensureDemoGroups, isDemoProfile } from '../src/demo';
-import { applyGroupAction, createGroup, createGroupCode, creatorId, findByCode, groupFromLegacy, isMember, joinGroup, joinOpenGroup, removeAccountFromGroups, searchGroups, viewGroup, withStandingWeek, GroupError, type GroupCommand } from '../src/groups';
+import { applyGroupAction, createGroup, createGroupCode, creatorId, findByCode, groupFromLegacy, isMember, joinGroup, joinOpenGroup, removeAccountFromGroups, removeGroupMember, searchGroups, viewGroup, withStandingWeek, GroupError, type GroupCommand } from '../src/groups';
 import { missingInviteGameMessage, previewInviteGroup, readInvite } from '../src/invites';
 import type { AccountSession, AppState, Group, Profile } from '../src/types';
 import { playerProfileId, validatePlayerProfile } from '../src/player-profile';
@@ -11,12 +11,15 @@ import { claimableUsername, usernameClaimHelp } from '../src/people';
 import { migrateGroupPayments } from '../src/payments';
 import { allowedReturnUrl, applyConfirmedCharge, quoteCardPay, stripeCheckout, type CardCheckout } from './checkout';
 import { ensureDemoAccounts, loginAccount, registerAccount, toProfile, updateAccount, type Account } from './accounts';
-import { findPlayer, holdUsername, playerDirectory, projectPlayerProfile, requestPlayer, respondToPlayer, saveUsername, usernameAvailable, type PlayerRequest, type UsernameHold } from './people';
+import { discoverPlayers, endConnection, favoriteConnection, findPlayer, holdUsername, playerDirectory, playerSafety, projectPlayerProfile, requestPlayer, respondToPlayer, saveUsername, usernameAvailable, type PlayerRequest, type UsernameHold } from './people';
+import { validSafetyPreferences } from '../src/people';
+import { emptyPlayingDetails } from '../src/player-profile';
 import { deliverDuePushJobs, expoPushTransport, isExpoPushToken, queueGameAlerts, type PushJob, type PushTransport } from './push';
 import { findSession, issueSession, type StoredAccountSession } from './sessions';
 import { createWebHandler } from './web';
 
-type Db = { groups: Group[]; accounts: Account[]; authSessions: StoredAccountSession[]; pushJobs: PushJob[]; playerRequests: PlayerRequest[]; usernameHolds: UsernameHold[] };
+type GroupRestriction = { groupId: string; playerId: string };
+type Db = { groups: Group[]; accounts: Account[]; authSessions: StoredAccountSession[]; pushJobs: PushJob[]; playerRequests: PlayerRequest[]; usernameHolds: UsernameHold[]; groupRestrictions: GroupRestriction[] };
 type Api = {
   db: Db;
   enqueue: <T>(job: () => Promise<T>) => Promise<T>;
@@ -301,10 +304,14 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
   if (req.method === 'DELETE' && url.pathname === '/accounts') {
     await enqueue(async () => {
       const { account } = requireSession();
+      const groups = removeAccountFromGroups(db.groups, account.id);
       await save({
-        groups: removeAccountFromGroups(db.groups, account.id),
+        groups,
+        groupRestrictions: db.groupRestrictions.filter((item) => item.playerId !== account.id && groups.some((group) => group.id === item.groupId)),
         usernameHolds: holdUsername(db.usernameHolds, account, true),
-        accounts: db.accounts.filter((item) => item.id !== account.id),
+        accounts: db.accounts.filter((item) => item.id !== account.id).map((item) =>
+          item.blockedPlayerIds?.includes(account.id)
+            ? { ...item, blockedPlayerIds: item.blockedPlayerIds.filter((id) => id !== account.id) } : item),
         authSessions: db.authSessions.filter((item) => item.accountId !== account.id),
         playerRequests: db.playerRequests.filter((item) => item.senderId !== account.id && item.recipientId !== account.id),
       });
@@ -377,10 +384,77 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
     return;
   }
 
+  if (url.pathname === '/people/safety') {
+    if (req.method === 'GET') {
+      send(res, 200, playerSafety(actor, peopleAccounts()));
+      return;
+    }
+    if (req.method === 'POST') {
+      const body = await readBody(req);
+      if (!validSafetyPreferences(body)) throw new GroupError('Choose valid privacy settings.');
+      const result = await enqueue(async () => {
+        const { account } = requireSession();
+        const { visibility, allowRequests, groupInvites, gameInvites } = body;
+        const next = {
+          ...account, privacy: { allowRequests, groupInvites, gameInvites },
+          playingProfile: { ...(account.playingProfile ?? emptyPlayingDetails), visibility },
+          profileRevision: (account.profileRevision ?? 0) + 1,
+        };
+        await save({ accounts: db.accounts.map((item) => item.id === next.id ? next : item) });
+        return playerSafety(next, peopleAccounts());
+      });
+      send(res, 200, result);
+      return;
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/people/block') {
+    const body = await readBody(req);
+    const targetId = playerProfileId(body.playerId);
+    if (!targetId || actorId === targetId || typeof body.blocked !== 'boolean') throw new GroupError('Choose another player.');
+    const result = await enqueue(async () => {
+      const { account } = requireSession();
+      if (!account.username) throw new GroupError('Choose a username first.', 403);
+      if (body.blocked && !peopleAccounts().some((item) => item.id === targetId && item.username)) {
+        throw new GroupError('This player is unavailable.', 404);
+      }
+      const ids = new Set(account.blockedPlayerIds);
+      if (body.blocked) ids.add(targetId);
+      else ids.delete(targetId);
+      const next = { ...account, blockedPlayerIds: [...ids] };
+      const requests = body.blocked ? db.playerRequests.filter(({ senderId, recipientId }) =>
+        !(senderId === actorId && recipientId === targetId) && !(senderId === targetId && recipientId === actorId)) : db.playerRequests;
+      await save({ accounts: db.accounts.map((item) => item.id === actorId ? next : item), playerRequests: requests });
+      return playerSafety(next, peopleAccounts());
+    });
+    send(res, 200, result);
+    return;
+  }
+
   if (req.method === 'GET' && url.pathname === '/people/search') {
     if (!actor.username) throw new GroupError('Choose a username before finding players.', 403);
     limitIdentityLookup(`search:${actor.id}`);
     send(res, 200, { player: findPlayer(actor, peopleAccounts(), url.searchParams.get('q') ?? '') });
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/people/discover') {
+    limitIdentityLookup(`search:${actor.id}`);
+    send(res, 200, discoverPlayers(actor, peopleAccounts(), db.playerRequests, await readBody(req)));
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/people/favorite') {
+    const body = await readBody(req);
+    if (typeof body.favorite !== 'boolean') throw new GroupError('Choose a valid favorite action.');
+    const result = await enqueue(async () => {
+      const { account } = requireSession();
+      const target = peopleAccounts().find((item) => item.id === body.playerId);
+      const requests = favoriteConnection(account, target, body.favorite === true, db.playerRequests);
+      if (requests !== db.playerRequests) await save({ playerRequests: requests });
+      return playerDirectory(account, peopleAccounts(), requests);
+    });
+    send(res, 200, result);
     return;
   }
 
@@ -398,7 +472,16 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
       } else if (body.type === 'request') {
         const recipient = peopleAccounts().find((item) => item.id === body.playerId);
         const playerRequests = requestPlayer(account, recipient, db.playerRequests);
-        if (playerRequests !== db.playerRequests) await save({ playerRequests });
+        if (playerRequests !== db.playerRequests) {
+          const now = Date.now();
+          const recent = (account.recentConnectionRequests ?? []).filter((at) => at > now - 86400000);
+          if (recent.length >= 20) throw new GroupError('Too many connection requests. Try again later.', 429);
+          account = { ...account, recentConnectionRequests: [...recent, now] };
+          await save({ playerRequests, accounts: db.accounts.map((item) => item.id === actorId ? account : item) });
+        }
+      } else if (body.type === 'cancel' || body.type === 'remove') {
+        const playerRequests = endConnection(actorId, string(body.requestId), body.type === 'remove', db.playerRequests);
+        await save({ playerRequests });
       } else if (body.type === 'respond' && typeof body.accept === 'boolean') {
         const playerRequests = respondToPlayer(actorId, string(body.requestId), body.accept, db.playerRequests);
         if (playerRequests !== db.playerRequests) await save({ playerRequests });
@@ -473,17 +556,66 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
     return;
   }
 
+  if (parts[0] === 'groups' && parts[2] === 'moderation' && parts.length === 3) {
+    const groupId = decodeURIComponent(parts[1]);
+    function restricted() {
+      return db.groupRestrictions.filter((item) => item.groupId === groupId).flatMap(({ playerId }) => {
+        const account = peopleAccounts().find((item) => item.id === playerId);
+        return account ? [{ id: playerId, name: account.name, username: account.username ?? null }] : [];
+      });
+    }
+    function requireCreator() {
+      const group = getGroup(groupId);
+      if (creatorId(group) !== requireSession().account.id) throw new GroupError('Only the group creator can manage membership.', 403);
+      return group;
+    }
+    if (req.method === 'GET') {
+      requireCreator();
+      send(res, 200, restricted());
+      return;
+    }
+    if (req.method === 'POST') {
+      const body = await readBody(req);
+      const result = await enqueue(async () => {
+        const group = requireCreator();
+        const playerId = playerProfileId(body.playerId);
+        if (!playerId || playerId === creatorId(group)) throw new GroupError('Choose another player.');
+        const hasRestriction = db.groupRestrictions.some((item) => item.groupId === groupId && item.playerId === playerId);
+        if (body.action === 'restrict') {
+          if (!isMember(group, playerId) || !peopleAccounts().some((item) => item.id === playerId)) {
+            throw new GroupError('This player is unavailable.', 404);
+          }
+          if (!hasRestriction) await save({ groupRestrictions: [...db.groupRestrictions, { groupId, playerId }] });
+        } else if (body.action === 'allow') {
+          if (hasRestriction) await save({ groupRestrictions: db.groupRestrictions.filter((item) => item.groupId !== groupId || item.playerId !== playerId) });
+        } else if (body.action === 'remove') {
+          const updated = removeGroupMember(group, playerId);
+          if (updated !== group) await saveGroup(updated);
+          return { group: viewGroup(updated, actorId), restricted: restricted() };
+        } else {
+          throw new GroupError('Choose a valid membership action.');
+        }
+        return { group: viewGroup(group, actorId), restricted: restricted() };
+      });
+      send(res, 200, result);
+      return;
+    }
+  }
+
   if (req.method === 'POST' && url.pathname === '/groups/join') {
     const body = await readBody(req);
     const group = await enqueue(async () => {
       const profile = toProfile(requireSession().account);
       const groupId = string(body.groupId);
-      if (groupId) return saveGroup(joinOpenGroup(getGroup(groupId), profile));
-      const invited = findByCode(db.groups.filter(groupAvailable), string(body.code));
+      const invited = groupId ? getGroup(groupId) : findByCode(db.groups.filter(groupAvailable), string(body.code));
+      if (!isMember(invited, profile.id) && db.groupRestrictions.some((item) => item.groupId === invited.id && item.playerId === profile.id)) {
+        throw new GroupError('This group is unavailable.', 403);
+      }
+      const joined = groupId ? joinOpenGroup(invited, profile) : joinGroup(invited, profile);
       if (body.sessionId !== undefined && !invited.sessions.some((session) => session.id === body.sessionId)) {
         throw new GroupError(missingInviteGameMessage, 404);
       }
-      return saveGroup(joinGroup(invited, profile));
+      return saveGroup(joined);
     });
     send(res, 200, { group });
     return;
@@ -603,6 +735,7 @@ async function load(file: string, demoMode: boolean): Promise<Db> {
     accounts: demoMode ? ensureDemoAccounts(accounts) : accounts,
     authSessions, pushJobs, playerRequests,
     usernameHolds: Array.isArray(parsed.usernameHolds) ? parsed.usernameHolds : [],
+    groupRestrictions: Array.isArray(parsed.groupRestrictions) ? parsed.groupRestrictions : [],
   };
   if (db.groups !== migratedGroups || migratedGroups.some((group, index) => group !== groups[index]) || db.accounts !== accounts) await persist(file, db);
   return db;

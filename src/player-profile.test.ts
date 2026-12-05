@@ -1,9 +1,17 @@
 import { inspectAvatarJpeg } from '../supabase/functions/player-avatar/jpeg';
 import {
-  avatarInitials, canSeePlayingDetails, emptyPlayingDetails, playerProfileLink, profileSuggestions, validatePlayerProfile,
+  avatarInitials, canSeePlayingDetails, emptyPlayingDetails, normalizeDisplayName, playerProfileLink, profileSuggestions, validatePlayerProfile,
 } from './player-profile';
 
 const profile = { ...emptyPlayingDetails, name: 'Dana Rivers', visibility: 'connections' };
+
+it('trims display names and counts Unicode code points consistently', () => {
+  const boundary = '🎾'.repeat(60);
+  expect(normalizeDisplayName(` ${boundary}	`)).toBe(boundary);
+  expect(normalizeDisplayName(boundary + 'A')).toBeNull();
+  expect(normalizeDisplayName(' 	')).toBeNull();
+  expect(normalizeDisplayName(123)).toBeNull();
+});
 
 it('validates name, bio, rating, choices, locality and structured availability', () => {
   expect(validatePlayerProfile(profile)).toEqual(profile);

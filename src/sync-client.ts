@@ -1,7 +1,8 @@
 import type { PlayerProfile, PlayerProfileUpdate } from './player-profile';
-import type { GroupCommand } from './groups';
+import type { GroupCommand, GroupModerationAction } from './groups';
 import type { InvitePreview, InviteTarget } from './invites';
-import type { PlayerAction, PlayerDirectory, PlayerIdentity } from './people';
+import type { PlayerAction, PlayerDirectory, PlayerIdentity, PlayerReport, PlayerSafety, ReportReason, SafetyPreferences } from './people';
+import type { DiscoveryPage, DiscoveryQuery } from './player-discovery';
 import type { AccountSession, AppState, Group, GroupSummary, GroupVisibility, Profile, ProfileUpdate, RegistrationInput } from './types';
 
 export class SyncError extends Error {
@@ -23,9 +24,11 @@ export type SyncClient = {
   createGroup(input: { name: string; venue: string; visibility: GroupVisibility }, token: string): Promise<Group>;
   importLegacy(legacy: AppState, token: string): Promise<Group>;
   join(code: string, token: string, sessionId?: string): Promise<Group>;
-  joinOpen(groupId: string, token: string): Promise<Group>;
+  joinOpen(groupId: string, token: string, sessionId?: string): Promise<Group>;
   leave(groupId: string, token: string): Promise<void>;
   act(groupId: string, action: Exclude<GroupCommand, { type: 'leave' }>, token: string): Promise<Group>;
+  groupRestrictions(groupId: string, token: string): Promise<PlayerIdentity[]>;
+  moderateGroup(groupId: string, playerId: string, action: GroupModerationAction, token: string): Promise<{ group: Group; restricted: PlayerIdentity[] }>;
   startCheckout(
     groupId: string,
     sessionId: string,
@@ -63,7 +66,16 @@ export type SyncClient = {
   savePlayerAvatar(photo: ArrayBuffer | null, revision: number, token: string): Promise<PlayerProfile>;
   playerDirectory(token: string): Promise<PlayerDirectory>;
   searchPlayer(username: string, token: string): Promise<PlayerIdentity | null>;
+  discoverPlayers(query: DiscoveryQuery, token: string): Promise<DiscoveryPage>;
+  setPlayerFavorite(playerId: string, favorite: boolean, token: string): Promise<PlayerDirectory>;
   actOnPeople(action: PlayerAction, token: string): Promise<PlayerDirectory>;
+  playerSafety(token: string): Promise<PlayerSafety>;
+  savePlayerSafety(preferences: SafetyPreferences, token: string): Promise<PlayerSafety>;
+  setPlayerBlock(playerId: string, blocked: boolean, token: string): Promise<PlayerSafety>;
+  playerReports?: {
+    list(token: string): Promise<PlayerReport[]>;
+    submit(playerId: string, reason: ReportReason, details: string, token: string): Promise<void>;
+  };
   demoAvailable(): Promise<boolean>;
   cardsConnected(): Promise<boolean>;
 };
@@ -110,6 +122,14 @@ export function httpSync(baseUrl: string): SyncClient {
       const body = await request<{ group: Group }>(`/groups/${encodeURIComponent(groupId)}`, token);
       return body.group;
     },
+    groupRestrictions(groupId, token) {
+      return request<PlayerIdentity[]>(`/groups/${encodeURIComponent(groupId)}/moderation`, token);
+    },
+    moderateGroup(groupId, playerId, action, token) {
+      return request<{ group: Group; restricted: PlayerIdentity[] }>(`/groups/${encodeURIComponent(groupId)}/moderation`, token, {
+        method: 'POST', body: JSON.stringify({ playerId, action }),
+      });
+    },
     async createGroup(input, token) {
       const body = await request<{ group: Group }>('/groups', token, {
         method: 'POST',
@@ -128,10 +148,10 @@ export function httpSync(baseUrl: string): SyncClient {
       });
       return body.group;
     },
-    async joinOpen(groupId, token) {
+    async joinOpen(groupId, token, sessionId) {
       const body = await request<{ group: Group }>('/groups/join', token, {
         method: 'POST',
-        body: JSON.stringify({ groupId }),
+        body: JSON.stringify({ groupId, sessionId }),
       });
       return body.group;
     },
@@ -249,8 +269,23 @@ export function httpSync(baseUrl: string): SyncClient {
       const body = await request<{ player: PlayerIdentity | null }>(`/people/search?q=${encodeURIComponent(username)}`, token);
       return body.player;
     },
+    discoverPlayers(query, token) {
+      return request<DiscoveryPage>('/people/discover', token, { method: 'POST', body: JSON.stringify(query) });
+    },
+    setPlayerFavorite(playerId, favorite, token) {
+      return request<PlayerDirectory>('/people/favorite', token, { method: 'POST', body: JSON.stringify({ playerId, favorite }) });
+    },
     actOnPeople(action, token) {
       return request<PlayerDirectory>('/people', token, { method: 'POST', body: JSON.stringify(action) });
+    },
+    playerSafety(token) {
+      return request<PlayerSafety>('/people/safety', token);
+    },
+    savePlayerSafety(preferences, token) {
+      return request<PlayerSafety>('/people/safety', token, { method: 'POST', body: JSON.stringify(preferences) });
+    },
+    setPlayerBlock(playerId, blocked, token) {
+      return request<PlayerSafety>('/people/block', token, { method: 'POST', body: JSON.stringify({ playerId, blocked }) });
     },
     async demoAvailable() {
       const body = await request<{ demoMode?: boolean }>('/health');

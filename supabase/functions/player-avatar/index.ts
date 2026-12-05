@@ -88,7 +88,12 @@ Deno.serve(async (request) => {
   const query = new URL(request.url).searchParams;
   try {
     if (query.get('sweep') === '1') {
-      if (request.method !== 'POST' || authorization !== `Bearer ${service}`) throw new RequestError('Sign in to continue.', 401);
+      const cleanupToken = Deno.env.get('AVATAR_CLEANUP_TOKEN');
+      const scheduler = cleanupToken !== undefined && cleanupToken.length >= 32
+        && authorization === `Bearer ${cleanupToken}`;
+      if (request.method !== 'POST' || (!scheduler && authorization !== `Bearer ${service}`)) {
+        throw new RequestError('Sign in to continue.', 401);
+      }
       await cleanup();
       return json({ ok: true });
     }

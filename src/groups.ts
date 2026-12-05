@@ -234,6 +234,24 @@ export function removeAccountFromGroups(groups: Group[], actorId: string): Group
   });
 }
 
+export type GroupModerationAction = 'remove' | 'restrict' | 'allow';
+
+export function removeGroupMember(group: Group, playerId: string, now = Date.now()): Group {
+  if (!isMember(group, playerId) || isCreator(group, playerId)) return group;
+  const latestToday = new Date(now + 14 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return {
+    ...group,
+    members: group.members.filter((member) => member.id !== playerId),
+    sessions: group.sessions.map((session) => {
+      const committed = session.rsvps[playerId] === 'in' && (session.totalCost > 0 || session.fixedPerPlayer > 0 || (session.feeLocked ?? 0) > 0);
+      const paid = session.paid?.[playerId] || session.payments?.some((record) => record.memberId === playerId && record.voidedAt == null);
+      return session.date > latestToday && session.canceledAt == null && !committed && !paid
+        ? applyRsvp(session, playerId, '', { toggle: false }) : session;
+    }),
+    settings: clearDelegate(group.settings, playerId),
+  };
+}
+
 export function leaveGroup(group: Group, actorId: string): Group {
   if (isCreator(group, actorId)) throw new GroupError('The person who created this group stays in it.');
   if (!isMember(group, actorId)) throw new GroupError('You are not in this group.', 403);
@@ -246,13 +264,11 @@ export function leaveGroup(group: Group, actorId: string): Group {
   };
 }
 
-type JoinOptions = { claimGuestByName?: boolean };
-
-export function joinOpenGroup(group: Group, person: Profile, options?: JoinOptions): Group {
+export function joinOpenGroup(group: Group, person: Profile): Group {
   if (group.visibility !== 'public' && !isMember(group, person.id)) {
     throw new GroupError('This group is private.', 403);
   }
-  return joinGroup(group, person, options);
+  return joinGroup(group, person);
 }
 
 export function findByCode(groups: Group[], code: string): Group {
@@ -262,10 +278,11 @@ export function findByCode(groups: Group[], code: string): Group {
   return group;
 }
 
-export function joinGroup(group: Group, person: Profile, { claimGuestByName = true }: JoinOptions = {}): Group {
+export function joinGroup(group: Group, person: Profile): Group {
   const name = person.name.trim();
   if (!name || !person.id) throw new GroupError('Add your name first.');
   const already = group.members.find((member) => member.id === person.id);
+  if (already?.guest) throw new GroupError('This guest record needs a separate ID before you can join.', 409);
   if (already) {
     return {
       ...group,
@@ -274,18 +291,6 @@ export function joinGroup(group: Group, person: Profile, { claimGuestByName = tr
           ? { ...member, name, guest: false, venmo: member.venmo || normalizeHandle(person.venmo), cashapp: member.cashapp || normalizeHandle(person.cashapp) }
           : member,
       ),
-    };
-  }
-  const guest = claimGuestByName && group.members.find((member) => member.guest && member.name.trim().toLowerCase() === name.toLowerCase());
-  if (guest) {
-    return {
-      ...group,
-      members: group.members.map((member) =>
-        member.id === guest.id
-          ? { ...member, id: person.id, name, guest: false, role: 'player', venmo: normalizeHandle(person.venmo) || member.venmo, cashapp: normalizeHandle(person.cashapp) || member.cashapp }
-          : member,
-      ),
-      sessions: group.sessions.map((session) => movePlayerId(session, guest.id, person.id)),
     };
   }
   return {
@@ -690,25 +695,4 @@ function toMember(person: Partial<Member> & { id?: string; name: string }, role:
     venmo: normalizeHandle(person.venmo),
     cashapp: normalizeHandle(person.cashapp),
   };
-}
-
-function movePlayerId(session: Session, from: string, to: string): Session {
-  const next: Session = {
-    ...session,
-    rsvps: { ...(session.rsvps || {}) },
-    waitlistOrder: [...(session.waitlistOrder || [])],
-    inOrder: [...(session.inOrder || [])],
-    payments: paymentRecords(session).map((payment) => payment.memberId === from ? { ...payment, memberId: to } : payment),
-  };
-  if (next.rsvps[from]) {
-    next.rsvps[to] = next.rsvps[from];
-    delete next.rsvps[from];
-  }
-  if (session.waitlistPromotions?.[from]) {
-    next.waitlistPromotions = { ...session.waitlistPromotions, [to]: true };
-    delete next.waitlistPromotions[from];
-  }
-  next.waitlistOrder = next.waitlistOrder.map((id) => (id === from ? to : id));
-  next.inOrder = next.inOrder.map((id) => (id === from ? to : id));
-  return next;
 }
