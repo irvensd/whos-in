@@ -147,10 +147,12 @@ begin
   set local role authenticated;
   perform public.save_group(jsonb_build_object('id','safety-group','code','SAFE03','createdBy',a,'visibility','private',
     'name','Safety fixture','settings','{}'::jsonb,'members',jsonb_build_array(
-      jsonb_build_object('id',a,'name','Host','guest',false,'role','organizer'),
-      jsonb_build_object('id',b,'name','Player','guest',false,'role','player'),
-      jsonb_build_object('id',c,'name','Member','guest',false,'role','player')),
+      jsonb_build_object('id',a,'name','Host','guest',false,'role','organizer')),
     'sessions',jsonb_build_array(old_game,free_game,paid_game)),null);
+  perform set_config('request.jwt.claim.sub',b::text,true);
+  perform public.join_group('SAFE03');
+  perform set_config('request.jwt.claim.sub',c::text,true);
+  perform public.join_group('SAFE03');
   perform set_config('request.jwt.claim.sub',b::text,true);
   if not public.is_group_member('safety-group') then raise exception 'Personal block removed membership'; end if;
   begin

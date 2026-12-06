@@ -117,6 +117,13 @@ export default function GroupScreen() {
             }}
           />
         ) : null}
+        {creator && store.groupInvitations && profile.username ? (
+          <Row>
+            <Button label="Invite players" onPress={() => router.push({ pathname: '/group/[id]/invitations', params: { id: group.id, compose: '1' } })} />
+            <Button label="Manage invitations" variant="secondary"
+              onPress={() => router.push({ pathname: '/group/[id]/invitations', params: { id: group.id } })} />
+          </Row>
+        ) : null}
         {creator ? (
           <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push(`/group/${group.id}/settings`)}>
             <Text style={textStyles.strong}>Group settings</Text>

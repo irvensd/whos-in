@@ -51,13 +51,16 @@ select pg_temp.save(jsonb_build_object(
   'id', 'group-one', 'name', 'Permission fixtures', 'code', 'WEEK01', 'visibility', 'public',
   'createdBy', :'host', 'venue', 'Court', 'settings', '{}'::jsonb,
   'members', jsonb_build_array(
-    jsonb_build_object('id', :'host','name','Host','role','organizer','guest',false),
-    jsonb_build_object('id', :'player','name','Player','role','player','guest',false),
-    jsonb_build_object('id', :'delegate','name','Delegate','role','player','guest',false)),
+    jsonb_build_object('id', :'host','name','Host','role','organizer','guest',false)),
   'sessions', '[{"id":"game-one","date":"2026-12-03","time":"19:00","venue":"Court",
     "courts":1,"cap":4,"totalCost":16,"splitMode":"even","fixedPerPlayer":0,"createdAt":1,
     "rsvps":{},"inOrder":[],"waitlistOrder":[],"payments":[]}]'::jsonb
 ), null);
+set request.jwt.claim.sub = :'player';
+select public.join_group('WEEK01');
+set request.jwt.claim.sub = :'delegate';
+select public.join_group('WEEK01');
+set request.jwt.claim.sub = :'host';
 
 -- The host records two payments, then voids one. Compare exact record arrays
 -- to check that amount, method, recorder, and void history all survive.

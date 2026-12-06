@@ -212,13 +212,44 @@ Favorites are private, persist across sessions, and are cleared with the
 relationship. Recently connected sorting uses the saved acceptance time
 when available. Your selected order is stored on this device for this
 account. The reusable player selector verifies its selections online and
-returns account IDs to its caller. A future direct invitation action must
-recheck eligibility when it saves the invitation.
+returns account IDs to its caller. Direct invitation commands independently
+verify eligibility before saving.
 
 Stage the recovered display-name, transactional join, player safety, and
 group moderation migrations before applying the discovery migration.
 Use a development build pointed at the same schema for testing. Keep
 server-side safety and discovery guards enabled during a client rollback.
+
+## Direct group invitations
+
+Group creators can invite during group creation, from an existing group's
+invitation screen, or from another player's profile. Use the connection picker
+for favorites or accepted connections, or look up a registered player's exact
+username when their group-invitation preferences allow it. Send up to 20 at
+a time. If any sends fail, retry those players from the outcome screen.
+
+Players receive invitations under **Home → Invitations**. A pending invitation
+shows the group name, visibility, home court, aggregate member count, inviter,
+and expiration. Accepting joins that group through the standard membership
+transaction. Declining leaves the connection intact. External codes and links
+continue to use their existing join flow.
+
+The creator can review pending, accepted, declined, canceled, and expired
+invitations from **Manage invitations**. Pending invitations expire after
+seven days. A declined or canceled invitation has a 24-hour cooldown before
+the creator can send a new invitation to the same player for that group. A
+creator can send up to 60 new invitations per rolling day across their groups.
+Disconnecting, changing invitation preferences, blocking, or restricting a
+player cancels pending invitations when the new policy forbids the invitation.
+Closed history is available for 90 days.
+
+Direct invitations require the updated Supabase app and schema. The HTTP and
+offline flows continue to support their existing features, including external
+invitation codes and links when connected. Apply the migration before enabling
+the new client on the hosted project. Install the optional cleanup job with
+`supabase/ops/schedule-group-invite-retention.sql` and verify a successful run
+in `cron.job_run_details`. For client rollback, restore the previous client
+and retain the database migration and membership protections.
 
 ## Staging on two phones
 

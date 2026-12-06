@@ -17,6 +17,7 @@ import { normalizeHandle } from './logic';
 import { presentInvitePreview, readInvite, type InviteParams } from './invites';
 import { claimableUsername, usernameClaimHelp, type PlayerDirectory, type PlayerIdentity, type PlayerReport, type PlayerSafety } from './people';
 import type { DiscoveryPage } from './player-discovery';
+import type { EligibleInvitationGroup, GroupInvitationHistory, GroupInvitationInbox, GroupInviteStatus } from './group-invitations';
 import { recoveryCredentials } from './recovery';
 import { verificationCredentials } from './verification';
 import { SyncError, type SyncClient } from './sync-client';
@@ -202,6 +203,43 @@ export function supabaseSync(): SyncClient {
       const person = await profile();
       const group = createGroup({ owner: person, name: input.name, venue: input.venue, visibility: input.visibility });
       return commit(group, null);
+    },
+    groupInvitations: {
+      async create(input, requestId) {
+        const person = await profile();
+        const group = { ...createGroup({ owner: person, ...input }), id: requestId };
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const { data, error } = await supabase.rpc('create_invitable_group', { next_body: group });
+          if (!error) return remember(data as StoredGroup);
+          if (error.code !== '23505' || attempt === 4) fail(error);
+          group.code = createGroupCode();
+        }
+        throw new SyncError('Could not create the group.');
+      },
+      eligiblePlayers(groupId, playerIds) {
+        return peopleRpc<string[]>('eligible_group_invite_players', { target_group: groupId, candidates: playerIds });
+      },
+      eligibleGroups(playerId) {
+        return peopleRpc<EligibleInvitationGroup[]>('eligible_group_invite_groups', { target_player: playerId });
+      },
+      async send(groupId, playerId, requestId) {
+        const result = await peopleRpc<{ status: GroupInviteStatus }>('send_group_invitation', {
+          target_group: groupId, target_player: playerId, request_key: requestId,
+        });
+        return result.status;
+      },
+      inbox() {
+        return peopleRpc<GroupInvitationInbox>('incoming_group_invitations');
+      },
+      history(groupId, page) {
+        return peopleRpc<GroupInvitationHistory>('group_invitation_history', { target_group: groupId, page });
+      },
+      async respond(invitationId, decision) {
+        const result = await peopleRpc<{ status: GroupInviteStatus; group: StoredGroup | null }>('respond_group_invitation', {
+          invitation_id: invitationId, decision,
+        });
+        return { status: result.status, group: result.group ? remember(result.group) : null };
+      },
     },
     async importLegacy(legacy) {
       const person = await profile();

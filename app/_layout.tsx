@@ -55,10 +55,13 @@ export default function RootLayout() {
         <Stack.Screen name="search" options={{ title: 'Search groups' }} />
         <Stack.Screen name="players" options={{ title: 'Players' }} />
         <Stack.Screen name="invite" options={{ title: 'Invite' }} />
+        <Stack.Screen name="invitations" options={{ title: 'Invitations' }} />
+        <Stack.Screen name="invite-player" options={{ title: 'Invite to group' }} />
         <Stack.Screen name="join/index" options={{ title: 'Join a group' }} />
         <Stack.Screen name="join/[code]" options={{ title: 'Join a group' }} />
         <Stack.Screen name="group/[id]/index" options={{ title: 'Group' }} />
         <Stack.Screen name="group/[id]/settings" options={{ title: 'Group settings' }} />
+        <Stack.Screen name="group/[id]/invitations" options={{ title: 'Manage invitations' }} />
         <Stack.Screen name="group/[id]/new" options={{ title: 'Schedule game' }} />
         <Stack.Screen name="group/[id]/session/[sessionId]/index" options={{ title: 'Day' }} />
         <Stack.Screen name="group/[id]/session/[sessionId]/edit" options={{ title: 'Edit day' }} />

@@ -11,6 +11,7 @@ import { CourtPayLinks } from '../src/components/CourtPay';
 import { DemoAccountSwitcher } from '../src/components/SignInForm';
 import { Button, Card, Flash, Hero, Hint, Row, Screen, SectionLabel, textStyles } from '../src/components/ui';
 import { useApp } from '../src/context';
+import { GroupInvitationsEntry } from '../src/components/GroupInvitationControls';
 import { demoPeople } from '../src/demo';
 import { canRunWeek, isCreator } from '../src/groups';
 import { askMaybesText, courtPayLinks, courtPayText, formatSessionWhen, formatWeekday, nightBeforeSummary, owesSummary, playerOweLine, replyForTap, sessionStats } from '../src/logic';
@@ -105,6 +106,7 @@ export default function HomeScreen() {
           <Flash text={flash} />
           {!profile.username ? <Button label="Choose a username" onPress={() => router.push('/username-setup')} /> : null}
           <Button label="Find players" variant="secondary" style={{ flex: 0 }} onPress={() => router.push('/players')} />
+          <GroupInvitationsEntry key={profile.id} />
           {!online ? <Hint>Other phones can't see changes until Who's In is reachable.</Hint> : null}
           {state.groups.length === 0 ? (
             <Welcome

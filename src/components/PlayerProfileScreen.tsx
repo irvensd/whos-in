@@ -176,6 +176,7 @@ export function PlayerProfileScreen({ target }: { target: string | null }) {
         ) : (
           <>
             <ConnectionActions profile={profile} busy={busy} onAction={changeConnection} />
+            {store.groupInvitations ? <InvitePlayerToGroup key={profile.id} playerId={profile.id} /> : null}
             <Button label={showActions ? 'Close player actions' : 'Player actions'} variant="secondary" onPress={() => setShowActions(!showActions)} />
             {showActions ? (
               <View style={{ gap: 12 }}>
@@ -200,6 +201,22 @@ export function PlayerProfileScreen({ target }: { target: string | null }) {
       {details && profile.owner ? <ProfileCompletion key={profile.id} details={details} id={profile.id} /> : null}
     </ProfileScroll>
   );
+}
+
+function InvitePlayerToGroup({ playerId }: { playerId: string }) {
+  const { store } = useApp();
+  const router = useRouter();
+  const [eligible, setEligible] = useState(false);
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    void store.groupInvitations?.eligibleGroups(playerId).then((groups) => {
+      if (active) setEligible(groups.length > 0);
+    }).catch(() => { if (active) setEligible(false); });
+    return () => { active = false; setEligible(false); };
+  }, [store, playerId]));
+
+  return eligible ? <Button label="Invite to group" variant="secondary"
+    onPress={() => router.push({ pathname: '/invite-player', params: { playerId } })} /> : null;
 }
 
 function ConnectionActions({ profile, busy, onAction }: {

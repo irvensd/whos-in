@@ -3,9 +3,10 @@ import { isDemoProfile } from './demo';
 import { applyGroupAction, emptyLocal, isMember, type GroupCommand, type GroupDefaults, type GroupModerationAction } from './groups';
 import { STORAGE_KEY, emptyState } from './logic';
 import { cacheOwnPaymentStatus } from './payments';
-import { claimableUsername, normalizeUsername, usernameClaimHelp, usernameHelp, type PlayerAction, type ReportReason, type SafetyPreferences } from './people';
+import { claimableUsername, normalizeUsername, usernameClaimHelp, usernameHelp, type PlayerAction, type PlayerIdentity, type ReportReason, type SafetyPreferences } from './people';
 import type { DiscoveryQuery } from './player-discovery';
-import { isSyncUnavailable, SyncError, type SyncClient } from './sync-client';
+import { sendInvitations, type GroupInviteDecision } from './group-invitations';
+import { isSyncUnavailable, SyncError, type GroupCreationInput, type SyncClient } from './sync-client';
 import type { InviteTarget } from './invites';
 import type { AccountSession, AppState, Group, GroupVisibility, KeyValueStorage, LocalState, ManualPaymentMethod, Profile, ProfileUpdate, RegistrationInput, RsvpReply, Session, SessionDraft } from './types';
 
@@ -178,6 +179,7 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     return directory;
   }
 
+  const invitationClient = client.groupInvitations;
   return {
     getState(): LocalState {
       return state;
@@ -298,6 +300,32 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     async createGroup(input: { name: string; venue: string; visibility: GroupVisibility }) {
       return replaceGroup(await withSession((token) => client.createGroup(input, token)));
     },
+    groupInvitations: invitationClient ? {
+      async create(input: GroupCreationInput, requestId: string) {
+        return replaceGroup(await withSession((token) => invitationClient.create(input, requestId, token)));
+      },
+      eligiblePlayers(groupId: string | null, playerIds: string[]) {
+        return withSession((token) => invitationClient.eligiblePlayers(groupId, playerIds, token));
+      },
+      eligibleGroups(playerId: string) {
+        return withSession((token) => invitationClient.eligibleGroups(playerId, token));
+      },
+      send(groupId: string, players: PlayerIdentity[], requestId: string) {
+        return withSession((token) => sendInvitations(players,
+          (playerId) => invitationClient.send(groupId, playerId, requestId, token)));
+      },
+      inbox() {
+        return withSession((token) => invitationClient.inbox(token));
+      },
+      history(groupId: string, page = 0) {
+        return withSession((token) => invitationClient.history(groupId, page, token));
+      },
+      async respond(invitationId: string, decision: GroupInviteDecision) {
+        const result = await withSession((token) => invitationClient.respond(invitationId, decision, token));
+        if (result.group) replaceGroup(result.group);
+        return result;
+      },
+    } : undefined,
     async search(query: string) {
       return withSession((token) => client.search(query, token));
     },

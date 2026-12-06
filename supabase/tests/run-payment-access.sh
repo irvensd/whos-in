@@ -154,3 +154,114 @@ wait "$favorite_race" || { cat "$root/favorite-race.log" >&2; exit 1; }
 wait "$removal_race" || { cat "$root/removal-race.log" >&2; exit 1; }
 [[ "$(sql -Atc "select count(*) from whosin_private.player_favorites where owner_id = '59000000-0000-4000-8000-000000000001'")" = 0 ]]
 echo "Concurrent favoriting and removal left no stale favorite."
+sql -f "$here/group-invitations.sql"
+
+sql >/dev/null <<'SQL'
+insert into auth.users(id,email,raw_user_meta_data) values
+  ('61000000-0000-4000-8000-000000000001','host-invite-race@example.test','{"name":"Race Host"}'),
+  ('61000000-0000-4000-8000-000000000002','player-invite-race@example.test','{"name":"Race Player"}');
+update public.profiles set username='invite_race_' || right(id::text,1)
+  where id::text like '61000000-0000-4000-8000-%';
+set role authenticated;
+set request.jwt.claim.sub = '61000000-0000-4000-8000-000000000002';
+select public.save_player_safety('connections',true,'players','connections');
+set request.jwt.claim.sub = '61000000-0000-4000-8000-000000000001';
+select public.create_invitable_group(
+  '{"id":"g_inviterace","name":"Invitation race","code":"GRACE1","visibility":"private",
+   "createdBy":"61000000-0000-4000-8000-000000000001",
+   "members":[{"id":"61000000-0000-4000-8000-000000000001","name":"Race Host","role":"organizer","guest":false}],
+   "sessions":[],"settings":{}}');
+SQL
+concurrent_invite() {
+  sql -v request_key="$1" <<'SQL'
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '61000000-0000-4000-8000-000000000001';
+select public.send_group_invitation('g_inviterace','61000000-0000-4000-8000-000000000002', :'request_key');
+select pg_sleep(0.2);
+commit;
+SQL
+}
+concurrent_invite concurrent_request_a >"$root/invite-a.log" 2>&1 &
+invite_a=$!
+concurrent_invite concurrent_request_b >"$root/invite-b.log" 2>&1 &
+invite_b=$!
+wait "$invite_a" || { cat "$root/invite-a.log" >&2; exit 1; }
+wait "$invite_b" || { cat "$root/invite-b.log" >&2; exit 1; }
+[[ "$(sql -Atc "select count(*) from whosin_private.group_invitations where group_id = 'g_inviterace'")" = 1 ]]
+invitation_id="$(sql -Atc "select id from whosin_private.group_invitations where group_id = 'g_inviterace'")"
+concurrent_response() {
+  sql -v invite_id="$invitation_id" -v actor="$1" -v decision="$2" <<'SQL'
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub',:'actor',true);
+select public.respond_group_invitation(:'invite_id', :'decision');
+select pg_sleep(0.2);
+commit;
+SQL
+}
+concurrent_response 61000000-0000-4000-8000-000000000002 accept >"$root/invite-accept.log" 2>&1 &
+invite_accept=$!
+concurrent_response 61000000-0000-4000-8000-000000000001 cancel >"$root/invite-cancel.log" 2>&1 &
+invite_cancel=$!
+wait "$invite_accept" || { cat "$root/invite-accept.log" >&2; exit 1; }
+wait "$invite_cancel" || { cat "$root/invite-cancel.log" >&2; exit 1; }
+[[ "$(sql -Atc "select (i.status in ('accepted','canceled') and
+  (i.status = 'accepted') = exists(select from public.group_members m where m.group_id = i.group_id and m.user_id = i.recipient_id))
+  and (i.status = 'accepted') = (i.recipient_id = any(public.member_ids(g.body)))
+  from whosin_private.group_invitations i join public.groups g on g.id = i.group_id where group_id = 'g_inviterace'")" = t ]]
+echo "Concurrent sends and competing accept/cancel preserved invitation and membership invariants."
+
+# Independent groups and player pairs still share a sender's daily cap.
+sql >/dev/null <<'SQL'
+insert into auth.users(id,email) values
+  ('61000000-0000-4000-8000-000000000003','rate-a@example.test'),
+  ('61000000-0000-4000-8000-000000000004','rate-b@example.test');
+update public.profiles set username='invite_race_' || right(id::text,1)
+  where id in ('61000000-0000-4000-8000-000000000003','61000000-0000-4000-8000-000000000004');
+insert into whosin_private.group_invitations(group_id,sender_id,recipient_id,request_id,status,closed_at,expires_at)
+select 'g_inviterace','61000000-0000-4000-8000-000000000001','61000000-0000-4000-8000-000000000002',
+  'rate-fixture-' || n,'declined',now(),now()+interval '1 day' from generate_series(1,58) n;
+set role authenticated;
+set request.jwt.claim.sub = '61000000-0000-4000-8000-000000000003';
+select public.save_player_safety('connections',true,'players','connections');
+set request.jwt.claim.sub = '61000000-0000-4000-8000-000000000004';
+select public.save_player_safety('connections',true,'players','connections');
+set request.jwt.claim.sub = '61000000-0000-4000-8000-000000000001';
+select public.create_invitable_group(jsonb_build_object(
+  'id','g_ratecheck' || n,'name','Rate check ' || n,'code','GRATE' || n,'visibility','private',
+  'createdBy',auth.uid(),'members',jsonb_build_array(jsonb_build_object(
+    'id',auth.uid(),'name','Race Host','role','organizer','guest',false)),
+  'sessions','[]'::jsonb,'settings','{}'::jsonb))
+from generate_series(3,4) n;
+SQL
+rate_limited_send() {
+  sql -v group_id="g_ratecheck$1" -v recipient="61000000-0000-4000-8000-00000000000$1" <<'SQL'
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '61000000-0000-4000-8000-000000000001';
+set local lock_timeout = '2s';
+\set VERBOSITY verbose
+select public.send_group_invitation(:'group_id',:'recipient','rate-concurrent');
+select pg_sleep(0.2);
+commit;
+SQL
+}
+rate_limited_send 3 >"$root/rate-a.log" 2>&1 &
+rate_a=$!
+rate_limited_send 4 >"$root/rate-b.log" 2>&1 &
+rate_b=$!
+rate_status_a=0
+rate_status_b=0
+wait "$rate_a" || rate_status_a=$?
+wait "$rate_b" || rate_status_b=$?
+if [[ "$rate_status_a" = 0 && "$rate_status_b" = 3 ]] && grep -q PT429 "$root/rate-b.log"; then
+  :
+elif [[ "$rate_status_a" = 3 && "$rate_status_b" = 0 ]] && grep -q PT429 "$root/rate-a.log"; then
+  :
+else
+  cat "$root/rate-a.log" "$root/rate-b.log" >&2
+  exit 1
+fi
+[[ "$(sql -Atc "select count(*) from whosin_private.group_invitations where sender_id = '61000000-0000-4000-8000-000000000001'")" = 60 ]]
+echo "Concurrent sends in different groups enforced the same sender rate cap."

@@ -3,6 +3,7 @@ import type { GroupCommand, GroupModerationAction } from './groups';
 import type { InvitePreview, InviteTarget } from './invites';
 import type { PlayerAction, PlayerDirectory, PlayerIdentity, PlayerReport, PlayerSafety, ReportReason, SafetyPreferences } from './people';
 import type { DiscoveryPage, DiscoveryQuery } from './player-discovery';
+import type { EligibleInvitationGroup, GroupInvitationHistory, GroupInvitationInbox, GroupInviteDecision, GroupInviteStatus } from './group-invitations';
 import type { AccountSession, AppState, Group, GroupSummary, GroupVisibility, Profile, ProfileUpdate, RegistrationInput } from './types';
 
 export class SyncError extends Error {
@@ -17,11 +18,23 @@ export function isSyncUnavailable(error: unknown): boolean {
 }
 
 export type Registration = AccountSession | { verificationRequired: true };
+export type GroupCreationInput = { name: string; venue: string; visibility: GroupVisibility };
+export type GroupInvitationClient = {
+  create(input: GroupCreationInput, requestId: string, token: string): Promise<Group>;
+  eligiblePlayers(groupId: string | null, playerIds: string[], token: string): Promise<string[]>;
+  eligibleGroups(playerId: string, token: string): Promise<EligibleInvitationGroup[]>;
+  send(groupId: string, playerId: string, requestId: string, token: string): Promise<GroupInviteStatus>;
+  inbox(token: string): Promise<GroupInvitationInbox>;
+  history(groupId: string, page: number, token: string): Promise<GroupInvitationHistory>;
+  respond(invitationId: string, decision: GroupInviteDecision, token: string): Promise<{ status: GroupInviteStatus; group: Group | null }>;
+};
+
 export type SyncClient = {
   list(token: string): Promise<Group[]>;
   search(query: string, token: string): Promise<GroupSummary[]>;
   open(groupId: string, token: string): Promise<Group>;
-  createGroup(input: { name: string; venue: string; visibility: GroupVisibility }, token: string): Promise<Group>;
+  createGroup(input: GroupCreationInput, token: string): Promise<Group>;
+  groupInvitations?: GroupInvitationClient;
   importLegacy(legacy: AppState, token: string): Promise<Group>;
   join(code: string, token: string, sessionId?: string): Promise<Group>;
   joinOpen(groupId: string, token: string, sessionId?: string): Promise<Group>;
