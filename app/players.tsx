@@ -3,7 +3,7 @@ import { Redirect, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { NetworkPlayerRow } from '../src/components/NetworkPlayerRow';
-import { Button, Card, Chip, Confirm, Field, Flash, Hint, Row, Screen, SectionLabel, textStyles } from '../src/components/ui';
+import { Button, Card, Chip, Field, Flash, Hint, Row, Screen, SectionLabel } from '../src/components/ui';
 import { useApp } from '../src/context';
 import type { PlayerAction, PlayerConnection, PlayerDirectory, PlayerIdentity } from '../src/people';
 import { normalizeDiscoveryQuery, rankPlayer, sortConnections, type ConnectionSort, type DiscoveryFilters } from '../src/player-discovery';
@@ -37,6 +37,7 @@ function Players({ accountId }: { accountId: string }) {
   const [tab, setTab] = useState<typeof tabs[number]>('Connections');
   const [search, setSearch] = useState('');
   const [connectionSearch, setConnectionSearch] = useState('');
+  const [sortOpen, setSortOpen] = useState(false);
   const [sort, setSort] = useState<ConnectionSort>('favorites');
   const [filters, setFilters] = useState<DiscoveryFilters>({});
   const [filtering, setFiltering] = useState(false);
@@ -117,17 +118,14 @@ function Players({ accountId }: { accountId: string }) {
   const connections = sortConnections(allConnections.filter(({ player }) => rankPlayer(player, normalized) >= 0), sort);
   const favorites = connections.filter((connection) => connection.favorite);
 
-  function connectionRow(connection: PlayerConnection, canRemove: boolean) {
+  function connectionRow(connection: PlayerConnection) {
     return (
       <NetworkPlayerRow key={connection.player.id} player={connection.player}
         action={<Pressable accessibilityRole="button" accessibilityState={{ selected: Boolean(connection.favorite), disabled: busy }}
           accessibilityLabel={`${connection.favorite ? 'Remove from favorites' : 'Add to favorites'} · ${connection.player.name}`}
           disabled={busy} style={styles.star} onPress={() => favorite(connection)}>
           <Text style={[styles.starText, connection.favorite && styles.starOn]}>{connection.favorite ? '★' : '☆'}</Text>
-        </Pressable>}>
-        {canRemove ? <Confirm label="Remove connection" prompt={`Remove your connection with ${connection.player.name}?`}
-          confirmLabel="Remove" cancelLabel="Keep connection" onConfirm={() => action({ type: 'remove', requestId: connection.requestId })} subtle /> : null}
-      </NetworkPlayerRow>
+        </Pressable>} />
     );
   }
 
@@ -136,7 +134,7 @@ function Players({ accountId }: { accountId: string }) {
       <View accessibilityRole="tablist" style={styles.tabs}>
         {tabs.map((name) => <Pressable accessibilityRole="tab" accessibilityState={{ selected: tab === name }}
           key={name} onPress={() => { setTab(name); setMessage(''); }} style={[styles.tab, tab === name && styles.tabOn]}>
-          <Text style={textStyles.strong}>{name}</Text>
+          <Text style={[styles.smallText, tab === name && styles.tabLabelOn]}>{name}</Text>
         </Pressable>)}
       </View>
       <Flash text={message} />
@@ -144,12 +142,36 @@ function Players({ accountId }: { accountId: string }) {
         <Card>
           <Field label="Search connections" placeholder="Players or usernames" autoCapitalize="none"
             value={connectionSearch} onChangeText={setConnectionSearch} />
-          <View style={styles.options}>{sorts.map(({ key, label }) => <Chip key={key} label={label} on={sort === key} tone="in"
-            onPress={() => { setSort(key); void AsyncStorage.setItem(sortKey, key).catch(() => undefined); }} />)}</View>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: sortOpen }} style={styles.sort}
+            onPress={() => setSortOpen(!sortOpen)}>
+            <Text style={styles.smallText}>{'Sort · ' + sorts.find(({ key }) => key === sort)?.label}</Text>
+            <Text style={styles.smallText}>{sortOpen ? '⌃' : '⌄'}</Text>
+          </Pressable>
+          {sortOpen ? <View style={styles.sortMenu}>{sorts.map(({ key, label }) => (
+            <Pressable key={key} accessibilityRole="radio" accessibilityState={{ checked: sort === key }}
+              style={styles.sortOption} onPress={() => {
+                setSort(key);
+                setSortOpen(false);
+                void AsyncStorage.setItem(sortKey, key).catch(() => undefined);
+              }}>
+              <Text style={styles.smallText}>{label}</Text>
+              {sort === key ? <Text style={styles.smallText}>✓</Text> : null}
+            </Pressable>
+          ))}</View> : null}
           {!directory ? <DirectoryNotice error={error} retry={() => refresh.current()} /> : null}
-          {favorites.length ? <><SectionLabel>Favorites</SectionLabel>{favorites.map((connection) => connectionRow(connection, false))}</> : null}
-          {directory ? <SectionLabel>{`All connections (${connections.length})`}</SectionLabel> : null}
-          {connections.map((connection) => connectionRow(connection, true))}
+          {favorites.length > 0 && sort === 'favorites' ? (
+            <>
+              <SectionLabel>Favorites</SectionLabel>
+              {favorites.map(connectionRow)}
+              {connections.length > favorites.length ? <SectionLabel>Other connections</SectionLabel> : null}
+              {connections.filter((connection) => !connection.favorite).map(connectionRow)}
+            </>
+          ) : directory && connections.length > 0 ? (
+            <>
+              <SectionLabel>{`Connections (${connections.length})`}</SectionLabel>
+              {connections.map(connectionRow)}
+            </>
+          ) : null}
           {directory && !connections.length ? <Hint>{allConnections.length ? 'No connections match your search.' : 'Find a player in Discover to start connecting.'}</Hint> : null}
         </Card>
       ) : null}
@@ -226,7 +248,7 @@ function FilterPanel({ value, onChange }: { value: DiscoveryFilters; onChange: (
   function choices<K extends 'skill' | 'style' | 'format' | 'availability'>(key: K, label: string, items: readonly NonNullable<DiscoveryFilters[K]>[]): ReactNode {
     return <View style={styles.requests}>
       <SectionLabel>{label}</SectionLabel>
-      <View style={styles.options}>{items.map((item) => <Chip key={item} label={item} on={value[key] === item} tone="in"
+      <View style={styles.options}>{items.map((item) => <Chip key={item} label={item} on={value[key] === item} tone="in" style={styles.filterChip}
         onPress={() => onChange({ ...value, [key]: value[key] === item ? undefined : item })} />)}</View>
     </View>;
   }
@@ -244,12 +266,18 @@ function FilterPanel({ value, onChange }: { value: DiscoveryFilters; onChange: (
 
 const styles = StyleSheet.create({
   content: { alignSelf: 'center', width: '100%', maxWidth: 620, paddingVertical: 12, paddingBottom: 40, gap: 12 },
-  tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  tab: { minHeight: 44, flexGrow: 1, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 2, borderColor: colors.line, paddingHorizontal: 10 },
-  tabOn: { borderColor: colors.inInk, backgroundColor: colors.inSoft },
+  tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, padding: 4, borderRadius: 16, backgroundColor: colors.wash, borderWidth: 1, borderColor: colors.line },
+  tab: { minHeight: 44, flexGrow: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 6 },
+  tabOn: { backgroundColor: colors.inSoft },
+  tabLabelOn: { color: colors.inInk },
+  smallText: { color: colors.ink, fontSize: 14, fontWeight: '600', flexShrink: 1 },
+  sort: { minHeight: 44, alignSelf: 'flex-start', flexDirection: 'row', gap: 8, alignItems: 'center', paddingVertical: 6 },
+  sortMenu: { borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 12 },
+  sortOption: { minHeight: 44, flexDirection: 'row', gap: 8, justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8 },
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  filterChip: { flex: 0, flexBasis: 'auto', minHeight: 44, maxWidth: '100%', paddingHorizontal: 12, paddingVertical: 8 },
   requests: { gap: 8 },
   star: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   starText: { fontSize: 24, color: colors.faint },
-  starOn: { color: colors.waitInk },
+  starOn: { color: colors.maybeInk },
 });
