@@ -258,6 +258,10 @@ export function supabaseSync(): SyncClient {
     async joinOpen(groupId, _token, sessionId) {
       return remember(await peopleRpc<StoredGroup>('join_group', { target_id: groupId, game_id: sessionId }));
     },
+    async deleteGroup(groupId) {
+      await peopleRpc<void>('delete_group', { target_group: groupId });
+      versions.delete(groupId);
+    },
     async leave(groupId) {
       const person = await profile();
       await change(groupId, (group) => leaveGroup(group, person.id));

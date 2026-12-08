@@ -267,3 +267,4 @@ fi
 echo "Concurrent sends in different groups enforced the same sender rate cap."
 
 sql -f "$here/venue-locations.sql"
+sql -f "$here/group-deletion.sql"

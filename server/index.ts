@@ -532,6 +532,23 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
     return;
   }
 
+  if (req.method === 'DELETE' && parts[0] === 'groups' && parts.length === 2) {
+    const groupId = decodeURIComponent(parts[1]);
+    await enqueue(async () => {
+      const { account } = requireSession();
+      const group = db.groups.find((item) => item.id === groupId && groupAvailable(item));
+      if (!group) return;
+      if (creatorId(group) !== account.id) throw new GroupError('Only the group creator can delete this group.', 403);
+      await save({
+        groups: db.groups.filter((item) => item.id !== groupId),
+        groupRestrictions: db.groupRestrictions.filter((item) => item.groupId !== groupId),
+        pushJobs: db.pushJobs.filter((job) => job.groupId !== groupId),
+      });
+    });
+    send(res, 200, {});
+    return;
+  }
+
   if (req.method === 'GET' && url.pathname === '/locations/capabilities') {
     send(res, 200, { available: true });
     return;
@@ -687,7 +704,7 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
 
 function setCors(res: ServerResponse) {
   res.setHeader('access-control-allow-origin', '*');
-  res.setHeader('access-control-allow-methods', 'GET,POST,OPTIONS');
+  res.setHeader('access-control-allow-methods', 'GET,POST,DELETE,OPTIONS');
   res.setHeader('access-control-allow-headers', 'authorization, content-type, x-client-info');
   res.setHeader('cache-control', 'no-store');
 }

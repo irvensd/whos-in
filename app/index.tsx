@@ -6,26 +6,24 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { GroupInvitationsEntry } from '../src/components/GroupInvitationControls';
 import { HomeHeader } from '../src/components/HomeStart';
 import { Landing } from '../src/components/Landing';
-import { RsvpButtons } from '../src/components/RsvpButtons';
+import { GameAgendaRow, NextGameCard } from '../src/components/UpcomingGameCards';
 import { CourtPayLinks } from '../src/components/CourtPay';
 import { DemoAccountSwitcher } from '../src/components/SignInForm';
 import { Button, Card, Flash, Hint, Screen, SectionLabel, textStyles } from '../src/components/ui';
 import { useApp } from '../src/context';
 import { demoPeople } from '../src/demo';
 import { canRunWeek, isCreator } from '../src/groups';
-import { askMaybesText, courtPayLinks, courtPayText, formatSessionWhen, formatTimeShort, formatWeekday, nightBeforeSummary, owesSummary, parseISODate, playerOweLine, replyForTap, sessionStats } from '../src/logic';
+import { askMaybesText, courtPayLinks, courtPayText, formatWeekday, nightBeforeSummary, owesSummary, playerOweLine } from '../src/logic';
 import { avatarInitials } from '../src/player-profile';
-import { canMoveIndoors, canMoveOutdoors, gameSchedule, gamesForPlayer, gameVenue, playerRsvpLabel, type ScheduledGame } from '../src/schedule';
+import { canMoveIndoors, canMoveOutdoors, gameSchedule, gamesForPlayer, gameVenue, type ScheduledGame } from '../src/schedule';
 import { openLink, shareText } from '../src/share';
 import { colors } from '../src/theme';
-import type { RsvpChoice } from '../src/types';
 
 export default function HomeScreen() {
   const router = useRouter();
   const { existing } = useLocalSearchParams<{ existing?: string }>();
   const { store, state, ready, online, demoMode, flash, setFlash, refresh } = useApp();
   const [refreshing, setRefreshing] = useState(false);
-  const [savingReply, setSavingReply] = useState(false);
   const [addingGroup, setAddingGroup] = useState(false);
   const [groupList, setGroupList] = useState<{ profileId: string; expanded: boolean }>();
   const [choosingGroup, setChoosingGroup] = useState(false);
@@ -66,21 +64,6 @@ export default function HomeScreen() {
   function openSchedule(groupId: string) {
     setChoosingGroup(false);
     router.push({ pathname: '/group/[id]/new', params: { id: groupId } });
-  }
-
-  async function reply(game: ScheduledGame, choice: RsvpChoice) {
-    if (!profile || savingReply) return;
-    const { group, session } = game;
-    const status = replyForTap(session.rsvps?.[profile.id] || '', choice);
-    setSavingReply(true);
-    try {
-      await store.setRsvp(group.id, session.id, profile.id, status, { toggle: false });
-      setFlash('');
-    } catch (error) {
-      setFlash(error instanceof Error ? error.message : 'Could not save that reply.');
-    } finally {
-      setSavingReply(false);
-    }
   }
 
   return (
@@ -136,8 +119,6 @@ export default function HomeScreen() {
               key={`${next.group.id}/${next.session.id}`}
               game={next}
               viewerId={profile.id}
-              saving={savingReply}
-              onReply={(choice) => reply(next, choice)}
               onAsk={async () => {
                 const message = askMaybesText(next.session, next.group.members, gameVenue(next.group, next.session));
                 if (!message) return;
@@ -191,8 +172,8 @@ export default function HomeScreen() {
               <Text accessibilityRole="header" style={styles.sectionTitle}>Upcoming</Text>
               <View style={styles.list}>
                 {agenda.map((game, index) => (
-                  <AgendaRow key={`${game.group.id}/${game.session.id}`} game={game} viewerId={profile.id} first={index === 0}
-                    onOpen={() => router.push({ pathname: '/group/[id]/session/[sessionId]', params: { id: game.group.id, sessionId: game.session.id } })} />
+                  <GameAgendaRow key={`${game.group.id}/${game.session.id}`} game={game} viewerId={profile.id}
+                    divided={index > 0} showGroup />
                 ))}
                 {rest.length > 3 ? (
                   <View style={styles.agendaMore}>
@@ -270,44 +251,9 @@ function HomeAction({ label, icon, expanded, onPress }: {
   );
 }
 
-function AgendaRow({ game: { group, session }, viewerId, first, onOpen }: {
-  game: ScheduledGame; viewerId: string; first: boolean; onOpen: () => void;
-}) {
-  const venue = gameVenue(group, session);
-  const date = parseISODate(session.date);
-  const month = date.toLocaleDateString('en-US', { month: 'short' });
-  const time = formatTimeShort(session.time);
-  const reply = session.rsvps?.[viewerId] || '';
-  const status = reply ? playerRsvpLabel(session, viewerId) : 'RSVP needed';
-  const { open } = sessionStats(session);
-  const openings = open === 0 ? 'Full' : `${open} ${open === 1 ? 'spot' : 'spots'} left`;
-
-  return (
-    <Pressable accessibilityRole="button"
-      accessibilityLabel={`Open ${formatSessionWhen(session)}, ${group.name}, ${venue}, ${status}, ${openings}`}
-      onPress={onOpen} style={({ pressed }) => [styles.groupRow, !first && styles.rowDivider, pressed && styles.pressedRow]}>
-      <View style={styles.dateTile} accessible={false}>
-        <Text style={styles.dateMonth}>{month}</Text>
-        <Text style={styles.dateDay}>{date.getDate()}</Text>
-      </View>
-      <View style={styles.groupInfo}>
-        <Text style={styles.rowTitle}>{group.name}</Text>
-        <Text style={styles.cardMeta}>{[time, venue].filter(Boolean).join(' · ')}</Text>
-        <Text style={styles.rowStatus}>
-          <Text style={reply === 'in' ? styles.confirmedStatus : styles.replyStatus}>{status}</Text>
-          {` · ${openings}`}
-        </Text>
-      </View>
-      <Ionicons name="chevron-forward" size={16} color={colors.faint} accessible={false} />
-    </Pressable>
-  );
-}
-
-function NextGame({ game: { group, session }, viewerId, saving, onReply, onAsk, onSharePay, onAddPay, onOpenPay, onMove, onMoveBack }: {
+function NextGame({ game, viewerId, onAsk, onSharePay, onAddPay, onOpenPay, onMove, onMoveBack }: {
   game: ScheduledGame;
   viewerId: string;
-  saving: boolean;
-  onReply: (choice: RsvpChoice) => void;
   onAsk: () => void;
   onSharePay: () => void;
   onAddPay: () => void;
@@ -315,9 +261,8 @@ function NextGame({ game: { group, session }, viewerId, saving, onReply, onAsk, 
   onMove: () => void;
   onMoveBack: () => void;
 }) {
-  const router = useRouter();
+  const { group, session } = game;
   const [toolsOpen, setToolsOpen] = useState(false);
-  const when = formatSessionWhen(session);
   const venue = gameVenue(group, session);
   const runner = canRunWeek(group, viewerId);
   const summary = runner ? nightBeforeSummary(session) : null;
@@ -332,43 +277,9 @@ function NextGame({ game: { group, session }, viewerId, saving, onReply, onAsk, 
 
   const hasTools = Boolean(summary || hostOwes || payText || canMove || canMoveBack);
 
-  const reply = session.rsvps?.[viewerId] || '';
-  const status = reply ? playerRsvpLabel(session, viewerId) : '';
-  const stats = sessionStats(session);
-  const day = formatWeekday(session.date);
-  const time = formatTimeShort(session.time);
-
   return (
     <View style={styles.feature}>
-      <View style={styles.gameHero}>
-        <View pointerEvents="none" importantForAccessibility="no-hide-descendants" style={styles.courtOutline}>
-          <View style={styles.courtServiceBox} />
-          <View style={styles.courtDivider} />
-        </View>
-        <Pressable accessibilityRole="button" accessibilityLabel={`Open ${when}, ${group.name}, ${venue}`}
-          style={({ pressed }) => [styles.gameDetails, pressed && styles.pressed]}
-          onPress={() => router.push({ pathname: '/group/[id]/session/[sessionId]', params: { id: group.id, sessionId: session.id } })}>
-          <View style={styles.gameInfo}>
-            <Text style={styles.nextLabel}>Next game</Text>
-            <Text style={styles.gameName}>{group.name}</Text>
-            <View style={styles.gameMeta}>
-              <Ionicons name="calendar-outline" size={16} color={colors.lime} accessible={false} />
-              <Text style={styles.gameWhen}>{[day, time].filter(Boolean).join(' · ')}</Text>
-            </View>
-            <View style={styles.gameMeta}>
-              <Ionicons name="location-outline" size={17} color={colors.lime} accessible={false} />
-              <Text style={styles.gameVenue}>{venue}{session.indoors ? ' · Indoors' : ''}</Text>
-            </View>
-          </View>
-          <View style={styles.heroArrow}>
-            <Ionicons name="arrow-forward" size={19} color={colors.white} accessible={false} />
-          </View>
-        </Pressable>
-        <View style={styles.rsvp}>
-          {status ? <Text style={styles.heroStatus} accessibilityLiveRegion="polite">{status}</Text> : null}
-          <RsvpButtons status={reply} full={stats.open === 0} disabled={saving} onReply={onReply} onDark />
-        </View>
-      </View>
+      <NextGameCard game={game} viewerId={viewerId} showGroup />
       {hasTools || playerLine ? (
         <View style={styles.gameExtras}>
           {hasTools ? <HomeAction label="Game tools" expanded={toolsOpen} icon={toolsOpen ? 'chevron-up' : 'chevron-down'}
@@ -435,26 +346,6 @@ const styles = StyleSheet.create({
   sectionHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   sectionTitle: { ...textStyles.strong, flexGrow: 1, fontSize: 21, fontWeight: '700', letterSpacing: -0.55 },
   feature: { gap: 8 },
-  gameHero: { backgroundColor: colors.court, overflow: 'hidden', borderRadius: 26, padding: 18, gap: 16 },
-  courtOutline: {
-    position: 'absolute', top: -24, right: -36, width: 160, height: 196, transform: [{ rotate: '30deg' }],
-    borderWidth: 1, borderColor: 'rgba(214,242,92,0.16)', alignItems: 'center', justifyContent: 'center',
-  },
-  courtServiceBox: { width: '100%', height: 54, borderTopWidth: 1, borderBottomWidth: 1, borderColor: 'rgba(214,242,92,0.16)' },
-  courtDivider: { position: 'absolute', top: 0, bottom: 0, width: 1, backgroundColor: 'rgba(214,242,92,0.16)' },
-  gameDetails: { minHeight: 48, flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  gameInfo: { flex: 1, minWidth: 0, gap: 7 },
-  nextLabel: { ...textStyles.strong, fontSize: 13, letterSpacing: 0.2, color: colors.lime },
-  gameName: { ...textStyles.cardTitle, fontSize: 29, letterSpacing: -0.8, color: colors.white },
-  gameMeta: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  gameWhen: { ...textStyles.strong, flex: 1, color: colors.white, fontSize: 15 },
-  gameVenue: { ...textStyles.strong, flex: 1, color: '#D6E3D9', fontSize: 14, fontWeight: '500' },
-  heroArrow: {
-    width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.26)', backgroundColor: colors.court,
-  },
-  rsvp: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(255,255,255,0.25)', paddingTop: 12, gap: 8 },
-  heroStatus: { ...textStyles.strong, color: colors.lime, fontSize: 14 },
   gameExtras: { backgroundColor: colors.card, borderRadius: 14, borderColor: colors.line, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, paddingVertical: 4 },
   nightLine: { ...textStyles.strong, fontSize: 14, fontWeight: '500', color: colors.muted, paddingVertical: 5 },
   ask: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
@@ -475,12 +366,6 @@ const styles = StyleSheet.create({
   groupInfo: { flex: 1, minWidth: 0, gap: 2 },
   rowTitle: { ...textStyles.strong, fontSize: 15 },
   cardMeta: { ...textStyles.strong, fontSize: 13, color: colors.muted, fontWeight: '500' },
-  dateTile: { minWidth: 44, minHeight: 44, padding: 4, backgroundColor: '#EDF2E7', borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  dateMonth: { ...textStyles.strong, fontSize: 10, color: colors.inInk },
-  dateDay: { ...textStyles.strong, fontSize: 17, fontWeight: '700' },
-  rowStatus: { ...textStyles.strong, fontSize: 12, color: colors.muted, marginTop: 1 },
-  confirmedStatus: { color: colors.inInk, fontWeight: '700' },
-  replyStatus: { color: colors.ink },
   agendaMore: { borderTopColor: colors.line, borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 8 },
   emptyGame: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 18, backgroundColor: colors.card, borderColor: colors.line, borderWidth: StyleSheet.hairlineWidth },
   emptyIcon: { width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.inSoft },

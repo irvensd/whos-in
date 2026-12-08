@@ -66,6 +66,7 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
   let epoch = 0;
   let localWrite = Promise.resolve();
   let authQueue = Promise.resolve();
+  const deletedGroupIds = new Set<string>();
   const listeners = new Set<(next: LocalState) => void>();
   const safetyListeners = new Set<() => void>();
   let safetyVersion = 0;
@@ -89,6 +90,7 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
   }
 
   function replaceGroup(group: Group) {
+    if (deletedGroupIds.has(group.id)) throw new SyncError('That group is gone.', 404);
     const groups = sortGroups([group, ...state.groups.filter((item) => item.id !== group.id)]);
     state = { ...state, groups };
     emit();
@@ -407,9 +409,11 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
       return result;
     },
     async openGroup(id: string) {
+      if (deletedGroupIds.has(id)) throw new SyncError('That group is gone.', 404);
       const active = session;
       try {
         const group = await withSession((token) => client.open(id, token));
+        if (deletedGroupIds.has(id)) throw new SyncError('That group is gone.', 404);
         if (state.profile && isMember(group, state.profile.id)) return replaceGroup(group);
         forgetGroup(id);
         return group;
@@ -423,6 +427,13 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     },
     async joinOpen(groupId: string, sessionId?: string) {
       return replaceGroup(await withSession((token) => client.joinOpen(groupId, token, sessionId)));
+    },
+    async deleteGroup(groupId: string) {
+      await withSession((token) => client.deleteGroup(groupId, token));
+      deletedGroupIds.add(groupId);
+      forgetGroup(groupId);
+      invalidatePeople();
+      await localWrite;
     },
     async leave(groupId: string) {
       await withSession((token) => client.leave(groupId, token));

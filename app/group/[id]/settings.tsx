@@ -1,7 +1,7 @@
 import { LocationPicker, useLocationSupport } from '../../../src/components/LocationPicker';
 import { homeLocation, indoorLocation, recentLocations, type VenueLocation } from '../../../src/locations';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Avatar, Button, Card, Confirm, Field, Flash, Hint, Lede, Row, Screen, textStyles } from '../../../src/components/ui';
 import { SafetyLoading, safetyError, useSafetyData } from '../../../src/components/SafetyControls';
@@ -16,6 +16,9 @@ export default function GroupSettingsScreen() {
   const router = useRouter();
   const { store, state, flash, setFlash } = useApp();
   const [picking, setPicking] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const deletePending = useRef(false);
   const [query, setQuery] = useState('');
   const [paymentLinks, setPaymentLinks] = useState<{ venmo: string; cashapp: string } | null>(null);
   const [savingLinks, setSavingLinks] = useState(false);
@@ -26,6 +29,8 @@ export default function GroupSettingsScreen() {
   const locations = useLocationSupport();
   const group = state.groups.find((item) => item.id === id);
   const profile = state.profile;
+
+  if (!group && deleting) return <Screen><Hint>Deleting group…</Hint></Screen>;
 
   if (!group || !profile) {
     return (
@@ -107,6 +112,23 @@ export default function GroupSettingsScreen() {
       setFlash(error instanceof Error ? error.message : 'Could not save payment links.');
     } finally {
       setSavingLinks(false);
+    }
+  };
+
+  const deleteGroup = async () => {
+    if (deletePending.current) return;
+    deletePending.current = true;
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await store.deleteGroup(group.id);
+      setFlash('Group deleted.', { nextScreen: true });
+      router.dismissTo('/');
+    } catch (error) {
+      setDeleteError(safetyError(error));
+      setDeleting(false);
+    } finally {
+      deletePending.current = false;
     }
   };
 
@@ -196,6 +218,16 @@ export default function GroupSettingsScreen() {
             {needle && !matches.length ? <Hint>No one in the app by that name.</Hint> : null}
           </>
         ) : null}
+        <Card>
+          <Text style={textStyles.cardTitle}>Delete group</Text>
+          <Hint>Removes this group and its game history for everyone.</Hint>
+          {deleteError ? <Flash text={deleteError} /> : null}
+          {deleting ? <Hint>Deleting group…</Hint> : (
+            <Confirm label="Delete group"
+              prompt={`Permanently delete ${group.name}? Its games, invitations, and in-app payment history will be removed.`}
+              confirmLabel="Permanently delete" cancelLabel="Keep group" onConfirm={deleteGroup} />
+          )}
+        </Card>
       </ScrollView>
     </Screen>
   );

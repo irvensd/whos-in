@@ -89,6 +89,31 @@ describe('shared groups', () => {
     expect(JSON.parse((await credentials.read())!)).toMatchObject({ accountId: 'blair', token: 'blair-session' });
   });
 
+  it('lets only the creator delete a group and clears it from member and device caches', async () => {
+    await fixture(async (sync) => {
+      const storage = memoryStorage();
+      const credentials = memoryCredentials();
+      const owner = createStore(storage, sync, credentials);
+      const member = createStore(memoryStorage(), sync, memoryCredentials());
+      await owner.signUp(alex);
+      await member.signUp(blair);
+      const group = await owner.createGroup(groupInput);
+      const other = await owner.createGroup({ ...groupInput, name: 'Other group' });
+      await member.join(group.code);
+
+      await expect(member.deleteGroup(group.id)).rejects.toMatchObject({ status: 403 });
+      expect(member.getState().groups.map(({ id }) => id)).toContain(group.id);
+      await owner.deleteGroup(group.id);
+      await owner.deleteGroup(group.id);
+      expect(owner.getState().groups.map(({ id }) => id)).toEqual([other.id]);
+      const reopened = createStore(storage, sync, credentials);
+      expect((await reopened.hydrate()).groups.map(({ id }) => id)).toEqual([other.id]);
+      await expect(member.openGroup(group.id)).rejects.toMatchObject({ status: 404 });
+      await expect(member.refresh()).resolves.toEqual([]);
+      await expect(member.join(group.code)).rejects.toBeInstanceOf(SyncError);
+    });
+  });
+
   it('shows the same game to both verified players', async () => {
     await fixture(async (sync) => {
       const organizer = createStore(memoryStorage(), sync, memoryCredentials());

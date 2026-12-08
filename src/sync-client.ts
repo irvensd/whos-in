@@ -41,6 +41,7 @@ export type SyncClient = {
   join(code: string, token: string, sessionId?: string): Promise<Group>;
   joinOpen(groupId: string, token: string, sessionId?: string): Promise<Group>;
   leave(groupId: string, token: string): Promise<void>;
+  deleteGroup(groupId: string, token: string): Promise<void>;
   act(groupId: string, action: Exclude<GroupCommand, { type: 'leave' }>, token: string): Promise<Group>;
   groupRestrictions(groupId: string, token: string): Promise<PlayerIdentity[]>;
   moderateGroup(groupId: string, playerId: string, action: GroupModerationAction, token: string): Promise<{ group: Group; restricted: PlayerIdentity[] }>;
@@ -174,6 +175,9 @@ export function httpSync(baseUrl: string): SyncClient {
         body: JSON.stringify({ groupId, sessionId }),
       });
       return body.group;
+    },
+    async deleteGroup(groupId, token) {
+      await request(`/groups/${encodeURIComponent(groupId)}`, token, { method: 'DELETE' });
     },
     async leave(groupId, token) {
       await request(`/groups/${encodeURIComponent(groupId)}/actions`, token, { method: 'POST', body: JSON.stringify({ type: 'leave' }) });
