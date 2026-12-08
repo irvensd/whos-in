@@ -1,3 +1,4 @@
+import { locationClientInfo } from './locations';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
 
@@ -9,6 +10,7 @@ export function supabaseConfigured(): boolean {
 }
 
 export const supabase = createClient(url || 'https://example.supabase.co', anonKey || 'public-anon-key', {
+  global: { headers: { 'X-Client-Info': locationClientInfo } },
   auth: {
     storage: AsyncStorage,
     autoRefreshToken: true,

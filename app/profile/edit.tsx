@@ -3,11 +3,11 @@ import { File } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { Redirect, useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { PlayerAvatar, ProfileLoadNotice, ProfileScroll, usePlayerProfile } from '../../src/components/PlayerProfileScreen';
 import { UsernameSettings } from '../../src/components/UsernameSetup';
-import { Button, Card, Confirm, Field, Flash, Hint, Row, SectionLabel } from '../../src/components/ui';
+import { Button, Card, Confirm, Field, Flash, Hint, Row, SectionLabel, textStyles } from '../../src/components/ui';
 import { colors } from '../../src/theme';
 import { useApp } from '../../src/context';
 import {
@@ -61,6 +61,7 @@ function ProfileEditor({ initial, reload }: { initial: PlayerProfile; reload: ()
 
   function field<K extends keyof PlayerProfileUpdate>(name: K, value: PlayerProfileUpdate[K]) {
     setDraft((previous) => ({ ...previous, [name]: value }));
+    if (!conflict) setNotice('');
   }
 
   async function run(mode: NonNullable<typeof work>, task: () => Promise<void>) {
@@ -128,15 +129,47 @@ function ProfileEditor({ initial, reload }: { initial: PlayerProfile; reload: ()
     });
   }
 
+  async function saveProfile() {
+    Keyboard.dismiss();
+    await run('profile', async () => {
+      if (profile.owner?.revision === undefined) throw new Error('Reload your profile and try again.');
+      if (rating.trim() && !/^\d+(?:[.,]\d{1,3})?$/.test(rating.trim())) throw new Error('Use a number with up to three decimal places for DUPR.');
+      const edit = validatePlayerProfile({ ...draft, duprRating: rating.trim() ? Number(rating.trim().replace(',', '.')) : null });
+      const saved = await store.savePlayerProfile(edit, profile.owner.revision);
+      setProfile(saved);
+      const returnMessage = preview ? 'Playing profile saved. Save your photo separately when ready.' : 'Profile saved.';
+      if (preview) setNotice(returnMessage);
+      else {
+        setFlash(returnMessage, { nextScreen: true });
+        router.dismissTo('/profile');
+      }
+    });
+  }
+
+  const visibility = draft.visibility === 'connections' ? 'Connections only' : 'Signed-in players';
+  const locality = [draft.city, draft.region, draft.countryCode].filter(Boolean).join(', ');
+  const playing = [draft.skillLevel, draft.playingStyle, draft.preferredFormat].filter(Boolean).join(' · ');
+  const availability = draft.availability.length ? `${draft.availability.length} selected` : undefined;
+
   return (
-    <ProfileScroll>
+    <ProfileScroll footer={
+      <>
+        {notice ? <View role="status" accessibilityLiveRegion="polite"><Flash text={notice} /></View> : null}
+        {conflict ? <Button label="Reload profile" variant="secondary" onPress={reload} /> : null}
+        <Button label={work === 'profile' ? 'Saving profile…' : 'Save profile'} disabled={busy} onPress={saveProfile} />
+      </>
+    }>
       {store.supportsProfilePhotos ? (
         <Card>
-          <PlayerAvatar profile={profile} preview={preview} />
-          <Row>
-            <Button label="Choose photo" variant="secondary" disabled={busy} onPress={() => pick(false)} />
-            {Platform.OS !== 'web' ? <Button label="Take photo" variant="secondary" disabled={busy} onPress={() => pick(true)} /> : null}
-          </Row>
+          <View style={styles.photoRow}>
+            <PlayerAvatar profile={profile} preview={preview} size={54} />
+            <View style={styles.photoActions}>
+              <Button label="Choose photo" variant="secondary" style={styles.photoButton} disabled={busy} onPress={() => pick(false)} />
+              {Platform.OS !== 'web' ? (
+                <Button label="Take photo" variant="secondary" style={styles.photoButton} disabled={busy} onPress={() => pick(true)} />
+              ) : null}
+            </View>
+          </View>
           {work === 'preparing' ? <Hint>Preparing photo…</Hint> : null}
           {preview ? (
             <Row>
@@ -144,7 +177,7 @@ function ProfileEditor({ initial, reload }: { initial: PlayerProfile; reload: ()
               <Button label="Cancel photo" variant="secondary" disabled={busy} onPress={() => setPreview(undefined)} />
             </Row>
           ) : profile.details?.avatarVersion && !busy ? (
-            <Confirm label="Remove photo" prompt="Remove the current profile photo?" confirmLabel="Remove photo" cancelLabel="Keep photo" onConfirm={() => savePhoto(true)} />
+            <Confirm subtle label="Remove photo" prompt="Remove the current profile photo?" confirmLabel="Remove photo" cancelLabel="Keep photo" onConfirm={() => savePhoto(true)} />
           ) : work === 'photo' ? <Hint>Removing photo…</Hint> : null}
         </Card>
       ) : null}
@@ -152,67 +185,79 @@ function ProfileEditor({ initial, reload }: { initial: PlayerProfile; reload: ()
         <Field label="Display name" value={draft.name} onChangeText={(value) => field('name', value)} />
         <Field label="Biography" value={draft.bio} multiline onChangeText={(value) => field('bio', value)} />
         <Hint>{`${characterCount(draft.bio)}/160 characters`}</Hint>
-        <Field label="City" value={draft.city} onChangeText={(value) => field('city', value)} />
-        <Field label="State or region" value={draft.region} onChangeText={(value) => field('region', value)} />
-        <Field label="Country code (optional)" value={draft.countryCode} placeholder="US" autoCapitalize="characters" onChangeText={(value) => field('countryCode', value)} />
-        <Hint>Use a general locality. Leave out street addresses.</Hint>
       </Card>
-      <Card>
-        <Choice label="Skill level (self-assessed)" values={skillLevels} value={draft.skillLevel} onChange={(value) => field('skillLevel', value)} />
-        <Field label="DUPR rating (self-reported)" value={rating} placeholder="2.000–8.000" keyboardType="decimal-pad" onChangeText={setRating} />
-        <Choice label="Playing style" values={playingStyles} value={draft.playingStyle} onChange={(value) => field('playingStyle', value)} />
-        <Choice label="Preferred format" values={formats} value={draft.preferredFormat} onChange={(value) => field('preferredFormat', value)} />
-        <Choice label="Dominant hand" values={hands} value={draft.dominantHand} onChange={(value) => field('dominantHand', value)} />
-      </Card>
-      <Card>
-        <SectionLabel>General availability</SectionLabel>
-        <Hint>These are preferences. Set your RSVP separately for each game.</Hint>
-        {(['Weekday', 'Weekend'] as const).map((period) => (
-          <View key={period} style={styles.availabilityGroup}>
-            <SectionLabel>{period === 'Weekday' ? 'Weekdays' : 'Weekends'}</SectionLabel>
-            <View style={styles.checklist}>
-              {availabilityOptions.filter((option) => option.startsWith(period)).map((option) => {
-                const checked = draft.availability.includes(option);
-                return (
-                  <Pressable key={option} accessibilityRole="checkbox" accessibilityLabel={option}
-                    aria-checked={checked} accessibilityState={{ checked }} style={styles.checkRow} onPress={() => {
-                      field('availability', checked ? draft.availability.filter((slot) => slot !== option) : [...draft.availability, option]);
-                    }}>
-                    <Text style={styles.rowText}>{option.slice(period.length + 1)}</Text>
-                    <Ionicons name={checked ? 'checkbox' : 'square-outline'} size={22}
-                      color={checked ? colors.in : colors.muted} accessible={false} />
-                  </Pressable>
-                );
-              })}
+      <View style={styles.sections}>
+        <ProfileSection label="Location" summary={locality}>
+          <Field label="City" value={draft.city} onChangeText={(value) => field('city', value)} />
+          <Field label="State or region" value={draft.region} onChangeText={(value) => field('region', value)} />
+          <Field label="Country code (optional)" value={draft.countryCode} placeholder="US" autoCapitalize="characters" onChangeText={(value) => field('countryCode', value)} />
+          <Hint>Use a general locality. Leave out street addresses.</Hint>
+        </ProfileSection>
+        <ProfileSection label="Playing profile" summary={playing}>
+          <Choice label="Skill level (self-assessed)" values={skillLevels} value={draft.skillLevel} onChange={(value) => field('skillLevel', value)} />
+          <Field label="DUPR rating (self-reported)" value={rating} placeholder="2.000–8.000" keyboardType="decimal-pad" onChangeText={(value) => {
+            setRating(value);
+            if (!conflict) setNotice('');
+          }} />
+          <Choice label="Playing style" values={playingStyles} value={draft.playingStyle} onChange={(value) => field('playingStyle', value)} />
+          <Choice label="Preferred format" values={formats} value={draft.preferredFormat} onChange={(value) => field('preferredFormat', value)} />
+          <Choice label="Dominant hand" values={hands} value={draft.dominantHand} onChange={(value) => field('dominantHand', value)} />
+        </ProfileSection>
+        <ProfileSection label="General availability" summary={availability}>
+          <Hint>Set your RSVP separately for each game.</Hint>
+          {(['Weekday', 'Weekend'] as const).map((period) => (
+            <View key={period} style={styles.availabilityGroup}>
+              <SectionLabel>{period === 'Weekday' ? 'Weekdays' : 'Weekends'}</SectionLabel>
+              <View style={styles.checklist}>
+                {availabilityOptions.filter((option) => option.startsWith(period)).map((option) => {
+                  const checked = draft.availability.includes(option);
+                  return (
+                    <Pressable key={option} accessibilityRole="checkbox" accessibilityLabel={option}
+                      aria-checked={checked} style={styles.checkRow} onPress={() => {
+                        field('availability', checked ? draft.availability.filter((slot) => slot !== option) : [...draft.availability, option]);
+                      }}>
+                      <Text style={styles.rowText}>{option.slice(period.length + 1)}</Text>
+                      <Ionicons name={checked ? 'checkbox' : 'square-outline'} size={22}
+                        color={checked ? colors.in : colors.muted} accessible={false} />
+                    </Pressable>
+                  );
+                })}
+              </View>
             </View>
-          </View>
-        ))}
-      </Card>
-      <Card>
-        <Choice label="Who can see your playing profile?" values={['connections', 'players'] as const} value={draft.visibility}
-          format={(value) => value === 'connections' ? 'Connections only' : 'Signed-in players'}
-          onChange={(value) => { if (value) field('visibility', value); }} required />
-        <Hint>Signed-in players can find your display name and username.</Hint>
-      </Card>
-      <Flash text={notice} />
-      {conflict ? (
-        <Button label="Reload profile" variant="secondary" onPress={reload} />
-      ) : null}
-      <Button label={work === 'profile' ? 'Saving profile…' : 'Save profile'} disabled={busy} onPress={() => run('profile', async () => {
-        if (profile.owner?.revision === undefined) throw new Error('Reload your profile and try again.');
-        if (rating.trim() && !/^\d+(?:[.,]\d{1,3})?$/.test(rating.trim())) throw new Error('Use a number with up to three decimal places for DUPR.');
-        const edit = validatePlayerProfile({ ...draft, duprRating: rating.trim() ? Number(rating.trim().replace(',', '.')) : null });
-        const saved = await store.savePlayerProfile(edit, profile.owner.revision);
-        setProfile(saved);
-        const returnMessage = preview ? 'Playing profile saved. Save your photo separately when ready.' : 'Profile saved.';
-        if (preview) setNotice(returnMessage);
-        else {
-          setFlash(returnMessage, { nextScreen: true });
-          router.dismissTo('/profile');
-        }
-      })} />
+          ))}
+        </ProfileSection>
+        <ProfileSection label="Profile visibility" summary={visibility} last>
+          <Choice label="Who can see your playing profile?" values={['connections', 'players'] as const} value={draft.visibility}
+            format={(value) => value === 'connections' ? 'Connections only' : 'Signed-in players'}
+            onChange={(value) => { if (value) field('visibility', value); }} required />
+          <Hint>Signed-in players can find your display name and username.</Hint>
+        </ProfileSection>
+      </View>
       <UsernameSettings />
     </ProfileScroll>
+  );
+}
+
+function ProfileSection({ label, summary, children, last }: {
+  label: string; summary?: string; children: ReactNode; last?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={!last && styles.sectionDivider}>
+      <Pressable accessibilityRole="button" accessibilityLabel={label} aria-expanded={open}
+        onPress={() => {
+          Keyboard.dismiss();
+          setOpen((value) => !value);
+        }}
+        style={({ pressed }) => [styles.sectionToggle, pressed && styles.pressed]}>
+        <View style={styles.sectionText}>
+          <Text style={textStyles.strong}>{label}</Text>
+          {summary && !open ? <Text numberOfLines={1} style={styles.summary}>{summary}</Text> : null}
+        </View>
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={17} color={colors.muted} accessible={false} />
+      </Pressable>
+      {open ? <View style={styles.sectionBody}>{children}</View> : null}
+    </View>
   );
 }
 
@@ -227,7 +272,7 @@ function Choice<T extends string>({ label, values, value, onChange, format, requ
       <View style={styles.selector}>
         <SectionLabel>{label}</SectionLabel>
         <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityValue={{ text: display(value) }}
-          accessibilityState={{ expanded: open }} style={styles.selectRow} onPress={() => {
+          aria-expanded={open} style={styles.selectRow} onPress={() => {
             Keyboard.dismiss();
             setOpen(true);
           }}>
@@ -265,6 +310,16 @@ function Choice<T extends string>({ label, values, value, onChange, format, requ
 }
 
 const styles = StyleSheet.create({
+  photoRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  photoActions: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+  photoButton: { minWidth: 103, minHeight: 44, paddingHorizontal: 8 },
+  sections: { backgroundColor: colors.card, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
+  sectionDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
+  sectionToggle: { flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingVertical: 10, paddingHorizontal: 14, gap: 10 },
+  sectionText: { flex: 1 },
+  sectionBody: { paddingHorizontal: 14, paddingBottom: 14, gap: 10 },
+  summary: { color: colors.muted, fontSize: 13, marginTop: 2 },
+  pressed: { opacity: 0.68 },
   selector: { gap: 8 },
   availabilityGroup: { gap: 8 },
   checklist: { borderWidth: 1, borderColor: colors.line, borderRadius: 12, overflow: 'hidden' },

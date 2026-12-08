@@ -168,6 +168,10 @@ function importId(ownerId: string, legacy: AppState): string {
 
 export function supabaseSync(): SyncClient {
   return {
+    async locationsAvailable() {
+      const { data, error } = await supabase.rpc('venue_locations_available');
+      return !error && data === true;
+    },
     async list() {
       const person = await profile();
       const rows = (await visible()).filter((row) => isMember(row.body, person.id));
@@ -201,7 +205,7 @@ export function supabaseSync(): SyncClient {
     },
     async createGroup(input) {
       const person = await profile();
-      const group = createGroup({ owner: person, name: input.name, venue: input.venue, visibility: input.visibility });
+      const group = createGroup({ owner: person, ...input });
       return commit(group, null);
     },
     groupInvitations: {

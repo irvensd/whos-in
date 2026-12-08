@@ -5,6 +5,7 @@ import { SessionForm } from '../../../../../src/components/SessionForm';
 import { Button, Confirm, Flash, Lede, Screen } from '../../../../../src/components/ui';
 import { useApp } from '../../../../../src/context';
 import { canRunWeek, weekDelegate } from '../../../../../src/groups';
+import { effectiveLocation, recentLocations, venueClock } from '../../../../../src/locations';
 import { gameVenue } from '../../../../../src/schedule';
 
 export default function EditSessionScreen() {
@@ -47,10 +48,14 @@ export default function EditSessionScreen() {
         <Lede>Changes show up for everyone in {group.name}.</Lede>
         <Flash text={flash} />
         <SessionForm
+          recents={recentLocations(group)}
+          lockLocation={`${session.date}T${session.time}` <= venueClock(new Date(), session.venueTimeZone)}
           initial={{
             date: session.date,
             time: session.time,
-            venue: session.indoors && group.settings.backupVenue?.trim() ? gameVenue(group, session) : session.venue,
+            venue: session.indoors ? gameVenue(group, session) : session.venue,
+            location: session.indoors ? effectiveLocation(group, session) : session.location,
+            locationInstructions: session.locationInstructions,
             courts: session.courts,
             cap: session.cap,
             totalCost: session.totalCost,

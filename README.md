@@ -251,6 +251,28 @@ the new client on the hosted project. Install the optional cleanup job with
 in `cron.job_run_details`. For client rollback, restore the previous client
 and retain the database migration and membership protections.
 
+## Game locations
+
+When the server exposes the location capability, use the location picker to
+enter a venue name and address or reuse a recent court. Creators can set the
+home and indoor backup courts in group settings. Newly scheduled games copy
+their chosen venue. Moving a game indoors takes a backup snapshot without
+changing the original destination. Switching back restores the original venue
+and its instructions. Direct and shared invitations show a venue label.
+Members can read the address and instructions from game details.
+
+On iOS, Get directions opens Apple Maps with Google Maps available separately.
+On Android and web it opens Google Maps. A usable street address and city or
+postal code are required for the directions action. Existing name-only games
+still show the venue name. No map provider, billing account, device location
+permissions, or new native dependency is required for manual locations.
+
+Deploy `20261207210000_venue_locations.sql` before enabling structured
+locations on hosted Supabase. Older clients can still use legacy venue labels.
+Opting out of the new client retains the venue data and server-side access
+controls. Provider search and pinned map previews are deferred until provider
+integration is approved and configured.
+
 ## Staging on two phones
 
 ```bash

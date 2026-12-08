@@ -204,6 +204,7 @@ export function Field({
   onSubmitEditing,
   inputRef,
   multiline,
+  maxLength,
   returnKeyType,
   submitBehavior,
   placeholder,
@@ -220,6 +221,7 @@ export function Field({
   onSubmitEditing?: () => void;
   inputRef?: Ref<ComponentRef<typeof TextInput>>;
   multiline?: boolean;
+  maxLength?: number;
   returnKeyType?: 'next' | 'done';
   submitBehavior?: 'submit' | 'blurAndSubmit';
   placeholder?: string;
@@ -243,6 +245,7 @@ export function Field({
           onSubmitEditing={onSubmitEditing}
           ref={inputRef}
           multiline={multiline}
+          maxLength={maxLength}
           returnKeyType={returnKeyType}
           submitBehavior={submitBehavior}
           placeholder={placeholder}

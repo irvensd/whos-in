@@ -1,8 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { HeaderHeightContext } from 'expo-router/react-navigation';
 import { Link, useFocusEffect, useRouter } from 'expo-router';
 import * as Linking from 'expo-linking';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Image, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useApp } from '../context';
 import { publicInviteOrigin } from '../invites';
 import type { PlayerAction } from '../people';
@@ -12,17 +13,28 @@ import { colors } from '../theme';
 import { SignOutButton } from './SignOutButton';
 import { Button, Card, Confirm, Flash, Hint, Lede, Row, Screen, SectionLabel, textStyles, Title } from './ui';
 
-export function ProfileScroll({ children }: { children: React.ReactNode }) {
+export function ProfileScroll({ children, footer }: { children: React.ReactNode; footer?: React.ReactNode }) {
+  const headerHeight = useContext(HeaderHeightContext) ?? 0;
+  const scroll = (
+    <ScrollView
+      automaticallyAdjustKeyboardInsets={!footer && Platform.OS === 'ios'}
+      keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={footer ? [styles.page, styles.editPage] : styles.page}
+    >
+      {children}
+    </ScrollView>
+  );
+
   return (
     <Screen>
-      <ScrollView
-        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
-        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.page}
-      >
-        {children}
-      </ScrollView>
+      {footer ? (
+        <KeyboardAvoidingView style={styles.keyboard} behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          keyboardVerticalOffset={headerHeight}>
+          {scroll}
+          <View style={styles.footer}>{footer}</View>
+        </KeyboardAvoidingView>
+      ) : scroll}
     </Screen>
   );
 }
@@ -294,6 +306,12 @@ function ProfileCompletion({ details, id }: { details: NonNullable<PlayerProfile
 
 const styles = StyleSheet.create({
   page: { alignSelf: 'center', width: '100%', maxWidth: 620, paddingVertical: 20, paddingBottom: 40, gap: 14 },
+  editPage: { paddingTop: 8, paddingBottom: 16, gap: 10 },
+  keyboard: { flex: 1 },
+  footer: {
+    width: '100%', maxWidth: 620, alignSelf: 'center', paddingTop: 10, gap: 8,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line,
+  },
   identity: { alignItems: 'center', gap: 7 },
   avatar: { width: 92, height: 92, borderRadius: 46, backgroundColor: colors.court, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', alignSelf: 'center' },
   avatarImage: { width: '100%', height: '100%' },

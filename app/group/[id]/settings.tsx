@@ -1,3 +1,5 @@
+import { LocationPicker, useLocationSupport } from '../../../src/components/LocationPicker';
+import { homeLocation, indoorLocation, recentLocations, type VenueLocation } from '../../../src/locations';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
@@ -19,6 +21,9 @@ export default function GroupSettingsScreen() {
   const [savingLinks, setSavingLinks] = useState(false);
   const [backupDraft, setBackupDraft] = useState<string | null>(null);
   const [savingBackup, setSavingBackup] = useState(false);
+  const [homeDraft, setHomeDraft] = useState<VenueLocation | null>();
+  const [indoorDraft, setIndoorDraft] = useState<VenueLocation | null>();
+  const locations = useLocationSupport();
   const group = state.groups.find((item) => item.id === id);
   const profile = state.profile;
 
@@ -73,7 +78,8 @@ export default function GroupSettingsScreen() {
   const saveBackup = async () => {
     setSavingBackup(true);
     try {
-      await store.updateSettings(group.id, { backupVenue });
+      await store.updateSettings(group.id, locations && indoorDraft !== undefined ? { backupLocation: indoorDraft } : { backupVenue });
+      setIndoorDraft(undefined);
       setBackupDraft(null);
       setFlash('Indoor court saved.');
     } catch (error) {
@@ -124,11 +130,31 @@ export default function GroupSettingsScreen() {
           </Row>
         </Card>
 
+        {locations ? (
+          <Card>
+            <LocationPicker label="Home court" value={homeDraft === undefined ? homeLocation(group) : homeDraft ?? undefined}
+              recent={recentLocations(group)} allowClear onChange={setHomeDraft} />
+            <Button label="Save home court" disabled={homeDraft === undefined || savingBackup} onPress={async () => {
+              if (homeDraft === undefined) return;
+              setSavingBackup(true);
+              try {
+                await store.updateSettings(group.id, { homeLocation: homeDraft });
+                setHomeDraft(undefined);
+                setFlash('Home court saved.');
+              } catch (error) {
+                setFlash(safetyError(error));
+              } finally {
+                setSavingBackup(false);
+              }
+            }} />
+          </Card>
+        ) : null}
         <Card>
           <Text style={textStyles.cardTitle}>Indoor court</Text>
           <Hint>Where the game goes when it rains.</Hint>
-          <Field label="Indoor court" value={backupVenue} onChangeText={setBackupDraft} placeholder="Life Time" />
-          <Button label={savingBackup ? 'Saving…' : 'Save indoor court'} disabled={savingBackup || backupVenue === (group.settings.backupVenue ?? '')} onPress={saveBackup} />
+          {locations ? <LocationPicker label="Backup location" value={indoorDraft === undefined ? indoorLocation(group.settings) : indoorDraft ?? undefined}
+            recent={recentLocations(group)} allowClear onChange={setIndoorDraft} /> : <Field label="Indoor court" value={backupVenue} onChangeText={setBackupDraft} placeholder="Life Time" />}
+          <Button label={savingBackup ? 'Saving…' : 'Save indoor court'} disabled={savingBackup || (locations ? indoorDraft === undefined : backupVenue === (group.settings.backupVenue ?? ''))} onPress={saveBackup} />
         </Card>
 
         <Card>

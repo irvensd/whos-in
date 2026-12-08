@@ -1,9 +1,10 @@
+import { recentLocations } from '../../../src/locations';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ScrollView } from 'react-native';
 import { SessionForm } from '../../../src/components/SessionForm';
 import { Button, Flash, Lede, Screen } from '../../../src/components/ui';
 import { useApp } from '../../../src/context';
-import { canRunWeek, weekDelegate } from '../../../src/groups';
+import { isCreator, canRunWeek, weekDelegate } from '../../../src/groups';
 import { newSessionDraft } from '../../../src/logic';
 
 export default function NewGroupSessionScreen() {
@@ -38,11 +39,13 @@ export default function NewGroupSessionScreen() {
         <Lede>Everyone in {group.name} will see this and can mark themselves in.</Lede>
         <Flash text={flash} />
         <SessionForm
-          initial={newSessionDraft({ ...group.settings, defaultVenue: group.venue || group.settings.defaultVenue })}
+          recents={recentLocations(group)}
+          canSaveHomeCourt={isCreator(group, profile.id)}
+          initial={{ ...newSessionDraft({ ...group.settings, defaultVenue: group.venue || group.settings.defaultVenue }), ...(group.settings.homeLocation ? { location: group.settings.homeLocation } : {}) }}
           submitLabel="Schedule game"
           onSubmit={async (draft) => {
             try {
-              const created = await store.createSession(group.id, draft);
+              const created = await store.createSession(group.id, { ...draft, ...(draft.location ? { venueTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}) });
               setFlash('Game scheduled.', { nextScreen: true });
               router.replace(`/group/${group.id}/session/${created.id}`);
             } catch (error) {

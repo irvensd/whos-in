@@ -1,13 +1,15 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useApp } from '../context';
 import { groupInviteLimit, type InvitationAttempts } from '../group-invitations';
 import { createId } from '../logic';
 import type { PlayerIdentity } from '../people';
+import { colors } from '../theme';
 import { PlayerSelector } from './PlayerSelector';
 import { SafetyLoading, safetyError, useSafetyData } from './SafetyControls';
-import { Button, Card, Flash, Hint, SectionLabel, textStyles } from './ui';
+import { Card, Flash, Hint, SectionLabel, textStyles } from './ui';
 
 type SendAttempt = InvitationAttempts & { groupId: string; key: string };
 
@@ -97,10 +99,43 @@ export function GroupInvitationsEntry() {
   const { data } = useSafetyData(load);
   if (!supported) return null;
   const count = data?.pendingCount ?? 0;
-  return <Button label={count ? `Invitations (${count})` : 'Invitations'} variant="secondary" style={{ flex: 0 }}
-    onPress={() => router.push('/invitations')} />;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={count ? `Invitations (${count})` : 'Invitations'}
+      onPress={() => router.push('/invitations')}
+      style={({ pressed }) => [styles.inbox, pressed && styles.pressed]}
+    >
+      <Ionicons name="mail-outline" size={23} color={colors.court} accessible={false} />
+      {count > 0 ? (
+        <View style={styles.badge} pointerEvents="none" accessible={false}>
+          <Text style={styles.badgeText} maxFontSizeMultiplier={1.25}>{count > 99 ? '99+' : count}</Text>
+        </View>
+      ) : null}
+    </Pressable>
+  );
 }
 
 export function InvitationError({ message }: { message: string }) {
   return message ? <Flash text={message} /> : null;
 }
+
+const styles = StyleSheet.create({
+  inbox: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  badge: {
+    position: 'absolute',
+    top: 1,
+    end: 1,
+    minWidth: 18,
+    minHeight: 18,
+    paddingHorizontal: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.in,
+    borderColor: colors.canvas,
+    borderWidth: 1,
+    borderRadius: 12,
+  },
+  badgeText: { ...textStyles.strong, color: colors.white, fontSize: 10, lineHeight: 14 },
+  pressed: { opacity: 0.65 },
+});

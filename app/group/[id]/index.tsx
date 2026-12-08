@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GameCard } from '../../../src/components/GameCard';
 import { GroupLoadNotice, GroupLoadScreen } from '../../../src/components/GroupLoadNotice';
-import { Avatar, Button, Confirm, Field, Flash, Hint, Lede, Row, Screen, SectionLabel, textStyles } from '../../../src/components/ui';
+import { Avatar, Button, Card, Confirm, Field, Flash, Hint, Lede, Screen, SectionLabel, textStyles } from '../../../src/components/ui';
 import { useApp } from '../../../src/context';
 import { canRunWeek, creatorId, groupShareText, isCreator, isMember, isOrganizer, weekDelegate } from '../../../src/groups';
 import { gameSchedule } from '../../../src/schedule';
@@ -41,93 +41,53 @@ export default function GroupScreen() {
   const runner = canRunWeek(group, profile.id);
   const delegate = weekDelegate(group);
   const { upcoming, history } = gameSchedule([group]);
+  const [nextGame, ...laterGames] = upcoming;
   const latestGame = upcoming.at(-1) ?? history[0];
-  const shareCode = async () => {
-    setFlash(await shareText(groupShareText(group)));
-  };
 
   return (
     <Screen>
       <Stack.Screen options={{ title: group.name }} />
       <GroupLoadNotice issue={issue} retrying={retrying} retry={retry} cached />
-      <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 8, paddingBottom: 40, gap: 14 }}>
+      <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
         <Flash text={flash} />
-        {group.venue ? <Hint>{`Home court · ${group.venue}`}</Hint> : null}
-        <Row>
-          {runner ? <Button label="Schedule game" onPress={() => router.push({ pathname: '/group/[id]/new', params: { id: group.id } })} /> : null}
-          <Button label="History" variant="secondary" onPress={() => router.push({ pathname: '/history', params: { groupId: group.id } })} />
-        </Row>
-        {member && group.visibility === 'private' ? (
-          <View style={styles.codeCard}>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={styles.codeLabel}>Invite code</Text>
-              <Text selectable style={styles.codeValue}>{group.code}</Text>
-              <Hint>Share this code so players can join.</Hint>
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Share code ${group.code}`}
-              onPress={shareCode}
-              style={({ pressed }) => [styles.sharePill, pressed && styles.pressed]}
-            >
-              <Ionicons name="share-outline" size={18} color={colors.lime} />
-              <Text style={styles.sharePillLabel}>Share</Text>
-            </Pressable>
+        <View>
+          <View style={styles.sectionHeader}>
+            <Text accessibilityRole="header" style={styles.sectionTitle}>Next game</Text>
+            {runner ? (
+              <GroupAction label="Schedule" onPress={() => router.push({ pathname: '/group/[id]/new', params: { id: group.id } })} />
+            ) : null}
+            <GroupAction label="History" onPress={() => router.push({ pathname: '/history', params: { groupId: group.id } })} />
+          </View>
+          {nextGame ? <GameCard {...nextGame} viewerId={member ? profile.id : undefined} />
+            : <Card><Hint>No upcoming games.</Hint></Card>}
+        </View>
+        {group.visibility === 'public' && !member ? (
+          <Button label="Join group" onPress={async () => {
+            try {
+              await store.joinOpen(group.id);
+              setFlash(`You're in ${group.name}.`);
+            } catch (error) {
+              setFlash(error instanceof Error ? error.message : 'Could not join the group.');
+            }
+          }} />
+        ) : null}
+        {member ? (
+          <GroupSharing key={`${profile.id}/${group.id}`} group={group}
+            canInvite={creator && Boolean(store.groupInvitations && profile.username)}
+            onShare={async () => setFlash(await shareText(groupShareText(group)))} />
+        ) : null}
+        {laterGames.length > 0 ? (
+          <View style={styles.games}>
+            <SectionLabel>Later games</SectionLabel>
+            {laterGames.map((game) => <GameCard key={game.session.id} {...game} viewerId={member ? profile.id : undefined} />)}
           </View>
         ) : null}
-        <View style={{ gap: 10 }}>
-          <SectionLabel>Upcoming games</SectionLabel>
-          {upcoming.length === 0 ? (
-            <Hint>No upcoming games.</Hint>
-          ) : (
-            upcoming.map((game) => <GameCard key={game.session.id} {...game} viewerId={member ? profile.id : undefined} />)
-          )}
-        </View>
+        {group.venue ? <Hint>{`Home court · ${group.venue}`}</Hint> : null}
         {delegate && delegate.id === profile.id ? (
           <Hint>You have this week. You can start the day, set the courts, and mark who paid.</Hint>
         ) : delegate ? (
           <Hint>{`${delegate.name} has this week, until Sunday.`}</Hint>
-        ) : null}
-        {runner && latestGame ? (
-          <Pressable
-            accessibilityRole="button"
-            onPress={async () => {
-              try {
-                const created = await store.repeatSession(group.id, latestGame.session.id);
-                if (!created) return;
-                setFlash('Game repeated. Replies start empty.', { nextScreen: true });
-                router.push(`/group/${group.id}/session/${created.id}`);
-              } catch (error) {
-                setFlash(error instanceof Error ? error.message : 'Could not repeat that game.');
-              }
-            }}
-          >
-            <Text style={textStyles.strong}>Repeat last</Text>
-          </Pressable>
-        ) : group.visibility === 'public' && !member ? (
-          <Button
-            label="Join group"
-            onPress={async () => {
-              try {
-                await store.joinOpen(group.id);
-                setFlash(`You're in ${group.name}.`);
-              } catch (error) {
-                setFlash(error instanceof Error ? error.message : 'Could not join the group.');
-              }
-            }}
-          />
-        ) : null}
-        {creator && store.groupInvitations && profile.username ? (
-          <Row>
-            <Button label="Invite players" onPress={() => router.push({ pathname: '/group/[id]/invitations', params: { id: group.id, compose: '1' } })} />
-            <Button label="Manage invitations" variant="secondary"
-              onPress={() => router.push({ pathname: '/group/[id]/invitations', params: { id: group.id } })} />
-          </Row>
-        ) : null}
-        {creator ? (
-          <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push(`/group/${group.id}/settings`)}>
-            <Text style={textStyles.strong}>Group settings</Text>
-          </Pressable>
         ) : null}
         {member ? (
           <PeopleList group={group} youId={profile.id} query={peopleQuery} onQuery={setPeopleQuery} />
@@ -154,6 +114,23 @@ export default function GroupScreen() {
             />
           </View>
         ) : null}
+        {(creator || (runner && latestGame)) ? (
+          <View style={styles.secondaryActions}>
+            {runner && latestGame ? (
+              <GroupAction label="Repeat last" onPress={async () => {
+                try {
+                  const created = await store.repeatSession(group.id, latestGame.session.id);
+                  if (!created) return;
+                  setFlash('Game repeated. Replies start empty.', { nextScreen: true });
+                  router.push(`/group/${group.id}/session/${created.id}`);
+                } catch (error) {
+                  setFlash(error instanceof Error ? error.message : 'Could not repeat that game.');
+                }
+              }} />
+            ) : null}
+            {creator ? <GroupAction label="Group settings" onPress={() => router.push(`/group/${group.id}/settings`)} /> : null}
+          </View>
+        ) : null}
         {member && !creator ? (
           <View style={styles.leaveWrap}>
             <Confirm
@@ -176,6 +153,55 @@ export default function GroupScreen() {
         ) : null}
       </ScrollView>
     </Screen>
+  );
+}
+
+function GroupAction({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label}
+      onPress={onPress} style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
+      <Text style={styles.actionLabel}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function GroupSharing({ group, canInvite, onShare }: { group: Group; canInvite: boolean; onShare: () => void }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const privateGroup = group.visibility === 'private';
+
+  return (
+    <View style={styles.sharing}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Share & invite" aria-expanded={open}
+        onPress={() => setOpen((visible) => !visible)} style={({ pressed }) => [styles.sharingToggle, pressed && styles.pressed]}>
+        <View style={styles.sharingIcon}>
+          <Ionicons name="share-outline" size={18} color={colors.inInk} accessible={false} />
+        </View>
+        <Text style={[textStyles.strong, styles.sharingTitle]}>Share & invite</Text>
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.faint} accessible={false} />
+      </Pressable>
+      {open ? (
+        <View style={styles.sharingDetails}>
+          {privateGroup ? (
+            <View style={styles.inviteCode}>
+              <Hint>Invite code</Hint>
+              <Text selectable style={styles.codeValue}>{group.code}</Text>
+            </View>
+          ) : null}
+          <GroupAction label={privateGroup ? 'Share code' : 'Share group'} onPress={onShare} />
+          {canInvite ? (
+            <>
+              <GroupAction label="Invite players" onPress={() => router.push({
+                pathname: '/group/[id]/invitations', params: { id: group.id, compose: '1' },
+              })} />
+              <GroupAction label="Manage invitations" onPress={() => router.push({
+                pathname: '/group/[id]/invitations', params: { id: group.id },
+              })} />
+            </>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -229,34 +255,22 @@ function PeopleList({
 }
 
 const styles = StyleSheet.create({
-  codeCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: colors.card,
-    borderRadius: 20,
-    padding: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.line,
+  content: { width: '100%', maxWidth: 720, alignSelf: 'center', paddingTop: 8, paddingBottom: 40, gap: 14 },
+  sectionHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 10 },
+  sectionTitle: { ...textStyles.strong, flexGrow: 1, fontSize: 20, fontWeight: '700' },
+  action: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 4 },
+  actionLabel: { ...textStyles.strong, color: colors.inInk, fontSize: 14 },
+  games: { gap: 8 },
+  secondaryActions: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12 },
+  sharing: {
+    borderRadius: 16, backgroundColor: colors.card, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line,
   },
-  codeLabel: { ...textStyles.strong, fontSize: 13, color: colors.faint },
-  codeValue: {
-    ...textStyles.cardTitle,
-    fontSize: 24,
-    letterSpacing: 3,
-    color: colors.court,
-    marginTop: 2,
-  },
-  sharePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    minHeight: 44,
-    paddingHorizontal: 14,
-    borderRadius: 14,
-    backgroundColor: colors.court,
-  },
-  sharePillLabel: { ...textStyles.strong, fontSize: 15, color: colors.lime },
+  sharingToggle: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 54, paddingHorizontal: 12 },
+  sharingIcon: { borderRadius: 10, width: 32, height: 32, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.inSoft },
+  sharingTitle: { flex: 1 },
+  sharingDetails: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, padding: 10 },
+  inviteCode: { paddingHorizontal: 4 },
+  codeValue: { ...textStyles.strong, fontSize: 20, letterSpacing: 2, color: colors.court },
   leaveWrap: {
     marginTop: 8,
     paddingTop: 12,

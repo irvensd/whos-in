@@ -1,18 +1,27 @@
 import { useState } from 'react';
 import { View } from 'react-native';
+import { locationInstructionsLimit, type VenueLocation } from '../locations';
+import { LocationPicker, useLocationSupport } from './LocationPicker';
 import type { SessionDraft } from '../types';
 import { defaultCap, formatISODate, formatTimeValue, isPositiveInteger, validateSessionDraft } from '../logic';
 import { Button, DateTimeField, Field, Hint } from './ui';
 
 export function SessionForm({
   initial,
+  recents,
+  lockLocation,
+  canSaveHomeCourt,
   submitLabel,
   onSubmit,
 }: {
   initial: SessionDraft;
+  recents?: VenueLocation[];
+  lockLocation?: boolean;
+  canSaveHomeCourt?: boolean;
   submitLabel: string;
   onSubmit: (draft: SessionDraft) => Promise<void>;
 }) {
+  const locations = useLocationSupport();
   const [draft, setDraft] = useState(initial);
   const [courtsAtCapLink, setCourtsAtCapLink] = useState(Number(initial.cap) === defaultCap(Number(initial.courts)));
   const [attempted, setAttempted] = useState(false);
@@ -44,7 +53,20 @@ export function SessionForm({
       <DateTimeField label="Date" mode="date" value={draft.date} error={errors.date} onChange={(value) => set('date', value)} />
       <DateTimeField label="Time" mode="time" value={draft.time} error={errors.time} onChange={(value) => set('time', value)} />
       {inThePast ? <Hint>That time has already passed, so this game will show up under History.</Hint> : null}
-      <Field label="Venue" value={String(draft.venue)} onChangeText={(value) => set('venue', value)} placeholder="Memorial Park" />
+      {lockLocation ? <Hint>{draft.venue || 'Venue TBD'}</Hint> : locations ? (
+        <>
+          <LocationPicker label="Venue" value={draft.location ?? (draft.venue ? { name: draft.venue } : undefined)}
+            recent={recents} allowClear onChange={(location) => setDraft((current) => ({ ...current, location, venue: location?.name ?? '' }))} />
+          <Field label="Location instructions" value={draft.locationInstructions ?? ''} multiline maxLength={locationInstructionsLimit}
+            onChangeText={(value) => set('locationInstructions', value)} placeholder="Court numbers, parking, or entrance" />
+          {canSaveHomeCourt && draft.location ? (
+            <Button label={draft.useAsHomeCourt ? '✓ Use as group home court' : 'Use as group home court'}
+              accessibilityState={{ selected: Boolean(draft.useAsHomeCourt) }} variant="secondary"
+              onPress={() => set('useAsHomeCourt', !draft.useAsHomeCourt)} />
+          ) : null}
+          {errors.location ? <Hint>{errors.location}</Hint> : null}
+        </>
+      ) : <Field label="Venue" value={String(draft.venue)} onChangeText={(value) => set('venue', value)} placeholder="Memorial Park" />}
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <View style={{ flex: 1 }}>
           <Field
@@ -102,7 +124,7 @@ export function SessionForm({
           if (!validation.fields || saving) return;
           setSaving(true);
           try {
-            await onSubmit(validation.fields);
+            await onSubmit({ ...validation.fields, ...(draft.useAsHomeCourt && validation.fields.location ? { useAsHomeCourt: true } : {}) });
           } finally {
             setSaving(false);
           }

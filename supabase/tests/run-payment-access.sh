@@ -265,3 +265,5 @@ else
 fi
 [[ "$(sql -Atc "select count(*) from whosin_private.group_invitations where sender_id = '61000000-0000-4000-8000-000000000001'")" = 60 ]]
 echo "Concurrent sends in different groups enforced the same sender rate cap."
+
+sql -f "$here/venue-locations.sql"

@@ -1,3 +1,4 @@
+import { validateLocation, validateLocationInstructions } from './locations';
 import { isPlayerPaid } from './payments';
 import type {
   AppState,
@@ -480,6 +481,9 @@ export function repeatSession(last: Session, now = Date.now()): Session {
     date: nextWeeklyDate(last.date),
     time: last.time,
     venue: last.venue,
+    ...(last.location ? { location: last.location } : {}),
+    ...(last.locationInstructions !== undefined ? { locationInstructions: last.locationInstructions } : {}),
+    ...(last.venueTimeZone ? { venueTimeZone: last.venueTimeZone } : {}),
     courts: last.courts,
     cap: last.cap,
     totalCost: last.totalCost,
@@ -585,6 +589,8 @@ export function draftToSessionFields(draft: SessionDraft) {
     date: draft.date,
     time: draft.time,
     venue: String(draft.venue || '').trim(),
+    ...(draft.location !== undefined ? { location: draft.location } : {}),
+    ...(draft.locationInstructions !== undefined ? { locationInstructions: draft.locationInstructions } : {}),
     courts,
     cap: parseNumber(draft.cap, defaultCap(courts)),
     totalCost: parseNumber(draft.totalCost),
@@ -635,6 +641,14 @@ export function validateSessionDraft(draft: Partial<SessionDraft> | null | undef
   const fixedPerPlayer = draftNumber(draft?.fixedPerPlayer, 0);
   const splitMode = draft?.splitMode === 'fixed' ? 'fixed' : 'even';
   const errors: SessionDraftErrors = {};
+  let location: SessionDraft['location'];
+  let locationInstructions: string | undefined;
+  try {
+    location = draft?.location == null ? draft?.location : validateLocation(draft.location);
+    if (draft?.locationInstructions !== undefined) locationInstructions = validateLocationInstructions(draft.locationInstructions);
+  } catch (error) {
+    errors.location = error instanceof Error ? error.message : 'Check the location.';
+  }
   if (!isSessionDate(date)) errors.date = 'Choose a valid date.';
   if (!isSessionTime(time)) errors.time = 'Choose a valid time.';
   if (!isPositiveInteger(courts)) errors.courts = 'Enter a whole number of courts, at least 1.';
@@ -645,6 +659,10 @@ export function validateSessionDraft(draft: Partial<SessionDraft> | null | undef
   if (Object.keys(errors).length) return { errors, fields: null };
   return {
     errors,
-    fields: { date, time, venue, courts, cap, totalCost, splitMode, fixedPerPlayer: isSessionCost(fixedPerPlayer) ? fixedPerPlayer : 0 },
+    fields: { date, time, venue: location?.name ?? venue, courts, cap, totalCost, splitMode,
+      fixedPerPlayer: isSessionCost(fixedPerPlayer) ? fixedPerPlayer : 0,
+      ...(location !== undefined ? { location } : {}),
+      ...(locationInstructions !== undefined ? { locationInstructions } : {}),
+    },
   };
 }

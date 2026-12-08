@@ -1,3 +1,4 @@
+import { legacyVenueLabels, locationClientInfo } from '../src/locations';
 import { createHash, randomInt } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -239,6 +240,7 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
   const actorId = actor.id;
   const peopleAccounts = () => db.accounts.filter((account) => demoMode || !isDemoProfile(account.id));
   const groupAvailable = (group: Group) => demoMode || !isDemoProfile(creatorId(group));
+  const presentGroup = (group: Group) => req.headers['x-client-info'] === locationClientInfo ? group : legacyVenueLabels(group);
   const myGroups = (groups: Group[]) => groups.filter((group) => groupAvailable(group) && isMember(group, actorId));
 
   function getGroup(groupId: string): Group {
@@ -509,7 +511,7 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
       }
       return ensured;
     });
-    send(res, 200, { groups });
+    send(res, 200, { groups: groups.map(presentGroup) });
     return;
   }
 
@@ -526,7 +528,12 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
       const next = withStandingWeek(current);
       return next === current ? current : saveGroup(next);
     });
-    send(res, 200, { group });
+    send(res, 200, { group: presentGroup(group) });
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/locations/capabilities') {
+    send(res, 200, { available: true });
     return;
   }
 
@@ -534,9 +541,9 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
     const body = await readBody(req);
     const group = await enqueue(async () => {
       const owner = toProfile(requireSession().account);
-      return addGroup(createGroup({ owner, name: string(body.name), venue: string(body.venue), visibility: body.visibility === 'public' ? 'public' : 'private' }));
+      return addGroup(createGroup({ owner, name: string(body.name), venue: string(body.venue), location: body.location as Parameters<typeof createGroup>[0]['location'], visibility: body.visibility === 'public' ? 'public' : 'private' }));
     });
-    send(res, 200, { group });
+    send(res, 200, { group: presentGroup(group) });
     return;
   }
 
@@ -552,7 +559,7 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
       const existing = db.groups.find((item) => item.id === id && creatorId(item) === owner.id);
       return existing || addGroup({ ...groupFromLegacy(owner, legacy), id });
     });
-    send(res, 200, { group });
+    send(res, 200, { group: presentGroup(group) });
     return;
   }
 
@@ -617,7 +624,7 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
       }
       return saveGroup(joined);
     });
-    send(res, 200, { group });
+    send(res, 200, { group: presentGroup(group) });
     return;
   }
 
@@ -660,7 +667,7 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
         requireSession();
         return saveGroup(applyConfirmedCharge(getMemberGroup(groupId), actorId, sessionId, retrieved));
       });
-      send(res, 200, { group });
+      send(res, 200, { group: presentGroup(group) });
       return;
     }
 
@@ -670,7 +677,7 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
         requireSession();
         return saveGroup(applyGroupAction(getMemberGroup(groupId), { ...command, actorId }));
       });
-      send(res, 200, { group: command.type === 'leave' ? null : group });
+      send(res, 200, { group: command.type === 'leave' ? null : presentGroup(group) });
       return;
     }
   }
@@ -681,7 +688,7 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
 function setCors(res: ServerResponse) {
   res.setHeader('access-control-allow-origin', '*');
   res.setHeader('access-control-allow-methods', 'GET,POST,OPTIONS');
-  res.setHeader('access-control-allow-headers', 'authorization, content-type');
+  res.setHeader('access-control-allow-headers', 'authorization, content-type, x-client-info');
   res.setHeader('cache-control', 'no-store');
 }
 

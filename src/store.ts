@@ -297,9 +297,10 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
       emit();
       return groups;
     },
-    async createGroup(input: { name: string; venue: string; visibility: GroupVisibility }) {
+    async createGroup(input: GroupCreationInput) {
       return replaceGroup(await withSession((token) => client.createGroup(input, token)));
     },
+    locationsAvailable: () => client.locationsAvailable?.() ?? Promise.resolve(false),
     groupInvitations: invitationClient ? {
       async create(input: GroupCreationInput, requestId: string) {
         return replaceGroup(await withSession((token) => invitationClient.create(input, requestId, token)));

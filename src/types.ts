@@ -1,3 +1,5 @@
+import type { VenueLocation } from './locations';
+
 export type RsvpChoice = 'in' | 'out' | 'maybe';
 export type RsvpStatus = RsvpChoice | 'waitlist';
 export type RsvpReply = RsvpStatus | '';
@@ -28,6 +30,11 @@ export type Session = {
   date: string;
   time: string;
   venue: string;
+  location?: VenueLocation | null;
+  locationInstructions?: string;
+  venueTimeZone?: string;
+  indoorLocation?: VenueLocation;
+  locationChange?: { from: string; revision: number; timeUnchanged: boolean };
   courts: number;
   cap: number;
   totalCost: number;
@@ -57,6 +64,8 @@ export type Settings = {
   venmo: string;
   cashapp: string;
   backupVenue?: string;
+  homeLocation?: VenueLocation | null;
+  backupLocation?: VenueLocation | null;
   delegateId?: string;
   delegateWeek?: string;
   delegateTimeZone?: string;
@@ -141,6 +150,10 @@ export type SessionDraft = {
   date: string;
   time: string;
   venue: string;
+  location?: VenueLocation | null;
+  locationInstructions?: string;
+  useAsHomeCourt?: boolean;
+  venueTimeZone?: string;
   courts: number | string;
   cap: number | string;
   totalCost: number | string;

@@ -1,3 +1,5 @@
+import { LocationPicker, useLocationSupport } from '../src/components/LocationPicker';
+import type { VenueLocation } from '../src/locations';
 import { useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
 import { ScrollView, Text } from 'react-native';
@@ -25,6 +27,8 @@ function GroupForm({ canInvite }: { canInvite: boolean }) {
   const createdId = useRef<string | null>(null);
   const [name, setName] = useState('');
   const [venue, setVenue] = useState('');
+  const [location, setLocation] = useState<VenueLocation>();
+  const locations = useLocationSupport();
   const [visibility, setVisibility] = useState<GroupVisibility>('private');
   const [detailsDone, setDetailsDone] = useState(false);
   const [error, setError] = useState('');
@@ -37,7 +41,7 @@ function GroupForm({ canInvite }: { canInvite: boolean }) {
 
   async function submit(players: PlayerIdentity[]) {
     if (sender.busy || savingRef.current || !validate()) return;
-    const input = { name, venue, visibility };
+    const input = { name, venue, visibility, ...(location ? { location } : {}) };
     creationId.current ??= createId('g');
     const id = creationId.current;
     const getGroup = async () => {
@@ -105,7 +109,12 @@ function GroupForm({ canInvite }: { canInvite: boolean }) {
           <Card>
             <SectionLabel>Group details</SectionLabel>
             <Field label="Group name" value={name} onChangeText={setName} placeholder="Friday night pickleball" />
-            <Field label="Home court" value={venue} onChangeText={setVenue} placeholder="Memorial Park" />
+            {locations ? (
+              <LocationPicker label="Home court" value={location ?? (venue ? { name: venue } : undefined)} allowClear onChange={(value) => {
+                setLocation(value ?? undefined);
+                setVenue(value?.name ?? '');
+              }} />
+            ) : <Field label="Home court" value={venue} onChangeText={setVenue} placeholder="Memorial Park" />}
             <Row>
               <Button label="Private" variant={visibility === 'private' ? 'primary' : 'secondary'} onPress={() => setVisibility('private')} />
               <Button label="Public" variant={visibility === 'public' ? 'primary' : 'secondary'} onPress={() => setVisibility('public')} />

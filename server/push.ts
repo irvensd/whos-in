@@ -1,3 +1,4 @@
+import { effectiveLocation, locationKey } from '../src/locations';
 import { randomUUID } from 'node:crypto';
 import { isMember } from '../src/groups';
 import { gameSchedule, gameVenue } from '../src/schedule';
@@ -84,7 +85,7 @@ export function queueGameAlerts(
     if (!prior || prior.canceledAt != null) continue;
 
     const timeChanged = prior.date !== game.date || prior.time !== game.time;
-    const venueChanged = gameVenue(before, prior) !== gameVenue(group, game);
+    const venueChanged = locationKey(effectiveLocation(before, prior)) !== locationKey(effectiveLocation(group, game));
     const change = timeChanged ? (venueChanged ? 'time-and-venue' : 'time') : venueChanged ? 'venue' : undefined;
     for (const device of devices) {
       const accountId = device.accountId;

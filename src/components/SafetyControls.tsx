@@ -24,29 +24,51 @@ export function SafetyGate({ children, reports = false }: { children: ReactNode;
   return <ProfileScroll key={state.profile.id}>{children}</ProfileScroll>;
 }
 
-export function useSafetyData<T>(load: () => Promise<T>) {
+export function useSafetyData<T>(load: () => Promise<T>, { retainOnRetry = false } = {}) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState('');
-  const requestRefresh = useRef<(() => void) | null>(null);
+  const [loading, setLoading] = useState(true);
+  const requestRefresh = useRef<((retain: boolean) => void) | null>(null);
   useFocusEffect(useCallback(() => {
     let active = true;
     let generation = 0;
-    const refresh = () => {
+    let suspended = false;
+    const refresh = (retain: boolean) => {
+      if (suspended) return;
       const request = ++generation;
-      setData(null);
+      if (!retain) setData(null);
       setError('');
+      setLoading(true);
       void load().then((result) => {
         if (active && request === generation) setData(result);
       }).catch((problem: unknown) => {
-        if (active && request === generation) setError(safetyError(problem));
+        if (active && request === generation) {
+          setData(null);
+          setError(safetyError(problem));
+        }
+      }).finally(() => {
+        if (active && request === generation) setLoading(false);
       });
     };
     requestRefresh.current = refresh;
-    refresh();
-    const foreground = AppState.addEventListener('change', (next) => { if (next === 'active') refresh(); });
+    refresh(false);
+    const foreground = AppState.addEventListener('change', (next) => {
+      if (next === 'active') {
+        suspended = false;
+        refresh(false);
+      } else if (retainOnRetry) {
+        suspended = true;
+        generation += 1;
+        setData(null);
+        setError('');
+        setLoading(true);
+      }
+    });
     return () => { active = false; requestRefresh.current = null; foreground.remove(); setData(null); };
-  }, [load]));
-  return { data, setData, error, retry: () => requestRefresh.current?.() };
+  }, [load, retainOnRetry]));
+  const retry = useCallback(() => requestRefresh.current?.(retainOnRetry), [retainOnRetry]);
+  const invalidate = useCallback(() => requestRefresh.current?.(false), []);
+  return { data, setData, error, loading, retry, invalidate };
 }
 
 export function SafetyLoading({ error, retry }: { error: string; retry: () => void }) {

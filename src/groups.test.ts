@@ -272,7 +272,7 @@ describe('groups', () => {
       actorId: blair.id,
       sessionId,
       draft: { ...draft(), date: '2026-12-01', time: '20:00', venue: 'Eastside Rec' },
-    });
+    }, morning);
     expect(renamed.sessions[0].indoors).toBeUndefined();
     expect(gameVenue(renamed, renamed.sessions[0])).toBe('Eastside Rec');
 

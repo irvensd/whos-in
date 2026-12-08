@@ -1,3 +1,4 @@
+import { publicVenueLabel } from './locations';
 import { normalizeCode } from './groups';
 import { formatSessionWhen, sessionStats } from './logic';
 import { gameVenue } from './schedule';
@@ -56,7 +57,7 @@ export function previewInviteGroup(groups: Group[], target: InviteTarget): Invit
   return {
     name: group.name,
     when: formatSessionWhen(session),
-    venue: venue === 'Venue TBD' ? '' : venue,
+    venue: venue === 'Venue TBD' ? '' : publicVenueLabel(venue),
     summary: canceled ? 'Canceled' : `${stats.in} of ${stats.cap} in`,
     canceled,
     missingGame: false,

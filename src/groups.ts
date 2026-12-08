@@ -16,6 +16,7 @@ import {
   sessionStats,
   validateSessionDraft,
 } from './logic';
+import { effectiveLocation, homeLocation, indoorLocation, locationKey, publicVenueLabel, validateLocation, venueClock, type VenueLocation } from './locations';
 import { canMoveIndoors, canMoveOutdoors, gameSchedule, gameVenue } from './schedule';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -27,7 +28,7 @@ export class GroupError extends Error {
   }
 }
 
-export type GroupDefaults = Pick<Settings, 'defaultVenue' | 'defaultTime' | 'defaultCourts' | 'venmo' | 'cashapp' | 'backupVenue'>;
+export type GroupDefaults = Pick<Settings, 'defaultVenue' | 'defaultTime' | 'defaultCourts' | 'venmo' | 'cashapp' | 'backupVenue' | 'homeLocation' | 'backupLocation'>;
 
 export type GroupCommand =
   | { type: 'create-session'; draft: SessionDraft }
@@ -110,6 +111,7 @@ export function isMember(group: Group, memberId: string): boolean {
 export function createGroup(input: {
   name: string;
   venue?: string;
+  location?: VenueLocation;
   visibility?: GroupVisibility;
   owner: Profile;
   sessions?: Session[];
@@ -119,7 +121,8 @@ export function createGroup(input: {
   if (!name) throw new GroupError('Name the group.');
   const ownerName = input.owner.name.trim();
   if (!ownerName || !input.owner.id) throw new GroupError('Add your name first.');
-  const venue = String(input.venue || '').trim();
+  const location = input.location === undefined ? undefined : validateVenue(input.location);
+  const venue = location?.name ?? String(input.venue || '').trim();
   const owner = toMember(
     { ...input.owner, name: ownerName },
     'organizer',
@@ -139,6 +142,7 @@ export function createGroup(input: {
     sessions: input.sessions || [],
     settings: {
       defaultVenue: venue,
+      ...(location ? { homeLocation: location } : {}),
       defaultTime: '08:00',
       defaultCourts: 2,
       venmo: normalizeHandle(input.owner.venmo),
@@ -153,17 +157,16 @@ export function viewGroup(group: Group, memberId: string): Group {
   return {
     id: group.id,
     name: group.name,
-    venue: group.venue,
+    venue: publicVenueLabel(group.venue),
     visibility: 'public',
     code: '',
     members: [],
-    settings: { defaultVenue: group.venue, defaultTime: '', defaultCourts: 0, venmo: '', cashapp: '', backupVenue: group.settings.backupVenue },
+    settings: { defaultVenue: publicVenueLabel(group.venue), defaultTime: '', defaultCourts: 0, venmo: '', cashapp: '' },
     sessions: group.sessions.map((session) => ({
       id: session.id,
       date: session.date,
       time: session.time,
-      venue: session.venue,
-      indoors: session.indoors,
+      venue: publicVenueLabel(gameVenue(group, session)),
       courts: session.courts,
       cap: session.cap,
       totalCost: 0,
@@ -299,13 +302,13 @@ export function joinGroup(group: Group, person: Profile): Group {
   };
 }
 
-export function applyGroupAction(group: Group, action: GroupAction): Group {
+export function applyGroupAction(group: Group, action: GroupAction, now = new Date()): Group {
   switch (action.type) {
     case 'create-session':
       return createSession(group, action.actorId, action.draft);
     case 'update-session':
       requireWeekRunner(group, action.actorId);
-      return updateGroupSession(group, action.sessionId, (session) => sessionFromDraft(group, session, action.draft));
+      return updateGroupSession(group, action.sessionId, (session) => sessionFromDraft(group, session, action.draft, now));
     case 'cancel-session':
       requireWeekRunner(group, action.actorId);
       return updateGroupSession(group, action.sessionId, (session) =>
@@ -333,10 +336,11 @@ export function applyGroupAction(group: Group, action: GroupAction): Group {
       return addGuest(group, action.actorId, action.name);
     case 'update-settings': {
       requireWeekRunner(group, action.actorId);
-      if (typeof action.settings?.venmo === 'string' || typeof action.settings?.cashapp === 'string' || typeof action.settings?.backupVenue === 'string') {
+      if (typeof action.settings?.venmo === 'string' || typeof action.settings?.cashapp === 'string' || typeof action.settings?.backupVenue === 'string'
+        || action.settings?.homeLocation !== undefined || action.settings?.backupLocation !== undefined) {
         requireCreator(group, action.actorId);
       }
-      return { ...group, settings: applyGroupDefaults(group.settings, action.settings) };
+      return updateGroupSettings(group, action.settings);
     }
     case 'set-visibility':
       requireCreator(group, action.actorId);
@@ -346,9 +350,9 @@ export function applyGroupAction(group: Group, action: GroupAction): Group {
     case 'set-delegate':
       return setDelegate(group, action.actorId, action.memberId);
     case 'move-indoors':
-      return moveSessionIndoors(group, action.actorId, action.sessionId);
+      return moveSessionIndoors(group, action.actorId, action.sessionId, now);
     case 'move-outdoors':
-      return moveSessionOutdoors(group, action.actorId, action.sessionId);
+      return moveSessionOutdoors(group, action.actorId, action.sessionId, now);
     case 'update-self': {
       const actor = requireMember(group, action.actorId);
       const name = action.name.trim();
@@ -390,6 +394,54 @@ export function groupFromLegacy(profile: Profile, legacy: AppState): Group {
   });
   group.settings = applyGroupDefaults(group.settings, defaults);
   return group;
+}
+
+function validVenueTimeZone(value: string) {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value });
+    return true;
+  } catch {
+    throw new GroupError('The game time zone is invalid.');
+  }
+}
+
+function validateVenue(value: unknown): VenueLocation {
+  try {
+    return validateLocation(value);
+  } catch (error) {
+    throw new GroupError(error instanceof Error ? error.message : 'Check the venue.');
+  }
+}
+
+function updateGroupSettings(group: Group, change: Partial<GroupDefaults>): Group {
+  const settings = applyGroupDefaults(group.settings, change);
+  const homeChanged = change.homeLocation !== undefined;
+  const backupChanged = change.backupLocation !== undefined || change.backupVenue !== undefined;
+  if (!homeChanged && !backupChanged) return { ...group, settings };
+  if (homeChanged) {
+    settings.homeLocation = change.homeLocation === null ? null : validateVenue(change.homeLocation);
+    settings.defaultVenue = settings.homeLocation?.name ?? '';
+  }
+  if (change.backupLocation !== undefined) {
+    settings.backupLocation = change.backupLocation === null ? null : validateVenue(change.backupLocation);
+    settings.backupVenue = settings.backupLocation?.name ?? '';
+  } else if (group.settings.backupLocation && change.backupVenue !== undefined && change.backupVenue !== group.settings.backupVenue) {
+    throw new GroupError('Use the location picker to change this indoor court.');
+  }
+  return {
+    ...group,
+    venue: homeChanged ? settings.defaultVenue : group.venue,
+    settings,
+    sessions: group.sessions.map((session) => {
+      const outdoor = homeChanged && !session.location && !session.venue?.trim() ? homeLocation(group) : undefined;
+      const indoor = backupChanged && session.indoors && !session.indoorLocation ? indoorLocation(group.settings) : undefined;
+      return outdoor || indoor ? {
+        ...session,
+        ...(outdoor ? { venue: outdoor.name, location: outdoor } : {}),
+        ...(indoor ? { indoorLocation: indoor } : {}),
+      } : session;
+    }),
+  };
 }
 
 function applyGroupDefaults(current: Settings, change: Partial<GroupDefaults>): Settings {
@@ -435,7 +487,7 @@ function importSession(session: Session, memberIds: Map<string, string>, players
 export function groupShareText(group: Group): string {
   return [
     group.name,
-    group.venue ? `Home court: ${group.venue}` : '',
+    publicVenueLabel(group.venue) ? `Home court: ${publicVenueLabel(group.venue)}` : '',
     group.visibility === 'public' ? `Search for ${group.name}.` : `Code ${group.code}`,
   ]
     .filter(Boolean)
@@ -448,7 +500,7 @@ export function sessionShareText(group: Group, session: Session, inviteLink: str
   return [
     group.name,
     when,
-    gameVenue(group, session) === 'Venue TBD' ? '' : gameVenue(group, session),
+    gameVenue(group, session) === 'Venue TBD' ? '' : publicVenueLabel(gameVenue(group, session)),
     `${stats.in} of ${stats.cap} in`,
     inviteLink,
     group.visibility === 'public' ? `Search for ${group.name}.` : `Code ${group.code}`,
@@ -489,7 +541,7 @@ function toSummary(group: Group): GroupSummary {
   return {
     id: group.id,
     name: group.name,
-    venue: group.venue,
+    venue: publicVenueLabel(group.venue),
     visibility: group.visibility === 'public' ? 'public' : 'private',
     memberCount: group.members.length,
     nextWhen: next ? formatSessionWhen(next) : '',
@@ -505,9 +557,19 @@ function requireValidSessionDraft(draft: SessionDraft) {
 function createSession(group: Group, actorId: string, draft: SessionDraft): Group {
   requireWeekRunner(group, actorId);
   const fields = requireValidSessionDraft(draft);
+  if (draft.useAsHomeCourt) {
+    requireCreator(group, actorId);
+    if (!fields.location) throw new GroupError('Confirm a location before making it the home court.');
+    group = updateGroupSettings(group, { homeLocation: fields.location });
+  }
+  if (!fields.venue && !fields.location && group.settings.homeLocation) {
+    fields.location = group.settings.homeLocation;
+    fields.venue = fields.location.name;
+  }
   const session: Session = {
     id: createId('s'),
     ...fields,
+    ...(draft.venueTimeZone && validVenueTimeZone(draft.venueTimeZone) ? { venueTimeZone: draft.venueTimeZone } : {}),
     rsvps: {},
     waitlistOrder: [],
     inOrder: [],
@@ -516,10 +578,10 @@ function createSession(group: Group, actorId: string, draft: SessionDraft): Grou
   };
   return {
     ...group,
-    venue: group.venue || session.venue,
+    venue: group.settings.homeLocation !== undefined ? group.venue : group.venue || session.venue,
     settings: {
       ...group.settings,
-      defaultVenue: session.venue || group.settings.defaultVenue,
+      defaultVenue: group.settings.homeLocation !== undefined ? group.settings.defaultVenue : session.venue || group.settings.defaultVenue,
       defaultTime: session.time || group.settings.defaultTime,
       defaultCourts: session.courts || group.settings.defaultCourts,
     },
@@ -563,26 +625,47 @@ function requireMember(group: Group, actorId: string): Member {
   return member;
 }
 
-function sessionFromDraft(group: Group, session: Session, draft: SessionDraft): Session {
+function trackLocationChange(group: Group, before: Session, after: Session, now = new Date()): Session {
+  const previous = effectiveLocation(group, before);
+  const next = effectiveLocation(group, after);
+  if (locationKey(previous) === locationKey(next)) return after;
+  if (sessionStart(before) <= venueClock(now, before.venueTimeZone)) {
+    throw new GroupError('The location of a past game cannot be changed.');
+  }
+  return { ...after, locationChange: {
+    from: previous?.name ?? 'Venue TBD',
+    revision: (before.locationChange?.revision ?? 0) + 1,
+    timeUnchanged: sessionStart(before) === sessionStart(after),
+  } };
+}
+
+function sessionFromDraft(group: Group, session: Session, draft: SessionDraft, now: Date): Session {
   if (session.canceledAt != null) throw new GroupError('This game is canceled.', 409);
   const fields = requireValidSessionDraft(draft);
-  if (!session.indoors) return applySessionPatch(session, fields);
-  const indoor = group.settings.backupVenue?.trim() || '';
-  if (indoor && fields.venue === indoor) {
-    const { venue: _venue, ...rest } = fields;
+  if (fields.location === undefined && session.location && fields.venue !== session.venue && !session.indoors) {
+    throw new GroupError('Use the location picker to change this venue.');
+  }
+  if (!session.indoors) return trackLocationChange(group, session, applySessionPatch(session, fields), now);
+  const previous = effectiveLocation(group, session);
+  const picked = fields.location ?? (fields.venue ? { name: fields.venue } : undefined);
+  const { venue, location, locationInstructions, ...rest } = fields;
+  if (locationKey(previous) === locationKey(picked) || (location === undefined && venue === previous?.name)) {
     return applySessionPatch(session, rest);
   }
-  const { indoors: _indoors, ...outside } = applySessionPatch(session, fields);
-  return outside;
+  const { indoors: _indoors, indoorLocation: _indoorLocation, ...outside } = applySessionPatch(session, {
+    ...rest, venue, location: location ?? null, ...(locationInstructions !== undefined ? { locationInstructions } : {}),
+  });
+  return trackLocationChange(group, session, outside, now);
 }
 
 export function moveSessionIndoors(group: Group, actorId: string, sessionId: string, now = new Date()): Group {
   requireWeekRunner(group, actorId);
-  if (!group.settings.backupVenue?.trim()) throw new GroupError('Add an indoor court in settings.');
+  const backup = indoorLocation(group.settings);
+  if (!backup) throw new GroupError('Add an indoor court in settings.');
   return updateGroupSession(group, sessionId, (session) => {
     if (session.indoors) return session;
     if (!canMoveIndoors(group, session, now)) throw new GroupError('You can move it indoors the morning of the game.');
-    return { ...session, indoors: true };
+    return trackLocationChange(group, session, { ...session, indoors: true, indoorLocation: backup }, now);
   });
 }
 
@@ -591,8 +674,8 @@ export function moveSessionOutdoors(group: Group, actorId: string, sessionId: st
   return updateGroupSession(group, sessionId, (session) => {
     if (!session.indoors) return session;
     if (!canMoveOutdoors(group, session, now)) throw new GroupError('You can move it back outside the morning of the game.');
-    const { indoors: _indoors, ...outside } = session;
-    return outside;
+    const { indoors: _indoors, indoorLocation: _indoorLocation, ...outside } = session;
+    return trackLocationChange(group, session, outside, now);
   });
 }
 

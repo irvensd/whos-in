@@ -1,3 +1,4 @@
+import { locationClientInfo } from './locations';
 import type { PlayerProfile, PlayerProfileUpdate } from './player-profile';
 import type { GroupCommand, GroupModerationAction } from './groups';
 import type { InvitePreview, InviteTarget } from './invites';
@@ -18,7 +19,7 @@ export function isSyncUnavailable(error: unknown): boolean {
 }
 
 export type Registration = AccountSession | { verificationRequired: true };
-export type GroupCreationInput = { name: string; venue: string; visibility: GroupVisibility };
+export type GroupCreationInput = { name: string; venue: string; visibility: GroupVisibility; location?: import('./locations').VenueLocation };
 export type GroupInvitationClient = {
   create(input: GroupCreationInput, requestId: string, token: string): Promise<Group>;
   eligiblePlayers(groupId: string | null, playerIds: string[], token: string): Promise<string[]>;
@@ -34,6 +35,7 @@ export type SyncClient = {
   search(query: string, token: string): Promise<GroupSummary[]>;
   open(groupId: string, token: string): Promise<Group>;
   createGroup(input: GroupCreationInput, token: string): Promise<Group>;
+  locationsAvailable?(): Promise<boolean>;
   groupInvitations?: GroupInvitationClient;
   importLegacy(legacy: AppState, token: string): Promise<Group>;
   join(code: string, token: string, sessionId?: string): Promise<Group>;
@@ -100,6 +102,7 @@ export function httpSync(baseUrl: string): SyncClient {
       response = await fetch(`${baseUrl}${path}`, {
         ...init,
         headers: {
+          'x-client-info': locationClientInfo,
           ...(init?.body ? { 'content-type': 'application/json' } : {}),
           ...(token ? { authorization: `Bearer ${token}` } : {}),
         },
@@ -142,6 +145,10 @@ export function httpSync(baseUrl: string): SyncClient {
       return request<{ group: Group; restricted: PlayerIdentity[] }>(`/groups/${encodeURIComponent(groupId)}/moderation`, token, {
         method: 'POST', body: JSON.stringify({ playerId, action }),
       });
+    },
+    async locationsAvailable() {
+      const capabilities = await request<{ available: boolean }>('/locations/capabilities');
+      return capabilities.available === true;
     },
     async createGroup(input, token) {
       const body = await request<{ group: Group }>('/groups', token, {
