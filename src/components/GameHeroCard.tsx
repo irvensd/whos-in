@@ -20,7 +20,7 @@ export function GameHeroHeading({ kicker, title, timing, venue, timingIcon = 'ti
   kicker: string;
   title: string;
   timing: string;
-  venue: string;
+  venue?: string;
   timingIcon?: 'calendar-outline' | 'time-outline';
   heading?: boolean;
 }) {
@@ -32,10 +32,16 @@ export function GameHeroHeading({ kicker, title, timing, venue, timingIcon = 'ti
         <Ionicons name={timingIcon} size={16} color={colors.lime} accessible={false} />
         <Text style={styles.timing}>{timing}</Text>
       </View>
-      <View style={styles.meta}>
-        <Ionicons name="location-outline" size={17} color={colors.lime} accessible={false} />
-        <Text style={styles.venue}>{venue}</Text>
-      </View>
+      {venue ? <GameHeroVenue venue={venue} /> : null}
+    </View>
+  );
+}
+
+export function GameHeroVenue({ venue }: { venue: string }) {
+  return (
+    <View style={styles.meta}>
+      <Ionicons name="location-outline" size={17} color={colors.lime} accessible={false} />
+      <Text style={styles.venue}>{venue}</Text>
     </View>
   );
 }

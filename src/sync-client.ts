@@ -35,7 +35,7 @@ export type SyncClient = {
   search(query: string, token: string): Promise<GroupSummary[]>;
   open(groupId: string, token: string): Promise<Group>;
   createGroup(input: GroupCreationInput, token: string): Promise<Group>;
-  locationsAvailable?(): Promise<boolean>;
+  locationsAvailable?(extended: boolean | undefined, token: string): Promise<boolean>;
   groupInvitations?: GroupInvitationClient;
   importLegacy(legacy: AppState, token: string): Promise<Group>;
   join(code: string, token: string, sessionId?: string): Promise<Group>;
@@ -147,9 +147,9 @@ export function httpSync(baseUrl: string): SyncClient {
         method: 'POST', body: JSON.stringify({ playerId, action }),
       });
     },
-    async locationsAvailable() {
-      const capabilities = await request<{ available: boolean }>('/locations/capabilities');
-      return capabilities.available === true;
+    async locationsAvailable(extended, token) {
+      const capabilities = await request<{ available: boolean; extended?: boolean }>('/locations/capabilities', token);
+      return extended ? capabilities.extended === true : capabilities.available === true;
     },
     async createGroup(input, token) {
       const body = await request<{ group: Group }>('/groups', token, {

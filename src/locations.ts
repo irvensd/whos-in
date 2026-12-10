@@ -2,22 +2,44 @@ import type { Group, Session, Settings } from './types';
 
 export const locationClientInfo = 'whosin/venues-1';
 
-export const locationLimits = { name: 120, streetAddress: 160, city: 100, region: 100, postalCode: 24, countryCode: 2 } as const;
+export const locationLimits = { name: 120, streetAddress: 160, city: 100, region: 100, postalCode: 24, countryCode: 2, formattedAddress: 360, providerPlaceId: 512, sourceAttribution: 240 } as const;
 export const locationInstructionsLimit = 500;
-export type VenueLocation = { name: string } & Partial<Record<Exclude<keyof typeof locationLimits, 'name'>, string>>;
+export type VenueLocation = { name: string; latitude?: number; longitude?: number; provider?: 'geoapify' } &
+  Partial<Record<Exclude<keyof typeof locationLimits, 'name'>, string>>;
+
+export function venueCoordinates(location?: VenueLocation | null): [number, number] | null {
+  const { latitude, longitude } = location ?? {};
+  return typeof latitude === 'number' && Number.isFinite(latitude) && Math.abs(latitude) <= 90 &&
+    typeof longitude === 'number' && Number.isFinite(longitude) && Math.abs(longitude) <= 180
+    ? [latitude, longitude] : null;
+}
 
 export function validateLocation(input: unknown): VenueLocation {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Choose a valid venue.');
   const value: VenueLocation = { name: '' };
   for (const [key, part] of Object.entries(input)) {
+    if (key === 'latitude' || key === 'longitude') {
+      if (typeof part !== 'number') throw new Error('Check the venue coordinates.');
+      value[key] = part;
+      continue;
+    }
+    if (key === 'provider') {
+      if (part !== 'geoapify') throw new Error('Check the venue provider.');
+      value.provider = part;
+      continue;
+    }
     if (!Object.hasOwn(locationLimits, key) || typeof part !== 'string') throw new Error('Choose a valid venue.');
-    const field = key as keyof VenueLocation;
+    const field = key as keyof typeof locationLimits;
     const text = field === 'countryCode' ? part.trim().toUpperCase() : part.trim();
     if (text.length > locationLimits[field] || /[\u0000-\u001f\u007f]/u.test(text) ||
       (field === 'countryCode' && text && !/^[A-Z]{2}$/.test(text))) throw new Error('Check the venue address.');
     if (text) value[field] = text;
   }
   if (!value.name) throw new Error('Enter a venue name.');
+  const coordinates = venueCoordinates(value);
+  if ((value.latitude !== undefined || value.longitude !== undefined) && !coordinates) throw new Error('Check the venue coordinates.');
+  if (value.provider ? !coordinates || !value.providerPlaceId || !value.formattedAddress
+    : value.providerPlaceId || value.formattedAddress || value.sourceAttribution) throw new Error('Check the selected venue details.');
   return value;
 }
 
@@ -28,16 +50,18 @@ export function validateLocationInstructions(value: unknown): string {
 }
 
 export function venueAddress(location?: VenueLocation | null): string {
+  if (location?.formattedAddress) return location.formattedAddress;
   if (!location?.streetAddress) return '';
   return [location.streetAddress, location.city, [location.region, location.postalCode].filter(Boolean).join(' '), location.countryCode].filter(Boolean).join(', ');
 }
 
 export function directionsUrl(location: VenueLocation | undefined, provider: 'apple' | 'google'): string | null {
-  const address = venueAddress(location);
-  if (!address || !location || !(location.city || location.postalCode)) return null;
+  const coordinates = venueCoordinates(location);
+  const destination = coordinates?.join(',') || (location?.streetAddress && (location.city || location.postalCode) ? venueAddress(location) : '');
+  if (!destination) return null;
   return provider === 'apple'
-    ? 'https://maps.apple.com/?daddr=' + encodeURIComponent(address)
-    : 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(address);
+    ? 'https://maps.apple.com/?daddr=' + encodeURIComponent(destination)
+    : 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(destination);
 }
 
 export function homeLocation(group: Pick<Group, 'venue' | 'settings'>): VenueLocation | undefined {
@@ -59,7 +83,7 @@ export function effectiveLocation(group: Group, session: Session): VenueLocation
 }
 
 export function locationKey(location?: VenueLocation | null): string {
-  return [location?.name, venueAddress(location)].map((value) => value?.trim().replace(/\s+/g, ' ').toLowerCase() ?? '').join('|');
+  return [location?.name, venueAddress(location), venueCoordinates(location)?.join(',')].map((value) => value?.trim().replace(/\s+/g, ' ').toLowerCase() ?? '').join('|');
 }
 
 export function recentLocations(group: Group): VenueLocation[] {

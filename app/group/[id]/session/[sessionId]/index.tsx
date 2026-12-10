@@ -12,6 +12,7 @@ import { useApp } from '../../../../../src/context';
 import { canRunWeek, isCreator, isMember, isOrganizer, sessionShareText } from '../../../../../src/groups';
 import { gameInviteTarget } from '../../../../../src/invites';
 import { askMaybesText, courtPayLinks, courtPayText, formatSessionWhen, formatTimeShort, formatWeekday, nightBeforeSummary, owesSummary, playerOweLine, replyForTap, sessionStats, waitlistIds } from '../../../../../src/logic';
+import { venueClock } from '../../../../../src/locations';
 import { avatarInitials } from '../../../../../src/player-profile';
 import { canMoveIndoors, canMoveOutdoors, gameVenue } from '../../../../../src/schedule';
 import { copyText, inviteHref, openLink, shareText } from '../../../../../src/share';
@@ -200,7 +201,12 @@ export default function TallyScreen() {
                 <RsvpButtons status={mine} full={dayFull} disabled={saving} onReply={(choice) => reply(profile.id, choice)} onDark />
               </GameHeroFooter>
             </GameHeroCard>
-            <GameLocationCard group={group} session={session} />
+            {member ? (
+              <GameLocationCard group={group} session={session}
+                onAddAddress={runner && `${session.date}T${session.time}` > venueClock(new Date(), session.venueTimeZone)
+                  ? () => router.push({ pathname: '/group/[id]/session/[sessionId]/edit', params: { id, sessionId, editLocation: '1' } })
+                  : undefined} />
+            ) : null}
             <View style={styles.actionRow}>
               <GameAction
                 label="Share"

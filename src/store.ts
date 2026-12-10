@@ -302,7 +302,7 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     async createGroup(input: GroupCreationInput) {
       return replaceGroup(await withSession((token) => client.createGroup(input, token)));
     },
-    locationsAvailable: () => client.locationsAvailable?.() ?? Promise.resolve(false),
+    locationsAvailable: (extended?: boolean) => withSession((token) => client.locationsAvailable?.(extended, token) ?? Promise.resolve(false)),
     groupInvitations: invitationClient ? {
       async create(input: GroupCreationInput, requestId: string) {
         return replaceGroup(await withSession((token) => invitationClient.create(input, requestId, token)));

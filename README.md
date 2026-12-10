@@ -261,17 +261,53 @@ changing the original destination. Switching back restores the original venue
 and its instructions. Direct and shared invitations show a venue label.
 Members can read the address and instructions from game details.
 
-On iOS, Get directions opens Apple Maps with Google Maps available separately.
-On Android and web it opens Google Maps. A usable street address and city or
-postal code are required for the directions action. Existing name-only games
-still show the venue name. No map provider, billing account, device location
-permissions, or new native dependency is required for manual locations.
+Game Details shows the venue even for games saved with just a name. An active
+host can use **Add address** to open the picker directly on an upcoming game.
+The picker supports manual entry and recent courts. A street address with a
+city or postal code enables directions. A confirmed search result uses its
+pin for navigation. **Get directions** opens Apple Maps on iOS and Google Maps
+on Android and web. iOS also offers Google Maps. Members can copy the saved
+address. Upcoming Home and Groups cards link directly to directions when a
+member can see the destination.
 
-Deploy `20261207210000_venue_locations.sql` before enabling structured
-locations on hosted Supabase. Older clients can still use legacy venue labels.
-Opting out of the new client retains the venue data and server-side access
-controls. Provider search and pinned map previews are deferred until provider
-integration is approved and configured.
+### Geoapify setup
+
+Apply `20261207210000_venue_locations.sql` and
+`20261210210000_venue_location_details.sql` before enabling provider search on
+Supabase. The extension preserves the existing group document and previews.
+Older clients can still open games and RSVP. Use a current app to edit a
+provider-selected venue, because older editors only understand manual fields.
+
+Task 06B uses Geoapify's approved free plan for autocomplete and static maps.
+Set `EXPO_PUBLIC_GEOAPIFY_KEY` in an untracked `.env.local` for Expo Go or in the
+build's public environment, then restart or rebuild the app. Use a dedicated,
+restricted client key configured for autocomplete and static maps. Expo embeds
+public environment values in the bundle. In Geoapify, keep the project on the
+free plan and monitor its shared quota. The free plan currently includes up to
+3,000 credits/day and 5 requests/second with attribution. Static maps can use
+multiple credits per render. Links next to search and maps provide attribution.
+See the [Geoapify pricing](https://www.geoapify.com/pricing/),
+[credit costs](https://www.geoapify.com/pricing-details/) and
+[static-map attribution requirements](https://apidocs.geoapify.com/docs/maps/static/).
+
+Geoapify allows commercial use on the free tier and storage of geocoding
+results with attribution. MapTiler's free tier is limited to noncommercial
+use and research and development. Mapbox Search Box results are for temporary
+use. Google Places limits storage of most results and requires billing for
+production. Public Nominatim disallows autocomplete.
+[Geoapify storage terms](https://www.geoapify.com/geocoding-api/) ·
+[MapTiler Cloud terms](https://www.maptiler.com/terms/cloud/) ·
+[Mapbox Search Box](https://docs.mapbox.com/api/search/search-box/) ·
+[Google Places policies](https://developers.google.com/maps/documentation/places/web-service/policies) ·
+[Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/)
+
+Search sends the entered venue or address query to Geoapify. A pinned preview
+sends the chosen coordinates once the picker or member-only game details opens.
+Invite previews and public group projections retain only the eligible venue
+label. No location permissions are requested. A missing key, failed request,
+or backend without the extended capability leaves manual addresses and external
+directions usable. To disable the provider, remove its key and retain the database
+migrations. The app can still display and navigate to previously saved pins.
 
 ## Staging on two phones
 

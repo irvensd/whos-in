@@ -1,13 +1,16 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { isMember } from '../groups';
+import { directionsUrl, effectiveLocation } from '../locations';
+import { openLink } from '../share';
 import { useApp } from '../context';
 import { formatSessionWhen, formatTimeShort, formatWeekday, parseISODate, replyForTap, sessionStats } from '../logic';
 import { gameVenue, playerRsvpLabel, type ScheduledGame } from '../schedule';
 import { colors } from '../theme';
 import type { RsvpChoice } from '../types';
-import { GameHeroCard, GameHeroFooter, GameHeroHeading } from './GameHeroCard';
+import { GameHeroCard, GameHeroFooter, GameHeroHeading, GameHeroVenue } from './GameHeroCard';
 import { RsvpButtons } from './RsvpButtons';
 import { textStyles } from './ui';
 
@@ -25,6 +28,9 @@ export function NextGameCard({ game: { group, session }, viewerId, showGroup }: 
   const pending = useRef(false);
   const [saving, setSaving] = useState(false);
   const venue = gameVenue(group, session);
+  const location = effectiveLocation(group, session);
+  const directions = viewerId && isMember(group, viewerId) && directionsUrl(location, Platform.OS === 'ios' ? 'apple' : 'google');
+  const venueLabel = venue + (session.indoors ? ' · Indoors' : '');
   const when = formatSessionWhen(session);
   const day = formatWeekday(session.date);
   const time = formatTimeShort(session.time);
@@ -51,20 +57,32 @@ export function NextGameCard({ game: { group, session }, viewerId, showGroup }: 
 
   return (
     <GameHeroCard>
-      <Pressable accessibilityRole="button" accessibilityLabel={`Open ${when}, ${group.name}, ${venue}, ${openings}`}
-        style={({ pressed }) => [styles.gameDetails, pressed && styles.pressed]}
-        onPress={() => router.push({ pathname: '/group/[id]/session/[sessionId]', params: { id: group.id, sessionId: session.id } })}>
-        <GameHeroHeading
-          kicker="Next game"
-          title={showGroup ? group.name : day}
-          timing={timing.filter(Boolean).join(' · ')}
-          timingIcon={showGroup ? 'calendar-outline' : 'time-outline'}
-          venue={venue + (session.indoors ? ' · Indoors' : '')}
-        />
-        <View style={styles.heroArrow}>
-          <Ionicons name="arrow-forward" size={19} color={colors.white} accessible={false} />
-        </View>
-      </Pressable>
+      <View>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Open ${when}, ${group.name}, ${venue}, ${openings}`}
+          style={({ pressed }) => [styles.gameDetails, pressed && styles.pressed]}
+          onPress={() => router.push({ pathname: '/group/[id]/session/[sessionId]', params: { id: group.id, sessionId: session.id } })}>
+          <GameHeroHeading
+            kicker="Next game"
+            title={showGroup ? group.name : day}
+            timing={timing.filter(Boolean).join(' · ')}
+            timingIcon={showGroup ? 'calendar-outline' : 'time-outline'}
+            venue={directions ? undefined : venueLabel}
+          />
+          <View style={styles.heroArrow}>
+            <Ionicons name="arrow-forward" size={19} color={colors.white} accessible={false} />
+          </View>
+        </Pressable>
+        {directions ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={`Get directions to ${venue}`}
+            onPress={async () => {
+              const message = await openLink(directions);
+              if (message) setFlash(message);
+            }} style={({ pressed }) => [styles.venueAction, pressed && styles.pressed]}>
+            <View style={styles.venueInfo}><GameHeroVenue venue={venueLabel} /></View>
+            <Ionicons name="navigate-outline" size={16} color={colors.lime} accessible={false} />
+          </Pressable>
+        ) : null}
+      </View>
       {viewerId ? (
         <GameHeroFooter>
           {status ? <Text style={styles.heroStatus} accessibilityLiveRegion="polite">{status}</Text> : null}
@@ -115,6 +133,8 @@ export function GameAgendaRow({ game: { group, session }, viewerId, divided, sho
 
 const styles = StyleSheet.create({
   gameDetails: { minHeight: 48, flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  venueInfo: { flex: 1, minWidth: 0 },
+  venueAction: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 },
   heroArrow: {
     width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center',
     borderWidth: 1, borderColor: 'rgba(255,255,255,0.26)', backgroundColor: colors.court,

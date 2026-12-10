@@ -6,10 +6,9 @@ import { Button, Confirm, Flash, Lede, Screen } from '../../../../../src/compone
 import { useApp } from '../../../../../src/context';
 import { canRunWeek, weekDelegate } from '../../../../../src/groups';
 import { effectiveLocation, recentLocations, venueClock } from '../../../../../src/locations';
-import { gameVenue } from '../../../../../src/schedule';
 
 export default function EditSessionScreen() {
-  const { id, sessionId } = useLocalSearchParams<{ id: string; sessionId: string }>();
+  const { id, sessionId, editLocation } = useLocalSearchParams<{ id: string; sessionId: string; editLocation?: string }>();
   const router = useRouter();
   const { store, state, flash, setFlash } = useApp();
   const group = state.groups.find((item) => item.id === id);
@@ -42,6 +41,8 @@ export default function EditSessionScreen() {
     );
   }
 
+  const location = session.indoors || !session.venue ? effectiveLocation(group, session) : session.location;
+
   return (
     <Screen>
       <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 8, paddingBottom: 40, gap: 14 }}>
@@ -49,12 +50,13 @@ export default function EditSessionScreen() {
         <Flash text={flash} />
         <SessionForm
           recents={recentLocations(group)}
+          openLocation={editLocation === '1'}
           lockLocation={`${session.date}T${session.time}` <= venueClock(new Date(), session.venueTimeZone)}
           initial={{
             date: session.date,
             time: session.time,
-            venue: session.indoors ? gameVenue(group, session) : session.venue,
-            location: session.indoors ? effectiveLocation(group, session) : session.location,
+            venue: location?.name ?? session.venue,
+            location,
             locationInstructions: session.locationInstructions,
             courts: session.courts,
             cap: session.cap,

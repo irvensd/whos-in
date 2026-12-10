@@ -168,8 +168,8 @@ function importId(ownerId: string, legacy: AppState): string {
 
 export function supabaseSync(): SyncClient {
   return {
-    async locationsAvailable() {
-      const { data, error } = await supabase.rpc('venue_locations_available');
+    async locationsAvailable(extended) {
+      const { data, error } = await supabase.rpc(extended ? 'venue_locations_extended' : 'venue_locations_available');
       return !error && data === true;
     },
     async list() {

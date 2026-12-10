@@ -16,7 +16,7 @@ import {
   sessionStats,
   validateSessionDraft,
 } from './logic';
-import { effectiveLocation, homeLocation, indoorLocation, locationKey, publicVenueLabel, validateLocation, venueClock, type VenueLocation } from './locations';
+import { directionsUrl, effectiveLocation, homeLocation, indoorLocation, locationKey, publicVenueLabel, validateLocation, venueClock, type VenueLocation } from './locations';
 import { canMoveIndoors, canMoveOutdoors, gameSchedule, gameVenue } from './schedule';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -649,6 +649,9 @@ function sessionFromDraft(group: Group, session: Session, draft: SessionDraft, n
   const previous = effectiveLocation(group, session);
   const picked = fields.location ?? (fields.venue ? { name: fields.venue } : undefined);
   const { venue, location, locationInstructions, ...rest } = fields;
+  if (location && previous?.name === location.name && !directionsUrl(previous, 'google') && directionsUrl(location, 'google')) {
+    return trackLocationChange(group, session, { ...applySessionPatch(session, rest), indoorLocation: location }, now);
+  }
   if (locationKey(previous) === locationKey(picked) || (location === undefined && venue === previous?.name)) {
     return applySessionPatch(session, rest);
   }

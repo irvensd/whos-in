@@ -63,3 +63,36 @@ test('a historical game cannot be moved', () => {
   expect(() => applyGroupAction(group, { type: 'update-session', actorId: host.id, sessionId: group.sessions[0].id,
     draft: { ...draft, venue: backup.name, location: backup } }, new Date(2031, 0, 8))).toThrow(/past game/);
 });
+
+test('validates a coordinate pair and keeps address-only and legacy routes compatible', () => {
+  const origin = { name: 'The courts', latitude: 0, longitude: -180 };
+  expect(validateLocation(origin)).toEqual(origin);
+  expect(new URL(directionsUrl(origin, 'apple')!).searchParams.get('daddr')).toBe('0,-180');
+  expect(new URL(directionsUrl(origin, 'google')!).searchParams.get('destination')).toBe('0,-180');
+  for (const patch of [{ latitude: -91 }, { longitude: 181 }, { longitude: '10' }, { latitude: NaN }]) {
+    expect(() => validateLocation({ ...origin, ...patch })).toThrow(/coordinates/);
+  }
+  expect(() => validateLocation({ ...outside, streetAddress: '12 River\nHill' })).toThrow(/address/);
+  expect(directionsUrl({ name: 'Legacy', streetAddress: '12 River' }, 'google')).toBeNull();
+  expect(directionsUrl({ name: 'Manual', streetAddress: '12 River', postalCode: 'H2X' }, 'google')).toBeTruthy();
+  const group = setup();
+  expect(effectiveLocation(group, { ...group.sessions[0], location: undefined, venue: 'Older court' })).toEqual({ name: 'Older court' });
+});
+
+test('a host can add an indoor address without changing the outdoor venue, RSVPs, or payments', () => {
+  const group = setup();
+  const withLegacyBackup = applyGroupAction(group, { type: 'update-settings', actorId: host.id,
+    settings: { backupLocation: { name: backup.name } } }, morning);
+  const [session] = withLegacyBackup.sessions;
+  const moved = moveSessionIndoors(withLegacyBackup, host.id, session.id, morning);
+  const guest = { id: 'member', name: 'Player', level: '', venmo: '', cashapp: '', role: 'player' as const, guest: false };
+  const payment = { id: 'paid', memberId: guest.id, memberName: guest.name, amountCents: 500, method: 'cash' as const, recordedAt: 1 };
+  const withPlayers = { ...moved, members: [...moved.members, guest], sessions: [{ ...moved.sessions[0],
+    rsvps: { [guest.id]: 'in' as const }, inOrder: [guest.id], payments: [payment] }] };
+  const change = { type: 'update-session' as const, actorId: host.id, sessionId: session.id,
+    draft: { ...draft, venue: backup.name, location: backup } };
+  expect(() => applyGroupAction(withPlayers, { ...change, actorId: guest.id }, morning)).toThrow();
+  const updated = applyGroupAction(withPlayers, change, morning);
+  expect(updated.sessions[0]).toMatchObject({ indoors: true, indoorLocation: backup, location: outside, payments: [payment],
+    rsvps: { [guest.id]: 'in' } });
+});

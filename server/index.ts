@@ -550,7 +550,7 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
   }
 
   if (req.method === 'GET' && url.pathname === '/locations/capabilities') {
-    send(res, 200, { available: true });
+    send(res, 200, { available: true, extended: true });
     return;
   }
 

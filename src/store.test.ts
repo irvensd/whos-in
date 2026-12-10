@@ -3,11 +3,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index';
 import { createGroup, emptyLocal } from './groups';
+import { directionsUrl, effectiveLocation } from './locations';
 import { playerOweLine } from './logic';
 import { legacyPayments } from './payments';
 import { createStore, LOCAL_KEY, type SessionStorage } from './store';
 import { httpSync, SyncError, type SyncClient } from './sync-client';
-import type { KeyValueStorage, Session } from './types';
+import type { KeyValueStorage, Session, SessionDraft } from './types';
 
 function memoryStorage(): KeyValueStorage {
   const data = new Map<string, string>();
@@ -44,6 +45,36 @@ async function fixture(run: (sync: SyncClient) => Promise<void>) {
 }
 
 describe('shared groups', () => {
+  it('loads venue capabilities with the signed-in session and shares an edited legacy address only with members', async () => {
+    await fixture(async (sync) => {
+      const host = createStore(memoryStorage(), sync, memoryCredentials());
+      const player = createStore(memoryStorage(), sync, memoryCredentials());
+      await host.signUp(alex);
+      await player.signUp(blair);
+      await expect(host.locationsAvailable()).resolves.toBe(true);
+      await expect(host.locationsAvailable(true)).resolves.toBe(true);
+      const group = await host.createGroup(groupInput);
+      await player.join(group.code);
+      const playerId = player.getState().profile!.id;
+      const draft: SessionDraft = { date: '2099-08-22', time: '19:00', venue: group.venue, courts: 1, cap: 4,
+        totalCost: 8, splitMode: 'even', fixedPerPlayer: 0 };
+      const session = await host.createSession(group.id, draft);
+      expect(directionsUrl(effectiveLocation(group, session), 'google')).toBeNull();
+      await player.setRsvp(group.id, session.id, playerId, 'in');
+      await host.recordPayment(group.id, session.id, playerId, 'cash', 800);
+      const address = { name: group.venue, streetAddress: '123 Fixture Road', city: 'Houston' };
+      const update = { ...draft, location: address, locationInstructions: 'North gate' };
+      await expect(player.updateSession(group.id, session.id, update)).rejects.toMatchObject({ status: 403 });
+      const saved = await host.updateSession(group.id, session.id, update);
+      expect(saved.sessions[0]).toMatchObject({ location: address, rsvps: { [playerId]: 'in' },
+        payments: [expect.objectContaining({ memberId: playerId, amountCents: 800 })] });
+      const playerGroup = await player.openGroup(group.id);
+      expect(playerGroup.sessions[0]).toMatchObject({ location: address, locationInstructions: 'North gate' });
+      const preview = await sync.previewInvite({ code: group.code, sessionId: session.id });
+      expect(JSON.stringify(preview)).not.toMatch(/123 Fixture Road|North gate/);
+    });
+  });
+
   it('keeps unverified registration signed out and restores a verified profile with a pending handle', async () => {
     const credentials = memoryCredentials();
     const base = httpSync('http://localhost');

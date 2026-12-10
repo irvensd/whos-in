@@ -3,29 +3,34 @@ import { useEffect, useState } from 'react';
 import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useApp } from '../context';
-import { locationLimits, validateLocation, venueAddress, type VenueLocation } from '../locations';
+import { directionsUrl, locationLimits, validateLocation, venueAddress, type VenueLocation } from '../locations';
+import { searchVenues, venueProviderKey } from '../venue-provider';
+import { VenueAttribution, VenueMap } from './VenueMap';
 import { colors } from '../theme';
 import { Button, Field, Hint, Row, SectionLabel, textStyles } from './ui';
 
-export function useLocationSupport() {
-  const { store } = useApp();
+export function useLocationSupport(extended = false) {
+  const { store, state } = useApp();
+  const accountId = state.profile?.id;
   const [available, setAvailable] = useState(false);
   useEffect(() => {
+    if (!accountId) return;
     let active = true;
-    void store.locationsAvailable().then((result) => { if (active) setAvailable(result); }).catch(() => undefined);
+    void store.locationsAvailable(extended).then((result) => { if (active) setAvailable(result); }).catch(() => undefined);
     return () => { active = false; };
-  }, [store]);
+  }, [accountId, extended, store]);
   return available;
 }
 
-export function LocationPicker({ label, value, recent = [], onChange, allowClear }: {
+export function LocationPicker({ label, value, recent = [], onChange, allowClear, initiallyOpen }: {
   label: string;
   value?: VenueLocation;
   recent?: VenueLocation[];
   onChange: (value: VenueLocation | null) => void;
   allowClear?: boolean;
+  initiallyOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(Boolean(initiallyOpen));
   const address = venueAddress(value);
   return (
     <View style={styles.selection}>
@@ -33,11 +38,11 @@ export function LocationPicker({ label, value, recent = [], onChange, allowClear
       {value ? (
         <>
           <Text style={textStyles.strong}>{value.name}</Text>
-          <Hint>{address || 'No street address saved.'}</Hint>
+          <Hint>{address || 'Address needed for directions.'}</Hint>
         </>
       ) : null}
       <Row>
-        <Button label={value ? 'Change location' : 'Select location'} variant="secondary" onPress={() => setOpen(true)} />
+        <Button label={value ? (directionsUrl(value, 'google') ? 'Change location' : 'Add address') : 'Select location'} variant="secondary" onPress={() => setOpen(true)} />
         {value && allowClear ? <Button label="Remove location" variant="ghost" onPress={() => onChange(null)} /> : null}
       </Row>
       {open ? (
@@ -56,6 +61,33 @@ function LocationEditor({ initial, recent, onClose, onConfirm }: {
   const [draft, setDraft] = useState<VenueLocation>(() => initial ?? { name: '' });
   const [showRecent, setShowRecent] = useState(false);
   const [error, setError] = useState('');
+  const extended = useLocationSupport(true);
+  const canSearch = Boolean(venueProviderKey && extended);
+  const [query, setQuery] = useState('');
+  const [search, setSearch] = useState<{ query: string; results: VenueLocation[]; failed?: boolean }>({ query: '', results: [] });
+  const needle = query.trim();
+
+  useEffect(() => {
+    if (!canSearch || needle.length < 3) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void searchVenues(needle, controller.signal).then((results) => {
+        if (!controller.signal.aborted) setSearch({ query: needle, results });
+      }).catch(() => {
+        if (!controller.signal.aborted) setSearch({ query: needle, results: [], failed: true });
+      });
+    }, 400);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [canSearch, needle]);
+
+  function select(location: VenueLocation) {
+    setDraft(location);
+    setQuery('');
+    setSearch({ query: '', results: [] });
+    setError('');
+    setShowRecent(false);
+    Keyboard.dismiss();
+  }
 
   function close() {
     Keyboard.dismiss();
@@ -64,19 +96,27 @@ function LocationEditor({ initial, recent, onClose, onConfirm }: {
 
   function confirm() {
     try {
-      onConfirm(validateLocation(draft));
+      const location = validateLocation(draft);
+      if (location.streetAddress && !directionsUrl(location, 'google')) {
+        throw new Error('Add a city or postal code so players can get directions.');
+      }
+      onConfirm(location);
       close();
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : 'Check the venue.');
     }
   }
 
-  function field(key: keyof VenueLocation, label: string) {
+  function field(key: keyof typeof locationLimits, label: string) {
     return (
       <Field label={label} value={draft[key] ?? ''} maxLength={locationLimits[key]}
         autoCapitalize={key === 'countryCode' ? 'characters' : 'words'}
         onChangeText={(value) => {
-          setDraft((current) => ({ ...current, [key]: value }));
+          setDraft((current) => {
+            if (current[key] === value || key === 'name') return { ...current, [key]: value };
+            const { latitude: _latitude, longitude: _longitude, provider: _provider, providerPlaceId: _providerPlaceId, formattedAddress: _formattedAddress, sourceAttribution: _sourceAttribution, ...manual } = current;
+            return { ...manual, [key]: value };
+          });
           setError('');
         }} />
     );
@@ -95,6 +135,30 @@ function LocationEditor({ initial, recent, onClose, onConfirm }: {
             </View>
             <ScrollView style={styles.scroll} contentContainerStyle={styles.content}
               keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
+              {canSearch ? (
+                <View style={styles.form}>
+                  <Field label="Search venues or addresses" placeholder="Venue or street address"
+                    value={query} maxLength={160} onChangeText={(value) => {
+                      setQuery(value);
+                      setSearch({ query: '', results: [] });
+                    }} />
+                  {needle.length >= 3 ? (
+                    search.query !== needle ? <Hint>Searching…</Hint> : search.failed
+                      ? <Hint>Search is unavailable. Enter the address below.</Hint> : search.results.length === 0
+                        ? <Hint>No matching venues. Try adding the city or enter the address below.</Hint>
+                        : search.results.map((item) => (
+                          <Pressable key={item.providerPlaceId} accessibilityRole="button"
+                            accessibilityLabel={`Select ${item.name}, ${venueAddress(item)}`}
+                            onPress={() => select(item)} style={({ pressed }) => [styles.recentItem, pressed && styles.pressed]}>
+                            <Text style={textStyles.strong}>{item.name}</Text>
+                            <Hint>{venueAddress(item)}</Hint>
+                            {item.sourceAttribution ? <Hint>{item.sourceAttribution}</Hint> : null}
+                          </Pressable>
+                        ))
+                  ) : null}
+                  <VenueAttribution />
+                </View>
+              ) : null}
               {recent.length > 0 ? (
                 <View style={styles.recent}>
                   <Pressable accessibilityRole="button" accessibilityLabel="Recent locations" aria-expanded={showRecent}
@@ -110,11 +174,7 @@ function LocationEditor({ initial, recent, onClose, onConfirm }: {
                     return (
                       <Pressable key={`${item.name}/${index}`} accessibilityRole="button"
                         accessibilityLabel={address ? `${item.name}, ${address}` : item.name}
-                        onPress={() => {
-                          setDraft(item);
-                          setError('');
-                          setShowRecent(false);
-                        }}
+                        onPress={() => select(item)}
                         style={({ pressed }) => [styles.recentItem, pressed && styles.pressed]}>
                         <Text style={textStyles.strong}>{item.name}</Text>
                         {address ? <Hint>{address}</Hint> : null}
@@ -123,7 +183,9 @@ function LocationEditor({ initial, recent, onClose, onConfirm }: {
                   }) : null}
                 </View>
               ) : null}
+              <VenueMap location={draft} />
               <View style={styles.form}>
+                {draft.formattedAddress ? <Hint>{draft.formattedAddress}</Hint> : null}
                 {field('name', 'Venue name')}
                 {field('streetAddress', 'Street address')}
                 <View style={styles.fieldRow}>

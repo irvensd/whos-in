@@ -10,6 +10,7 @@ export function SessionForm({
   initial,
   recents,
   lockLocation,
+  openLocation,
   canSaveHomeCourt,
   submitLabel,
   onSubmit,
@@ -17,6 +18,7 @@ export function SessionForm({
   initial: SessionDraft;
   recents?: VenueLocation[];
   lockLocation?: boolean;
+  openLocation?: boolean;
   canSaveHomeCourt?: boolean;
   submitLabel: string;
   onSubmit: (draft: SessionDraft) => Promise<void>;
@@ -56,7 +58,7 @@ export function SessionForm({
       {lockLocation ? <Hint>{draft.venue || 'Venue TBD'}</Hint> : locations ? (
         <>
           <LocationPicker label="Venue" value={draft.location ?? (draft.venue ? { name: draft.venue } : undefined)}
-            recent={recents} allowClear onChange={(location) => setDraft((current) => ({ ...current, location, venue: location?.name ?? '' }))} />
+            recent={recents} initiallyOpen={openLocation} allowClear onChange={(location) => setDraft((current) => ({ ...current, location, venue: location?.name ?? '' }))} />
           <Field label="Location instructions" value={draft.locationInstructions ?? ''} multiline maxLength={locationInstructionsLimit}
             onChangeText={(value) => set('locationInstructions', value)} placeholder="Court numbers, parking, or entrance" />
           {canSaveHomeCourt && draft.location ? (
