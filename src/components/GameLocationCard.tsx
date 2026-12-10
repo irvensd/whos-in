@@ -1,59 +1,79 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { directionsUrl, effectiveLocation, venueAddress } from '../locations';
 import { copyText, openLink } from '../share';
 import { colors } from '../theme';
 import type { Group, Session } from '../types';
-import { Button, Card, Flash, Hint, SectionLabel, textStyles } from './ui';
+import { Flash, textStyles } from './ui';
 
 export function GameLocationCard({ group, session }: { group: Group; session: Session }) {
   const [feedback, setFeedback] = useState('');
   const location = effectiveLocation(group, session);
-  if (!location) return null;
   const address = venueAddress(location);
+  const change = session.locationChange;
+  const instructions = session.indoors ? '' : session.locationInstructions;
+  if (!location || (!address && !change && !instructions)) return null;
+
   const google = directionsUrl(location, 'google');
   const apple = Platform.OS === 'ios' ? directionsUrl(location, 'apple') : null;
-  const change = session.locationChange;
   const destination = apple ?? google;
+
   return (
-    <Card>
-      <SectionLabel>{change && !session.canceledAt ? 'Location changed' : 'Where we’re playing'}</SectionLabel>
-      {change && !session.canceledAt ? <Hint>{`Previous location · ${change.from}`}</Hint> : null}
-      <Text style={textStyles.cardTitle}>{location.name}</Text>
-      {address ? <Hint>{address}</Hint> : <Hint>No street address saved.</Hint>}
-      {change?.timeUnchanged && !session.canceledAt ? <Hint>Game time is unchanged.</Hint> : null}
-      {destination ? <Button label={change ? 'Directions to new location' : 'Get directions'} onPress={async () => setFeedback(await openLink(destination))} /> : null}
-      {!session.indoors && session.locationInstructions ? (
+    <View style={styles.card}>
+      <View style={styles.details}>
+        <View style={styles.icon}>
+          <Ionicons name="location-outline" size={20} color={colors.inInk} accessible={false} />
+        </View>
+        <View style={styles.copy}>
+          <Text accessibilityRole="header" style={styles.title}>{change ? 'Location changed' : 'Location'}</Text>
+          {change ? <Text style={styles.body}>Previous location · {change.from}</Text> : null}
+          {address ? <Text style={styles.body}>{address}</Text> : null}
+          {change?.timeUnchanged ? <Text style={styles.body}>Game time is unchanged.</Text> : null}
+        </View>
+      </View>
+      {instructions ? (
         <View style={styles.instructions}>
-          <SectionLabel>Host instructions</SectionLabel>
-          <Text style={styles.instructionText}>{session.locationInstructions}</Text>
+          <Text style={styles.title}>Host instructions</Text>
+          <Text style={styles.body}>{instructions}</Text>
         </View>
       ) : null}
-      {(apple && google) || address ? (
+      {destination || address ? (
         <View style={styles.actions}>
-          {apple && google ? <LocationAction label="Open in Google Maps" onPress={async () => setFeedback(await openLink(google))} /> : null}
+          {destination ? (
+            <LocationAction label={change ? 'Directions to new location' : 'Directions'} primary
+              onPress={async () => setFeedback(await openLink(destination))} />
+          ) : null}
+          {apple && google ? <LocationAction label="Google Maps" onPress={async () => setFeedback(await openLink(google))} /> : null}
           {address ? <LocationAction label="Copy address" onPress={async () => setFeedback(await copyText(address))} /> : null}
         </View>
       ) : null}
       <Flash text={feedback} />
-    </Card>
+    </View>
   );
 }
 
-function LocationAction({ label, onPress }: { label: string; onPress: () => void }) {
+function LocationAction({ label, primary, onPress }: { label: string; primary?: boolean; onPress: () => void }) {
   return (
-    <Pressable accessibilityRole="button" onPress={onPress}
-      style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
+      style={({ pressed }) => [styles.action, primary && styles.directions, pressed && styles.pressed]}>
+      {primary ? <Ionicons name="navigate-outline" color={colors.inInk} size={16} accessible={false} /> : null}
       <Text style={styles.actionLabel}>{label}</Text>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  instructions: { gap: 3 },
-  instructionText: { ...textStyles.strong, fontSize: 14, color: colors.muted },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 14 },
-  action: { minHeight: 44, justifyContent: 'center', borderRadius: 8 },
-  actionLabel: { ...textStyles.strong, fontSize: 14, color: colors.inInk },
+  card: { backgroundColor: colors.card, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, padding: 14, gap: 10 },
+  details: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  icon: { width: 40, height: 40, borderRadius: 12, backgroundColor: colors.inSoft, alignItems: 'center', justifyContent: 'center' },
+  copy: { flex: 1, minWidth: 0, gap: 2 },
+  title: { ...textStyles.strong, fontSize: 15 },
+  body: { ...textStyles.strong, color: colors.muted, fontWeight: '500', fontSize: 14 },
+  instructions: { gap: 3, backgroundColor: colors.wash, borderRadius: 12, padding: 10 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  action: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, maxWidth: '100%', paddingHorizontal: 10, borderRadius: 12 },
+  directions: { backgroundColor: colors.inSoft },
+  actionLabel: { ...textStyles.strong, flexShrink: 1, fontSize: 14, color: colors.inInk },
   pressed: { opacity: 0.65 },
 });

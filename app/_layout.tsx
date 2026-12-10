@@ -6,7 +6,7 @@ import { OpenGameNotifications } from '../src/components/OpenGameNotifications';
 import { AppProvider } from '../src/context';
 import { colors } from '../src/theme';
 
-export const unstable_settings = { anchor: 'index' };
+export const unstable_settings = { anchor: '(tabs)' };
 
 function HideScrollbars() {
   useEffect(() => {
@@ -36,7 +36,7 @@ export default function RootLayout() {
           contentStyle: { backgroundColor: colors.canvas },
         }}
       >
-        <Stack.Screen name="index" options={{ headerShown: false, title: 'Home', headerBackTitle: 'Home' }} />
+        <Stack.Screen name="(tabs)" options={{ headerShown: false, title: 'Home' }} />
         <Stack.Screen name="sign-in" options={{ headerShown: false, title: 'Sign in', headerBackTitle: 'Home' }} />
         <Stack.Screen name="username-setup" options={{ title: 'Username' }} />
         <Stack.Screen name="verify-email" options={{ title: 'Verify email' }} />
@@ -53,7 +53,6 @@ export default function RootLayout() {
         <Stack.Screen name="new-group" options={{ title: 'New group' }} />
         <Stack.Screen name="history" options={{ title: 'History' }} />
         <Stack.Screen name="search" options={{ title: 'Search groups' }} />
-        <Stack.Screen name="players" options={{ title: 'Players' }} />
         <Stack.Screen name="invite" options={{ title: 'Invite' }} />
         <Stack.Screen name="invitations" options={{ title: 'Invitations' }} />
         <Stack.Screen name="invite-player" options={{ title: 'Invite to group' }} />

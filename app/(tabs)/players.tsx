@@ -3,14 +3,14 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Redirect, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { NetworkPlayerRow } from '../src/components/NetworkPlayerRow';
-import { Button, Card, Chip, Field, Flash, Hint, Screen, SectionLabel, textStyles } from '../src/components/ui';
-import { useApp } from '../src/context';
-import type { PlayerAction, PlayerConnection, PlayerDirectory, PlayerIdentity } from '../src/people';
-import { normalizeDiscoveryQuery, rankPlayer, sortConnections, type ConnectionSort, type DiscoveryFilters } from '../src/player-discovery';
-import { availabilityOptions, formats, playingStyles, skillLevels } from '../src/player-profile';
-import { colors } from '../src/theme';
-import { usePlayerDiscovery } from '../src/use-player-discovery';
+import { NetworkPlayerRow } from '../../src/components/NetworkPlayerRow';
+import { Button, Card, Chip, Field, Flash, Hint, Screen, SectionLabel, textStyles } from '../../src/components/ui';
+import { useApp } from '../../src/context';
+import type { PlayerAction, PlayerConnection, PlayerDirectory, PlayerIdentity } from '../../src/people';
+import { normalizeDiscoveryQuery, rankPlayer, sortConnections, type ConnectionSort, type DiscoveryFilters } from '../../src/player-discovery';
+import { availabilityOptions, formats, playingStyles, skillLevels } from '../../src/player-profile';
+import { colors } from '../../src/theme';
+import { usePlayerDiscovery } from '../../src/use-player-discovery';
 
 const tabs = ['Connections', 'Discover', 'Requests'] as const;
 const sorts: { key: ConnectionSort; label: string }[] = [
@@ -24,7 +24,7 @@ export default function PlayersScreen() {
     return <Redirect href={{ pathname: '/username-setup', params: { next: 'players' } }} />;
   }
   return (
-    <Screen>
+    <Screen style={styles.screen}>
       {!ready ? <ActivityIndicator accessibilityLabel="Loading your account" color={colors.court} /> : state.profile ? (
         <Players key={state.profile.id} accountId={state.profile.id} />
       ) : <Card><Hint>Sign in to find players and manage requests.</Hint><Button label="Home" onPress={() => router.replace('/')} /></Card>}
@@ -310,6 +310,7 @@ function FilterPanel({ value, onChange }: { value: DiscoveryFilters; onChange: (
 }
 
 const styles = StyleSheet.create({
+  screen: { paddingBottom: 0 },
   content: { alignSelf: 'center', width: '100%', maxWidth: 620, paddingVertical: 12, paddingBottom: 40, gap: 12 },
   tabRail: { alignSelf: 'center', width: '100%', maxWidth: 620, marginTop: 12, borderRadius: 16, backgroundColor: colors.wash, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' },
   tabs: { flexGrow: 1, flexDirection: 'row', gap: 4, padding: 3 },

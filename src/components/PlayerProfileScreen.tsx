@@ -179,7 +179,7 @@ export function PlayerProfileScreen({ target }: { target: string | null }) {
               }} /> : null}
             </Row>
             <Row>
-              <Button label="Connections" variant="secondary" onPress={() => router.push('/players')} />
+              <Button label="Connections" variant="secondary" onPress={() => router.dismissTo('/players')} />
               <Button label="Account Settings" variant="secondary" onPress={() => router.push('/you')} />
             </Row>
             <Button label="Privacy & Safety" variant="secondary" onPress={() => router.push('/profile/safety')} />

@@ -4,13 +4,15 @@ import { useState, type ComponentProps } from 'react';
 import { Platform, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 import { GroupLoadNotice, GroupLoadScreen } from '../../../../../src/components/GroupLoadNotice';
 import { CourtPayLinks } from '../../../../../src/components/CourtPay';
+import { GameHeroCard, GameHeroFooter, GameHeroHeading } from '../../../../../src/components/GameHeroCard';
 import { GameLocationCard } from '../../../../../src/components/GameLocationCard';
 import { RsvpButtons } from '../../../../../src/components/RsvpButtons';
-import { Avatar, Button, Chip, Field, Flash, Hint, Lede, Screen, SectionLabel, Segment, textStyles, Title } from '../../../../../src/components/ui';
+import { Button, Chip, Field, Flash, Hint, Lede, Screen, SectionLabel, Segment, textStyles, Title } from '../../../../../src/components/ui';
 import { useApp } from '../../../../../src/context';
 import { canRunWeek, isCreator, isMember, isOrganizer, sessionShareText } from '../../../../../src/groups';
 import { gameInviteTarget } from '../../../../../src/invites';
-import { askMaybesText, courtPayLinks, courtPayText, formatSessionWhen, nightBeforeSummary, owesSummary, playerOweLine, replyForTap, sessionStats, waitlistIds } from '../../../../../src/logic';
+import { askMaybesText, courtPayLinks, courtPayText, formatSessionWhen, formatTimeShort, formatWeekday, nightBeforeSummary, owesSummary, playerOweLine, replyForTap, sessionStats, waitlistIds } from '../../../../../src/logic';
+import { avatarInitials } from '../../../../../src/player-profile';
 import { canMoveIndoors, canMoveOutdoors, gameVenue } from '../../../../../src/schedule';
 import { copyText, inviteHref, openLink, shareText } from '../../../../../src/share';
 import { colors } from '../../../../../src/theme';
@@ -63,17 +65,18 @@ export default function TallyScreen() {
   }
 
   const member = isMember(group, profile.id);
+  const court = gameVenue(group, session);
+  const venue = court + (session.indoors ? ' · Indoors' : '');
   if (session.canceledAt != null) {
     return (
       <Screen>
-        <Stack.Screen options={{ title: gameVenue(group, session) }} />
+        <Stack.Screen options={{ title: 'Game details' }} />
         <GroupLoadNotice issue={issue} retrying={retrying} retry={retry} cached />
-        <View style={{ gap: 14, paddingTop: 8 }}>
-          <View role="status" accessibilityLiveRegion="polite">
-            <Title>Canceled</Title>
-            <Lede>{formatSessionWhen(session, true)}</Lede>
-            <Hint>{`${gameVenue(group, session)} · ${group.name}`}</Hint>
-          </View>
+        <View style={[styles.content, styles.header]}>
+          <GameHeroCard>
+            <GameHeroHeading kicker={group.name} title="Game canceled" timing={formatSessionWhen(session, true)}
+              timingIcon="calendar-outline" venue={venue} heading />
+          </GameHeroCard>
           {member ? (
             <Button
               label={canRunWeek(group, profile.id) && group._paymentView !== 'status' ? 'View payment history' : 'View payment status'}
@@ -87,7 +90,6 @@ export default function TallyScreen() {
   }
 
   const stats = sessionStats(session);
-  const court = gameVenue(group, session);
   const runner = canRunWeek(group, profile.id);
   const nightLine = runner ? nightBeforeSummary(session) : null;
   const maybeNote = nightLine ? askMaybesText(session, group.members, court) : null;
@@ -112,7 +114,7 @@ export default function TallyScreen() {
   const needle = query.trim().toLowerCase();
   const currentIds = new Set(group.members.map((person) => person.id));
   const former = Object.keys(session.rsvps || {}).filter((personId) => !currentIds.has(personId)).map((personId) => ({
-    id: personId, name: 'Former player', guest: true,
+    id: personId, name: 'Former player', role: 'player' as const, guest: true,
   }));
   const attendance = [...group.members, ...former];
   const roster = needle ? attendance.filter((person) => person.name.toLowerCase().includes(needle)) : attendance;
@@ -162,9 +164,9 @@ export default function TallyScreen() {
 
   return (
     <Screen>
-      <Stack.Screen options={{ title: court }} />
+      <Stack.Screen options={{ title: 'Game details' }} />
       <GroupLoadNotice issue={issue} retrying={retrying} retry={retry} cached />
-      <SectionList<Member, { title: string; reply: string }>
+      <SectionList<Member, (typeof sections)[number]>
         style={{ flex: 1 }}
         sections={sections}
         keyExtractor={(person) => person.id}
@@ -180,22 +182,24 @@ export default function TallyScreen() {
         contentContainerStyle={styles.content}
         ListHeaderComponent={
           <View style={styles.header}>
-            <View style={styles.gameHeading}>
-              <Text accessibilityRole="header" style={styles.gameTitle}>{formatSessionWhen(session)}</Text>
-              <Hint>{[group.name, `${stats.in} of ${stats.cap} in`, session.indoors && 'Indoors'].filter(Boolean).join(' · ')}</Hint>
-            </View>
-            <View>
-              <RsvpButtons status={mine} full={dayFull} disabled={saving} onReply={(choice) => reply(profile.id, choice)} />
-              <View role="status" accessibilityLiveRegion="polite">
+            <GameHeroCard>
+              <GameHeroHeading
+                kicker={group.name}
+                title={formatWeekday(session.date)}
+                timing={[formatTimeShort(session.time), `${stats.in} of ${stats.cap} in`].filter(Boolean).join(' · ')}
+                venue={venue}
+                heading
+              />
+              <GameHeroFooter>
                 {attendanceMessage ? (
-                  <View style={[styles.attendanceNotice, promoted && styles.confirmedNotice]}>
-                    <Text style={[textStyles.strong, { color: promoted ? colors.inInk : colors.waitInk }]}>{attendanceMessage}</Text>
-                    {myPosition ? <Hint>You’ll move in automatically when a spot opens.</Hint> : null}
+                  <View accessibilityLiveRegion="polite" role="status">
+                    <Text style={styles.heroStatus}>{attendanceMessage}</Text>
+                    {myPosition ? <Text style={styles.heroNote}>You’ll move in automatically when a spot opens.</Text> : null}
                   </View>
                 ) : null}
-              </View>
-              {dayFull && !attendanceMessage ? <Hint>This day is full.</Hint> : null}
-            </View>
+                <RsvpButtons status={mine} full={dayFull} disabled={saving} onReply={(choice) => reply(profile.id, choice)} onDark />
+              </GameHeroFooter>
+            </GameHeroCard>
             <GameLocationCard group={group} session={session} />
             <View style={styles.actionRow}>
               <GameAction
@@ -290,8 +294,11 @@ export default function TallyScreen() {
                 ) : null}
               </View>
             ) : null}
-            {group.members.length > 8 ? <Field label="Find someone" value={query} onChangeText={setQuery} placeholder="Name" /> : null}
-            {organizer ? <Hint>Tap a name to set their reply.</Hint> : null}
+            <View style={styles.rosterHeader}>
+              <Text accessibilityRole="header" style={styles.rosterTitle}>Players</Text>
+              {organizer && sections.length > 0 ? <Hint>Tap a name to set their reply.</Hint> : null}
+              {group.members.length > 8 ? <Field label="Find someone" value={query} onChangeText={setQuery} placeholder="Name" /> : null}
+            </View>
           </View>
         }
         ListEmptyComponent={
@@ -300,50 +307,84 @@ export default function TallyScreen() {
             <Hint>{!member ? 'Join the group to see the players and waitlist.' : needle ? 'No players match this search.' : 'No players yet.'}</Hint>
           </View>
         }
-        renderItem={({ item: person, section }) => {
+        renderItem={({ item: person, index, section }) => {
           const status = session.rsvps?.[person.id] || '';
           const position = positions.get(person.id);
           const yours = person.id === profile.id;
           const editable = organizer && !yours && currentIds.has(person.id);
           const open = editable && editingId === person.id;
-          return (
-            <View style={{ paddingVertical: 12, gap: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }}>
-              <Pressable
-                accessibilityRole={editable ? 'button' : undefined}
-                accessibilityLabel={[person.name, position ? `Waitlist #${position}` : section.reply].join(', ')}
-                disabled={!editable}
-                onPress={() => setEditingId(open ? null : person.id)}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                  <Avatar name={person.name} />
-                  <Text style={[textStyles.strong, { flex: 1 }]}>{yours ? `${person.name} · You` : person.name}</Text>
-                  {position ? <Text style={{ ...textStyles.strong, color: colors.waitInk }}>{`#${position}`}</Text> : null}
-                </View>
-              </Pressable>
-              {!person.guest && !yours ? (
-                <Link
-                  href={{ pathname: '/profile/[playerId]', params: { playerId: person.id } }}
-                  accessibilityLabel={`View ${person.name}’s profile`}
-                  style={textStyles.strong}
-                >View profile</Link>
+          const href: Href = { pathname: '/profile/[playerId]', params: { playerId: person.id } };
+          const canOpenProfile = !person.guest && !yours;
+          const replyLabel = position ? `Waitlist #${position}` : section.reply;
+          const profileLabel = `View ${person.name}’s profile`;
+          const row = (
+            <>
+              <View style={styles.personAvatar} accessible={false}>
+                <Text style={styles.personInitials}>{avatarInitials(person.name)}</Text>
+              </View>
+              <Text style={styles.personName}>{person.name}</Text>
+              {yours ? <Text style={styles.personNote}>You</Text> : null}
+              {position ? <Text style={styles.waitPosition}>{`#${position}`}</Text> : null}
+              {editable ? (
+                <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={15} color={colors.faint} accessible={false} />
+              ) : canOpenProfile ? (
+                <Ionicons name="chevron-forward" size={16} color={colors.faint} accessible={false} />
               ) : null}
+            </>
+          );
+          return (
+            <View style={[
+              styles.personCard,
+              index === 0 && styles.personCardStart,
+              index === section.data.length - 1 && styles.personCardEnd,
+            ]}>
+              <View style={styles.personRow}>
+                {editable ? (
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Set reply for ${person.name}, ${replyLabel}`}
+                    aria-expanded={open} onPress={() => setEditingId(open ? null : person.id)}
+                    style={({ pressed }) => [styles.personContent, pressed && styles.actionPressed]}>
+                    {row}
+                  </Pressable>
+                ) : canOpenProfile ? (
+                  <Link href={href} asChild>
+                    <Pressable style={styles.profileRow} accessibilityRole="link" accessibilityLabel={`${profileLabel}, ${replyLabel}`}>
+                      {({ pressed }) => <View style={[styles.personContent, pressed && styles.actionPressed]}>{row}</View>}
+                    </Pressable>
+                  </Link>
+                ) : (
+                  <View style={styles.personContent}>{row}</View>
+                )}
+                {editable && canOpenProfile ? (
+                  <Link href={href} asChild>
+                    <Pressable accessibilityRole="link" accessibilityLabel={profileLabel} style={styles.profileLink}>
+                      {({ pressed }) => (
+                        <View style={[styles.profileIcon, pressed && styles.actionPressed]}>
+                          <Ionicons name="person-circle-outline" size={22} color={colors.inInk} accessible={false} />
+                        </View>
+                      )}
+                    </Pressable>
+                  </Link>
+                ) : null}
+              </View>
               {open ? (
-                <Segment>
-                  {choices.map((choice) => {
-                    const waiting = choice.value === 'in' && status === 'waitlist';
-                    const wouldWait = choice.value === 'in' && dayFull && status !== 'in';
-                    return (
-                      <Chip
-                        key={choice.value}
-                        label={waiting ? 'Remove from waitlist' : wouldWait ? 'Add to waitlist' : choice.label}
-                        tone={waiting || wouldWait ? 'wait' : choice.tone}
-                        on={status === choice.value || waiting}
-                        disabled={saving}
-                        onPress={() => reply(person.id, choice.value)}
-                      />
-                    );
-                  })}
-                </Segment>
+                <View style={styles.replyEditor}>
+                  <Segment>
+                    {choices.map((choice) => {
+                      const waiting = choice.value === 'in' && status === 'waitlist';
+                      const wouldWait = choice.value === 'in' && dayFull && status !== 'in';
+                      return (
+                        <Chip
+                          key={choice.value}
+                          label={waiting ? 'Remove from waitlist' : wouldWait ? 'Add to waitlist' : choice.label}
+                          tone={waiting || wouldWait ? 'wait' : choice.tone}
+                          on={status === choice.value || waiting}
+                          disabled={saving}
+                          onPress={() => reply(person.id, choice.value)}
+                        />
+                      );
+                    })}
+                  </Segment>
+                </View>
               ) : null}
             </View>
           );
@@ -369,10 +410,10 @@ function GameAction({ label, icon, expanded, onPress }: {
 }
 
 const styles = StyleSheet.create({
-  content: { width: '100%', maxWidth: 720, alignSelf: 'center', paddingTop: 8, paddingBottom: 40 },
+  content: { width: '100%', maxWidth: 640, alignSelf: 'center', paddingTop: 8, paddingBottom: 40 },
   header: { gap: 14, paddingBottom: 8 },
-  gameHeading: { gap: 4 },
-  gameTitle: { ...textStyles.cardTitle, fontSize: 30, letterSpacing: -0.8 },
+  heroStatus: { ...textStyles.strong, color: colors.lime, fontSize: 14 },
+  heroNote: { ...textStyles.strong, color: colors.white, fontSize: 13, fontWeight: '500', marginTop: 3 },
   actionRow: {
     flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, paddingHorizontal: 6,
     borderRadius: 16, backgroundColor: colors.card, borderColor: colors.line, borderWidth: StyleSheet.hairlineWidth,
@@ -382,14 +423,23 @@ const styles = StyleSheet.create({
   actionPressed: { backgroundColor: colors.inSoft },
   payment: { gap: 6 },
   tools: { paddingHorizontal: 10, paddingBottom: 4 },
-  sectionHeader: { paddingTop: 18 },
-  attendanceNotice: {
-    marginTop: 10,
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: colors.waitSoft,
-  },
-  confirmedNotice: { backgroundColor: colors.inSoft },
+  rosterHeader: { gap: 4, paddingTop: 6 },
+  rosterTitle: { ...textStyles.cardTitle, fontSize: 21, letterSpacing: -0.55 },
+  sectionHeader: { paddingTop: 12, paddingBottom: 7 },
+  personCard: { backgroundColor: colors.card, borderWidth: StyleSheet.hairlineWidth, borderBottomWidth: 0, borderColor: colors.line, overflow: 'hidden' },
+  personCardStart: { borderTopLeftRadius: 16, borderTopRightRadius: 16 },
+  personCardEnd: { borderBottomLeftRadius: 16, borderBottomRightRadius: 16, borderBottomWidth: StyleSheet.hairlineWidth },
+  personRow: { flexDirection: 'row', alignItems: 'center' },
+  personContent: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 52, paddingVertical: 7, paddingHorizontal: 10 },
+  profileRow: { flex: 1, minWidth: 0 },
+  personAvatar: { width: 34, height: 34, backgroundColor: colors.inSoft, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  personInitials: { ...textStyles.strong, fontSize: 12, color: colors.inInk },
+  personName: { ...textStyles.strong, flex: 1, minWidth: 0, fontSize: 15 },
+  personNote: { ...textStyles.strong, fontSize: 13, color: colors.muted },
+  waitPosition: { ...textStyles.strong, fontSize: 13, color: colors.waitInk },
+  profileLink: { marginRight: 4, flexShrink: 0 },
+  profileIcon: { width: 44, minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  replyEditor: { paddingHorizontal: 10, paddingBottom: 10 },
   invitePanel: { padding: 12, gap: 10, borderRadius: 14, backgroundColor: colors.card },
   inviteLink: { ...textStyles.strong, color: colors.inInk, textDecorationLine: 'underline' },
 });

@@ -17,8 +17,8 @@ import { colors, font, tap } from '../theme';
 
 const type = Platform.OS === 'web' ? { fontFamily: font } : null;
 
-export function Screen({ children }: { children: ReactNode }) {
-  return <View style={styles.screen}>{children}</View>;
+export function Screen({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  return <View style={[styles.screen, style]}>{children}</View>;
 }
 
 export function Eyebrow({ children }: { children: string }) {
@@ -119,6 +119,7 @@ export function Button({
   return (
     <Pressable
       accessibilityRole="button"
+      {...(Platform.OS === 'web' ? { 'aria-pressed': accessibilityState?.selected } : {})}
       accessibilityState={accessibilityState}
       disabled={disabled}
       onPress={onPress}

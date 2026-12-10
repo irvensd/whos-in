@@ -7,6 +7,7 @@ import { formatSessionWhen, formatTimeShort, formatWeekday, parseISODate, replyF
 import { gameVenue, playerRsvpLabel, type ScheduledGame } from '../schedule';
 import { colors } from '../theme';
 import type { RsvpChoice } from '../types';
+import { GameHeroCard, GameHeroFooter, GameHeroHeading } from './GameHeroCard';
 import { RsvpButtons } from './RsvpButtons';
 import { textStyles } from './ui';
 
@@ -49,37 +50,28 @@ export function NextGameCard({ game: { group, session }, viewerId, showGroup }: 
   }
 
   return (
-    <View style={styles.gameHero}>
-      <View pointerEvents="none" importantForAccessibility="no-hide-descendants" style={styles.courtOutline}>
-        <View style={styles.courtServiceBox} />
-        <View style={styles.courtDivider} />
-      </View>
+    <GameHeroCard>
       <Pressable accessibilityRole="button" accessibilityLabel={`Open ${when}, ${group.name}, ${venue}, ${openings}`}
         style={({ pressed }) => [styles.gameDetails, pressed && styles.pressed]}
         onPress={() => router.push({ pathname: '/group/[id]/session/[sessionId]', params: { id: group.id, sessionId: session.id } })}>
-        <View style={styles.gameInfo}>
-          <Text style={styles.nextLabel}>Next game</Text>
-          <Text style={styles.gameName}>{showGroup ? group.name : day}</Text>
-          <View style={styles.gameMeta}>
-            <Ionicons name={showGroup ? 'calendar-outline' : 'time-outline'} size={16} color={colors.lime} accessible={false} />
-            <Text style={styles.gameWhen}>{timing.filter(Boolean).join(' · ')}</Text>
-          </View>
-          <View style={styles.gameMeta}>
-            <Ionicons name="location-outline" size={17} color={colors.lime} accessible={false} />
-            <Text style={styles.gameVenue}>{venue}{session.indoors ? ' · Indoors' : ''}</Text>
-          </View>
-        </View>
+        <GameHeroHeading
+          kicker="Next game"
+          title={showGroup ? group.name : day}
+          timing={timing.filter(Boolean).join(' · ')}
+          timingIcon={showGroup ? 'calendar-outline' : 'time-outline'}
+          venue={venue + (session.indoors ? ' · Indoors' : '')}
+        />
         <View style={styles.heroArrow}>
           <Ionicons name="arrow-forward" size={19} color={colors.white} accessible={false} />
         </View>
       </Pressable>
       {viewerId ? (
-        <View style={styles.rsvp}>
+        <GameHeroFooter>
           {status ? <Text style={styles.heroStatus} accessibilityLiveRegion="polite">{status}</Text> : null}
           <RsvpButtons status={reply} full={open === 0} disabled={saving} onReply={saveReply} onDark />
-        </View>
+        </GameHeroFooter>
       ) : null}
-    </View>
+    </GameHeroCard>
   );
 }
 
@@ -122,25 +114,11 @@ export function GameAgendaRow({ game: { group, session }, viewerId, divided, sho
 }
 
 const styles = StyleSheet.create({
-  gameHero: { backgroundColor: colors.court, overflow: 'hidden', borderRadius: 26, padding: 18, gap: 16 },
-  courtOutline: {
-    position: 'absolute', top: -24, right: -36, width: 160, height: 196, transform: [{ rotate: '30deg' }],
-    borderWidth: 1, borderColor: 'rgba(214,242,92,0.16)', alignItems: 'center', justifyContent: 'center',
-  },
-  courtServiceBox: { width: '100%', height: 54, borderTopWidth: 1, borderBottomWidth: 1, borderColor: 'rgba(214,242,92,0.16)' },
-  courtDivider: { position: 'absolute', top: 0, bottom: 0, width: 1, backgroundColor: 'rgba(214,242,92,0.16)' },
   gameDetails: { minHeight: 48, flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  gameInfo: { flex: 1, minWidth: 0, gap: 7 },
-  nextLabel: { ...textStyles.strong, fontSize: 13, letterSpacing: 0.2, color: colors.lime },
-  gameName: { ...textStyles.cardTitle, fontSize: 29, letterSpacing: -0.8, color: colors.white },
-  gameMeta: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  gameWhen: { ...textStyles.strong, flex: 1, color: colors.white, fontSize: 15 },
-  gameVenue: { ...textStyles.strong, flex: 1, color: '#D6E3D9', fontSize: 14, fontWeight: '500' },
   heroArrow: {
     width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center',
     borderWidth: 1, borderColor: 'rgba(255,255,255,0.26)', backgroundColor: colors.court,
   },
-  rsvp: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(255,255,255,0.25)', paddingTop: 12, gap: 8 },
   heroStatus: { ...textStyles.strong, color: colors.lime, fontSize: 14 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 11, minHeight: 60, paddingVertical: 10, paddingHorizontal: 12 },
   rowDivider: { borderTopColor: colors.line, borderTopWidth: StyleSheet.hairlineWidth },
