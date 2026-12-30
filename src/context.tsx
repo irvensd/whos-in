@@ -1,7 +1,13 @@
+import type { Tone } from './theme';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { ImageRef } from 'expo-image';
 import { usePathname } from 'expo-router';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AppState } from 'react-native';
+import { features } from './features';
 import { emptyLocal } from './groups';
+import { photoLoader } from './photo-loader';
+import { POLL_MS, startPolling } from './polling';
 import { accountSessionStorage } from './session-storage';
 import { createStore, LOCAL_KEY, type Store } from './store';
 import { supabaseSync } from './supabase-sync';
@@ -10,18 +16,20 @@ import { httpSync } from './sync-client';
 import { syncBaseUrl } from './sync';
 import type { LocalState } from './types';
 
-type FlashOptions = { nextScreen?: boolean };
-type FlashState = { text: string; path: string; nextScreen: boolean; id: number };
+type FlashOptions = { nextScreen?: boolean; tone?: Tone };
+type FlashState = { text: string; tone: Tone; path: string; nextScreen: boolean; id: number };
 
-const FLASH_DURATION_MS = 4000;
+const FLASH_DURATION_MS = 5000;
+const FLASH_ERROR_MS = 10000;
 
 type AppContextValue = {
-  store: Store;
+  store: Store<ImageRef>;
   state: LocalState;
   ready: boolean;
   online: boolean;
   demoMode: boolean;
   flash: string;
+  flashTone: Tone;
   setFlash: (value: string, options?: FlashOptions) => void;
   refresh: () => Promise<void>;
 };
@@ -35,22 +43,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const store = useMemo(() => {
     const server = supabaseConfigured() ? process.env.EXPO_PUBLIC_SUPABASE_URL || '' : syncBaseUrl();
     const client = supabaseConfigured() ? supabaseSync() : httpSync(server);
-    return createStore(AsyncStorage, client, accountSessionStorage(server), `${LOCAL_KEY}:${server}`);
+    return createStore(AsyncStorage, client, accountSessionStorage(server), `${LOCAL_KEY}:${server}`, photoLoader);
   }, []);
   const [state, setState] = useState<LocalState>(emptyLocal());
   const [ready, setReady] = useState(false);
   const [online, setOnline] = useState(true);
   const [demoMode, setDemoMode] = useState(false);
   const [lastPath, setLastPath] = useState(pathname);
-  const [flashState, setFlashState] = useState<FlashState>({ text: '', path: pathname, nextScreen: false, id: 0 });
+  const [flashState, setFlashState] = useState<FlashState>({ text: '', tone: 'neutral', path: pathname, nextScreen: false, id: 0 });
   const profileId = state.profile?.id;
+  const socialId = features.social && state.profile?.username ? profileId : undefined;
 
   if (lastPath !== pathname) {
     setLastPath(pathname);
     setFlashState((current) => {
       if (!current.text || current.path === pathname) return current;
       if (current.nextScreen) return { ...current, path: pathname, nextScreen: false };
-      return { text: '', path: pathname, nextScreen: false, id: current.id };
+      return { text: '', tone: 'neutral', path: pathname, nextScreen: false, id: current.id };
     });
   }
 
@@ -62,6 +71,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     flashIdRef.current += 1;
     setFlashState({
       text: value,
+      tone: options?.tone ?? (/^(Could not|Couldn’t|Copy failed)/.test(value) ? 'danger' : /^(Copied|Shared)\.$/.test(value) ? 'success' : 'neutral'),
       path: pathnameRef.current,
       nextScreen: Boolean(value && options?.nextScreen),
       id: flashIdRef.current,
@@ -73,9 +83,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const id = flashState.id;
     const timer = setTimeout(() => {
       setFlashState((current) => (current.id === id ? { ...current, text: '', nextScreen: false } : current));
-    }, FLASH_DURATION_MS);
+    }, Math.max(flashState.tone === 'danger' ? FLASH_ERROR_MS : FLASH_DURATION_MS, flashState.text.length * 70));
     return () => clearTimeout(timer);
-  }, [flashState.id, flashState.text]);
+  }, [flashState.id, flashState.text, flashState.tone]);
 
   const flash = !flashState.text
     ? ''
@@ -95,7 +105,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let stopped = false;
     const unsub = store.subscribe(setState);
-    store.hydrate().then((next) => {
+    store.hydrate().catch(() => store.getState()).then((next) => {
       if (stopped) return;
       setState(next);
       setReady(true);
@@ -109,33 +119,45 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [store]);
 
+  // Your profile, connections, and their photos load ahead of time, so they're ready when opened.
+  useEffect(() => {
+    if (!ready || !socialId || !store.supportsProfilePhotos) return;
+    store.playerDirectory().catch(() => undefined);
+    store.playerProfile().catch(() => undefined);
+  }, [ready, socialId, store]);
+
   useEffect(() => {
     if (!ready || !profileId) return undefined;
     let stopped = false;
-    async function pull() {
+    const last = store.lastRefresh();
+    const polling = startPolling(async () => {
       try {
         await store.refresh();
         if (!stopped) setOnline(true);
+        return true;
       } catch {
         if (!stopped) setOnline(false);
+        return false;
       }
-    }
-    const kick = setTimeout(() => {
-      void pull();
-    }, 0);
-    const timer = setInterval(() => {
-      void pull();
-    }, 4000);
+    }, {
+      // Signing in has just loaded the groups.
+      delay: last && !last.error ? Math.max(0, last.at + POLL_MS - Date.now()) : 0,
+      paused: AppState.currentState === 'background',
+    });
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next === 'active') polling.resume();
+      else if (next === 'background') polling.pause();
+    });
     return () => {
       stopped = true;
-      clearTimeout(kick);
-      clearInterval(timer);
+      polling.stop();
+      subscription.remove();
     };
   }, [ready, profileId, store]);
 
   const value = useMemo(
-    () => ({ store, state, ready, online, demoMode, flash, setFlash, refresh }),
-    [store, state, ready, online, demoMode, flash, setFlash, refresh],
+    () => ({ store, state, ready, online, demoMode, flash, flashTone: flashState.tone, setFlash, refresh }),
+    [store, state, ready, online, demoMode, flash, flashState.tone, setFlash, refresh],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

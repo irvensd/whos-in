@@ -1,10 +1,10 @@
 import * as Linking from 'expo-linking';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, ScrollView } from 'react-native';
-import { Button, Field, Flash, Lede, Screen, Title } from '../src/components/ui';
+import { Platform } from 'react-native';
+import { Button, Field, Flash, Form, Lede, Loading, Page, Stack } from '../src/components/ui';
 import { useApp } from '../src/context';
-import { colors } from '../src/theme';
+import { features } from '../src/features';
 
 export default function VerifyEmailScreen() {
   const { ready, store } = useApp();
@@ -15,6 +15,7 @@ export default function VerifyEmailScreen() {
   const [email, setEmail] = useState('');
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState('');
+  const [sent, setSent] = useState(false);
   const attempt = useRef<{ url: string; result: Promise<string | undefined> } | null>(null);
 
   useEffect(() => {
@@ -24,10 +25,10 @@ export default function VerifyEmailScreen() {
     const operation = attempt.current?.url === link ? attempt.current.result : store.verifyEmail(link);
     attempt.current = { url: link, result: operation };
     operation.then((playerId) => {
-      if (active) router.replace(playerId ? { pathname: '/profile/[playerId]', params: { playerId } } : '/username-setup');
+      if (active) router.replace(features.social && playerId ? { pathname: '/profile/[playerId]', params: { playerId } } : '/username-setup');
     }).catch((error: unknown) => {
       if (!active) return;
-      setMessage(error instanceof Error ? error.message : 'Could not verify your email.');
+      setMessage(error instanceof Error ? error.message : 'Couldn’t verify your email.');
       setChecking(false);
     }).finally(() => {
       if (active && Platform.OS === 'web' && typeof window !== 'undefined' && window.location.pathname.endsWith('/verify-email')) {
@@ -37,34 +38,39 @@ export default function VerifyEmailScreen() {
     return () => { active = false; };
   }, [ready, router, store, url, webUrl]);
 
+  async function resend() {
+    if (sending || !email.trim()) return;
+    setSending(true);
+    try {
+      await store.resendVerification(email);
+      setSent(true);
+      setMessage('If confirmation is still needed, a new link is on its way.');
+    } catch (error) {
+      setSent(false);
+      setMessage(error instanceof Error ? error.message : 'Couldn’t send the link.');
+    } finally {
+      setSending(false);
+    }
+  }
+
+  if (checking) return <Loading label="Verifying email" full />;
+
   return (
-    <Screen>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: 24, paddingBottom: 36, gap: 16 }}>
-        <Title>Verify your email</Title>
-        {checking ? <ActivityIndicator accessibilityLabel="Verifying email" color={colors.court} /> : (
-          <>
-            <Flash text={message} />
-            {store.supportsEmailVerification ? (
-              <>
-                <Lede>Enter your email to request a new verification link.</Lede>
-                <Field label="Email address" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" />
-                <Button label={sending ? 'Sending…' : 'Send new link'} disabled={sending || !email.trim()} onPress={async () => {
-                  setSending(true);
-                  try {
-                    await store.resendVerification(email);
-                    setMessage('If confirmation is still needed, a new link is on its way.');
-                  } catch (error) {
-                    setMessage(error instanceof Error ? error.message : 'Could not send the link.');
-                  } finally {
-                    setSending(false);
-                  }
-                }} />
-              </>
-            ) : null}
-            <Button label="Back to sign in" variant="secondary" onPress={() => router.replace('/sign-in')} />
-          </>
-        )}
-      </ScrollView>
-    </Screen>
+    <Page width="narrow">
+      <Flash text={message} tone={sent ? 'success' : 'danger'} />
+      {store.supportsEmailVerification ? (
+        <Stack gap={16}>
+          <Lede>Enter your email to get a new verification link.</Lede>
+          <Form><Field label="Email" value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address"
+            autoCapitalize="none" autoComplete="email" returnKeyType="done" onSubmitEditing={resend} /></Form>
+        </Stack>
+      ) : null}
+      <Stack gap={12}>
+        {store.supportsEmailVerification ? (
+          <Button label={sending ? 'Sending…' : 'Send new link'} disabled={sending || !email.trim()} onPress={resend} />
+        ) : null}
+        <Button label="Back to sign in" variant={store.supportsEmailVerification ? 'plain' : 'primary'} onPress={() => router.replace('/sign-in')} />
+      </Stack>
+    </Page>
   );
 }

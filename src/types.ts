@@ -97,7 +97,8 @@ export type Profile = {
 
 export type RegistrationInput = {
   name: string;
-  username: string;
+  /** Omit to create an account without a username. */
+  username?: string;
   email: string;
   password: string;
   invite?: import('./invites').InviteTarget;

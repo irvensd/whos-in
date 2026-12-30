@@ -1,4 +1,4 @@
-import { FunctionsHttpError } from '@supabase/supabase-js';
+import { FunctionsHttpError, isAuthRetryableFetchError } from '@supabase/supabase-js';
 import { displayNameHelp, normalizeDisplayName, playerProfileId, type PlayerProfile } from './player-profile';
 import * as Linking from 'expo-linking';
 import {
@@ -33,12 +33,19 @@ function remember(row: StoredGroup) {
   return row.body;
 }
 
+const unreachable = "Can't reach Who's In, so other phones can't see this yet.";
+
 function offline(error: { message?: string }) {
-  return /network|fetch|failed to fetch/i.test(error.message || '');
+  return isAuthRetryableFetchError(error) || /network|fetch|failed to fetch|timed out/i.test(error.message || '');
+}
+
+/** A busy or failing auth server says nothing about whether the sign-in is still valid. */
+function authUnavailable(error: { message?: string; status?: number }) {
+  return offline(error) || error.status === 429 || (error.status ?? 0) >= 500;
 }
 
 function fail(error: { message: string; code?: string }): never {
-  if (offline(error)) throw new SyncError("Can't reach Who's In, so other phones can't see this yet.");
+  if (offline(error)) throw new SyncError(unreachable);
   const status = error.code === '42501' ? 403 : error.code === '28000' ? 401
     : error.code === '40001' || error.code === '23505' ? 409 : error.code === 'PT429' ? 429 : 400;
   throw new SyncError(error.message, status);
@@ -46,7 +53,7 @@ function fail(error: { message: string; code?: string }): never {
 
 async function profile(): Promise<Profile> {
   const { data: userData, error: userError } = await supabase.auth.getUser();
-  if (userError && offline(userError)) fail(userError);
+  if (userError && authUnavailable(userError)) throw new SyncError(unreachable);
   if (userError || !userData.user) throw new SyncError('Sign in to continue.', 401);
   const user = userData.user;
   const name = String(user.user_metadata?.name || 'Player').trim() || 'Player';
@@ -65,12 +72,41 @@ async function profile(): Promise<Profile> {
   };
 }
 
+/** The signed-in account from the stored session. The database still checks the token on every request. */
+async function viewerId(): Promise<string> {
+  const { data, error } = await supabase.auth.getSession();
+  if (error && authUnavailable(error)) throw new SyncError(unreachable);
+  if (error || !data.session) throw new SyncError('Sign in to continue.', 401);
+  return data.session.user.id;
+}
+
 async function peopleRpc<T>(name: string, params?: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.rpc(name, params);
   if (error?.code === 'P0002') throw new SyncError(error.message, 404);
   if (error?.code === '23505') throw new SyncError(error.message, 409);
   if (error) fail(error);
   return data as T;
+}
+
+async function avatarLinks(ids: string[]): Promise<Record<string, string>> {
+  try {
+    const { photos } = await avatarRequest<{ photos?: Record<string, string> }>(
+      `player-avatar?targets=${ids.map(encodeURIComponent).join(',')}`, { method: 'GET' });
+    return photos ?? {};
+  } catch (error) {
+    // A photo service from before batching only knows single requests.
+    if (!(error instanceof SyncError) || error.status !== 404) throw error;
+  }
+  const links = await Promise.all(ids.map(async (id) => {
+    try {
+      const { storagePath } = await avatarRequest<{ storagePath: string }>(`player-avatar?target=${encodeURIComponent(id)}`, { method: 'GET' });
+      return [[id, storagePath]];
+    } catch (error) {
+      if (error instanceof SyncError && error.status === 404) return [];
+      throw error;
+    }
+  }));
+  return Object.fromEntries(links.flat());
 }
 
 async function avatarRequest<T>(operation: string, options: Parameters<typeof supabase.functions.invoke>[1]): Promise<T> {
@@ -97,7 +133,10 @@ async function activatedProfile(): Promise<Profile> {
 }
 
 async function visible(): Promise<StoredGroup[]> {
-  const { data, error } = await supabase.rpc('visible_groups');
+  const { data, error, status } = await supabase.rpc('visible_groups');
+  // Ask the auth server whether a rejected token really means the sign-in is over.
+  if (error && (status === 401 || status === 403)) await profile();
+  if (error && status >= 500) throw new SyncError(unreachable, status);
   if (error) fail(error);
   const rows = (data || []) as StoredGroup[];
   rows.forEach(remember);
@@ -115,13 +154,19 @@ async function commit(group: Group, expected: string | null, attempt = 0): Promi
   return remember(data as StoredGroup);
 }
 
+const standingWeekRetry = new Map<string, number>();
+
 async function ensureStandingWeek(row: StoredGroup): Promise<Group> {
   const next = withStandingWeek(row.body);
   if (next === row.body) return row.body;
+  if ((standingWeekRetry.get(row.body.id) ?? 0) > Date.now()) return row.body;
   try {
     return await commit(next, row.updated_at);
   } catch (error) {
-    if (!(error instanceof SyncError) || error.status !== 409) return row.body;
+    if (!(error instanceof SyncError) || error.status !== 409) {
+      standingWeekRetry.set(row.body.id, Date.now() + 60_000);
+      return row.body;
+    }
     const fresh = (await visible()).find((item) => item.body.id === row.body.id);
     if (!fresh) return row.body;
     const again = withStandingWeek(fresh.body);
@@ -134,18 +179,19 @@ async function ensureStandingWeek(row: StoredGroup): Promise<Group> {
   }
 }
 
-async function change(groupId: string, update: (current: Group) => Group): Promise<Group> {
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+async function change(groupId: string, actorId: string, update: (current: Group) => Group): Promise<Group> {
+  const attempts = 3;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     const rows = await visible();
     const current = rows.find((row) => row.body.id === groupId);
-    if (!current || !isMember(current.body, (await profile()).id)) {
+    if (!current || !isMember(current.body, actorId)) {
       throw new SyncError('This group is private.', 403);
     }
     const next = update(current.body);
     try {
       return await commit(next, current.updated_at);
     } catch (error) {
-      if (!(error instanceof SyncError) || error.status !== 409 || attempt === 1) throw error;
+      if (!(error instanceof SyncError) || error.status !== 409 || attempt === attempts - 1) throw error;
     }
   }
   throw new SyncError('Someone else updated this group. Try again.', 409);
@@ -173,14 +219,14 @@ export function supabaseSync(): SyncClient {
       return !error && data === true;
     },
     async list() {
-      const person = await profile();
-      const rows = (await visible()).filter((row) => isMember(row.body, person.id));
+      const viewer = await viewerId();
+      const rows = (await visible()).filter((row) => isMember(row.body, viewer));
       return Promise.all(rows.map((row) => ensureStandingWeek(row)));
     },
     async search(query) {
-      const person = await profile();
+      const viewer = await viewerId();
       const groups = (await visible()).map((row) => {
-        if (isMember(row.body, person.id) || row.body.members.length > 0) return row.body;
+        if (isMember(row.body, viewer) || row.body.members.length > 0) return row.body;
         return {
           ...row.body,
           members: Array.from({ length: row.member_count }, () => ({
@@ -194,13 +240,13 @@ export function supabaseSync(): SyncClient {
           })),
         };
       });
-      return searchGroups(groups, query, person.id);
+      return searchGroups(groups, query, viewer);
     },
     async open(groupId) {
-      const person = await profile();
+      const viewer = await viewerId();
       const row = (await visible()).find((item) => item.body.id === groupId);
       if (!row) throw new SyncError('This group is private.', 403);
-      if (!isMember(row.body, person.id)) return viewGroup(row.body, person.id);
+      if (!isMember(row.body, viewer)) return viewGroup(row.body, viewer);
       return ensureStandingWeek(row);
     },
     async createGroup(input) {
@@ -263,12 +309,12 @@ export function supabaseSync(): SyncClient {
       versions.delete(groupId);
     },
     async leave(groupId) {
-      const person = await profile();
-      await change(groupId, (group) => leaveGroup(group, person.id));
+      const viewer = await viewerId();
+      await change(groupId, viewer, (group) => leaveGroup(group, viewer));
     },
     async act(groupId, action: Exclude<GroupCommand, { type: 'leave' }>) {
-      const person = await profile();
-      return change(groupId, (group) => applyGroupAction(group, { ...action, actorId: person.id }));
+      const viewer = await viewerId();
+      return change(groupId, viewer, (group) => applyGroupAction(group, { ...action, actorId: viewer }));
     },
     async startCheckout() {
       throw new SyncError('Card payments are not connected yet.');
@@ -299,8 +345,8 @@ export function supabaseSync(): SyncClient {
     async signUp(input) {
       const name = normalizeDisplayName(input.name);
       if (!name) throw new SyncError(displayNameHelp, 400);
-      const username = claimableUsername(input.username);
-      if (!username) throw new SyncError(usernameClaimHelp, 400);
+      const username = input.username === undefined ? undefined : claimableUsername(input.username);
+      if (username === null) throw new SyncError(usernameClaimHelp, 400);
       const continuation = input.invite
         ? await peopleRpc<string>('stage_signup_invite', { target: input.invite })
         : undefined;
@@ -343,16 +389,22 @@ export function supabaseSync(): SyncClient {
       return { ...sessionFrom(result.data, await activatedProfile()), playerProfileTarget: playerProfileTarget ?? undefined };
     },
     async pendingSignupInvite() {
+      const { data } = await supabase.auth.getSession();
+      if (data.session && !data.session.user.user_metadata?.signup_continuation) return null;
       const invite = await peopleRpc<InviteParams | null>('pending_signup_invite');
       return invite ? readInvite(invite) : null;
     },
     async clearSignupInvite(target) {
+      const { data } = await supabase.auth.getSession();
+      if (data.session && !data.session.user.user_metadata?.signup_continuation) return;
       await peopleRpc<null>('clear_signup_invite', { opened_target: target });
     },
     async signIn(email, password) {
       const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
       if (error) {
-        if (offline(error)) fail(error);
+        if (error.status === 429 || error.code === 'over_request_rate_limit') throw new SyncError('Too many tries. Wait a minute and try again.', 429);
+        if (authUnavailable(error)) throw new SyncError(unreachable);
+        if (error.code === 'email_not_confirmed') throw new SyncError('Open the link we emailed you to finish creating your account.', 403);
         throw new SyncError("That email and password don't match.", 401);
       }
       return sessionFrom(data, await activatedProfile());
@@ -365,7 +417,7 @@ export function supabaseSync(): SyncClient {
     async restoreSession() {
       const { data, error } = await supabase.auth.getSession();
       if (error) {
-        if (offline(error)) throw new SyncError("Can't reach Who's In, so other phones can't see this yet.");
+        if (authUnavailable(error)) throw new SyncError(unreachable);
         return null;
       }
       if (!data.session) return null;
@@ -442,15 +494,21 @@ export function supabaseSync(): SyncClient {
       if (error) fail(error);
       const next = { ...person, ...data };
       const mine = (await visible()).filter((row) => isMember(row.body, person.id));
-      for (const row of mine) {
-        await commit(applyGroupAction(row.body, {
+      await Promise.all(mine.map((row) => {
+        const update = (group: Group) => applyGroupAction(group, {
           type: 'update-self',
           actorId: person.id,
-          name: name ?? row.body.members.find((member) => member.id === person.id)?.name ?? next.name,
+          name: name ?? group.members.find((member) => member.id === person.id)?.name ?? next.name,
           venmo: next.venmo,
           cashapp: next.cashapp,
-        }), row.updated_at);
-      }
+        });
+        const member = row.body.members.find((item) => item.id === person.id);
+        if (member && member.name === (name ?? member.name) && member.venmo === next.venmo && member.cashapp === next.cashapp) return row.body;
+        return commit(update(row.body), row.updated_at).catch((problem: unknown) => {
+          if (problem instanceof SyncError && problem.status === 409) return change(row.body.id, person.id, update);
+          throw problem;
+        });
+      }));
       return next;
     },
     profilePhotos: true,
@@ -460,10 +518,12 @@ export function supabaseSync(): SyncClient {
     savePlayerProfile(profile, revision) {
       return peopleRpc<PlayerProfile>('save_player_profile', { profile_input: profile, expected_revision: revision });
     },
-    async playerAvatar(id) {
-      const { storagePath } = await avatarRequest<{ storagePath: string }>(`player-avatar?target=${encodeURIComponent(id)}`, { method: 'GET' });
-      if (!storagePath.startsWith('/object/sign/')) throw new SyncError('Photo unavailable.', 404);
-      return `${(process.env.EXPO_PUBLIC_SUPABASE_URL || '').replace(/\/$/, '')}/storage/v1${storagePath}`;
+    async playerAvatars(ids) {
+      const photos = await avatarLinks(ids);
+      const base = `${(process.env.EXPO_PUBLIC_SUPABASE_URL || '').replace(/\/$/, '')}/storage/v1`;
+      return Object.fromEntries(Object.entries(photos)
+        .filter(([, path]) => typeof path === 'string' && path.startsWith('/object/sign/'))
+        .map(([id, path]) => [id, base + path]));
     },
     savePlayerAvatar(photo, revision) {
       return avatarRequest<PlayerProfile>('player-avatar', {

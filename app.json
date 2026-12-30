@@ -6,7 +6,7 @@
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "whosin",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "app.whosin.pickleball",
@@ -18,7 +18,8 @@
       "package": "app.whosin.pickleball",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#103528"
+        "monochromeImage": "./assets/images/adaptive-icon-monochrome.png",
+        "backgroundColor": "#1D5FB8"
       },
       "predictiveBackGestureEnabled": false
     },
@@ -33,12 +34,25 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#103528",
+          "backgroundColor": "#1D5FB8",
           "image": "./assets/images/splash-icon.png",
-          "resizeMode": "contain"
+          "imageWidth": 160,
+          "dark": {
+            "backgroundColor": "#174C96",
+            "image": "./assets/images/splash-icon.png"
+          }
         }
       ],
       "expo-secure-store",
+      [
+        "expo-calendar",
+        {
+          "calendarPermission": "Allow Who’s In to add your games to your calendar.",
+          "writeOnlyCalendarPermission": "Allow Who’s In to add your games to your calendar.",
+          "writeOnlyAccess": true,
+          "remindersPermission": false
+        }
+      ],
       [
         "expo-image-picker",
         {
@@ -52,7 +66,8 @@
         {
           "defaultChannel": "game-updates"
         }
-      ]
+      ],
+      "expo-image"
     ],
     "experiments": {
       "typedRoutes": true

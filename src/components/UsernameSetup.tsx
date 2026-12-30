@@ -1,15 +1,17 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../context';
-import { Button, Card, Flash, Hint, Lede, Row, SectionLabel, Title } from './ui';
+import { Button, Flash, Form, Hint, List, ListItem, Page, PageHeader, Section, Stack, TextButton } from './ui';
 import { UsernameField, useUsername } from './UsernameField';
 
-export function UsernameSetup() {
+export function UsernameSetup({ children }: { children?: ReactNode }) {
   return (
-    <Card>
-      <Title>Choose your username</Title>
-      <Lede>Players can find you with this handle.</Lede>
-      <UsernameEditor />
-    </Card>
+    <Page width="narrow">
+      <PageHeader title="Choose your username" description="Players can find you with this handle." />
+      <Stack gap={16}>
+        <UsernameEditor />
+        {children}
+      </Stack>
+    </Page>
   );
 }
 
@@ -17,21 +19,22 @@ export function UsernameSettings() {
   const { state } = useApp();
   const [editing, setEditing] = useState(false);
   return (
-    <Card>
-      <SectionLabel>Your username</SectionLabel>
+    <Section title="Username">
       {editing || !state.profile?.username ? (
-        <UsernameEditor onSave={() => setEditing(false)} onCancel={state.profile?.username ? () => setEditing(false) : undefined} />
+        <UsernameEditor saveVariant="secondary" onSave={() => setEditing(false)} onCancel={state.profile?.username ? () => setEditing(false) : undefined} />
       ) : (
-        <>
-          <Lede>{`@${state.profile.username}`}</Lede>
-          <Button label="Edit username" variant="secondary" onPress={() => setEditing(true)} />
-        </>
+        <List>
+          <ListItem icon="at-outline" title={`@${state.profile.username}`}
+            accessory={<TextButton label="Edit" accessibilityLabel="Edit username" onPress={() => setEditing(true)} />} />
+        </List>
       )}
-    </Card>
+    </Section>
   );
 }
 
-function UsernameEditor({ onSave, onCancel }: { onSave?: () => void; onCancel?: () => void }) {
+function UsernameEditor({ onSave, onCancel, saveVariant = 'primary' }: {
+  onSave?: () => void; onCancel?: () => void; saveVariant?: 'primary' | 'secondary';
+}) {
   const { store, state } = useApp();
   const [input, setInput] = useState(state.profile?.username ?? state.profile?.requestedUsername ?? '');
   const [busy, setBusy] = useState(false);
@@ -49,7 +52,7 @@ function UsernameEditor({ onSave, onCancel }: { onSave?: () => void; onCancel?: 
       await store.saveUsername(username);
       onSave?.();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Could not save your username.');
+      setMessage(error instanceof Error ? error.message : 'Couldn’t save your username.');
     } finally {
       working.current = false;
       setBusy(false);
@@ -57,14 +60,14 @@ function UsernameEditor({ onSave, onCancel }: { onSave?: () => void; onCancel?: 
   }
 
   return (
-    <>
-      <UsernameField value={input} onChangeText={(next) => { setInput(next); setMessage(''); }} status={status} />
+    <Stack gap={16}>
+      <Form><UsernameField value={input} onChangeText={(next) => { setInput(next); setMessage(''); }} status={status} /></Form>
       {current ? <Hint>Your old username stays reserved for you for 30 days.</Hint> : null}
-      <Row>
-        <Button label={busy ? 'Saving…' : 'Save username'} disabled={busy || blocked || username === current} onPress={save} />
-        {onCancel ? <Button label="Cancel" disabled={busy} variant="secondary" onPress={onCancel} /> : null}
-      </Row>
-      <Flash text={message} />
-    </>
+      <Flash text={message} tone="danger" />
+      <Stack gap={12}>
+        <Button label={busy ? 'Saving…' : 'Save username'} variant={saveVariant} disabled={busy || blocked || username === current} onPress={save} />
+        {onCancel ? <Button label="Cancel" disabled={busy} variant="plain" onPress={onCancel} /> : null}
+      </Stack>
+    </Stack>
   );
 }

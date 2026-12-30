@@ -1,60 +1,67 @@
-import { StyleSheet, Text, View } from 'react-native';
-import { colors } from '../theme';
+import { Platform, View } from 'react-native';
+import { radius, size, space, type Tone } from '../theme';
 import type { RsvpChoice, RsvpReply } from '../types';
-import { Button, Row, textStyles } from './ui';
+import { themedStyles, useTheme } from '../use-theme';
+import { haptic, Springy } from './motion';
+import { Icon, Text, useLayout, webAria, type IconName } from './ui';
 
-type ButtonVariant = 'primary' | 'secondary' | 'accent' | 'outline-on-dark';
+/** One color meaning per reply, used everywhere a reply is shown. */
+export const rsvpTone: Record<RsvpReply, Tone> = { in: 'success', out: 'neutral', maybe: 'warning', waitlist: 'warning', '': 'neutral' };
+export const rsvpIcon: Record<RsvpReply, IconName | undefined> = { in: 'checkmark', out: 'close', maybe: 'help', waitlist: 'time-outline', '': undefined };
 
-export function rsvpButtonVariants(status: RsvpReply, onDark = false): {
-  in: ButtonVariant;
-  out: ButtonVariant;
-  maybe: ButtonVariant;
-} {
-  const idle: ButtonVariant = onDark ? 'outline-on-dark' : 'secondary';
-  const chosen: ButtonVariant = onDark ? 'secondary' : 'primary';
-  return {
-    in: status === 'in' ? (onDark ? 'accent' : chosen) : status === 'waitlist' ? chosen : idle,
-    out: status === 'out' ? chosen : idle,
-    maybe: status === 'maybe' ? chosen : idle,
-  };
+export function replyHaptic(next: RsvpReply) {
+  if (next === 'in') haptic.success();
+  else haptic.tap();
 }
 
-export function RsvpButtons({ status, full, disabled, onReply, onDark }: {
+export function RsvpButtons({ status, full, disabled, onReply }: {
   status: RsvpReply;
   full: boolean;
   disabled?: boolean;
   onReply: (choice: RsvpChoice) => void;
-  onDark?: boolean;
 }) {
+  const styles = useStyles();
+  const { colors, tones } = useTheme();
+  const { stacked } = useLayout();
   const waiting = status === 'waitlist';
   const waitlistAction = waiting || (full && status !== 'in');
-  const variants = rsvpButtonVariants(status, onDark);
+
+  const choice = (value: RsvpChoice, label: string, wide?: boolean) => {
+    const selected = status === value || (value === 'in' && waiting);
+    const tone = rsvpTone[selected ? status : value];
+    const fill = selected ? (value === 'out' ? colors.text : tones[tone].ink) : colors.fill;
+    const ink = selected ? (value === 'out' ? colors.surface : colors.onStatus) : colors.text;
+    const icon = rsvpIcon[waitlistAction && value === 'in' ? 'waitlist' : value];
+    return (
+      <Springy key={value} accessibilityRole="button" accessibilityLabel={label} disabled={disabled} aria-disabled={disabled}
+        {...(Platform.OS === 'web' ? webAria({ 'aria-pressed': selected }) : { 'aria-selected': selected })}
+        onPress={() => onReply(value)}
+        style={[styles.choice, wide || stacked ? null : styles.share, { backgroundColor: fill }]}>
+        {icon ? <Icon name={icon} size="small" color={selected ? ink : value === 'out' ? colors.textSecondary : tones[tone].ink} bold /> : null}
+        <Text variant="subheadStrong" align="center" style={[styles.label, { color: ink }]}>{label}</Text>
+      </Springy>
+    );
+  };
 
   return (
-    <View style={styles.wrap}>
-      {!status ? (
-        <Text style={[styles.prompt, onDark && styles.promptOnDark]}>Are you playing?</Text>
-      ) : null}
-      <Row>
-        <Button
-          label={waiting ? 'Leave waitlist' : waitlistAction ? 'Join waitlist' : 'In'}
-          variant={variants.in}
-          style={[styles.button, waitlistAction && styles.waitlist]}
-          accessibilityState={{ selected: status === 'in' || waiting }}
-          disabled={disabled}
-          onPress={() => onReply('in')}
-        />
-        <Button label="Out" variant={variants.out} style={styles.button} accessibilityState={{ selected: status === 'out' }} disabled={disabled} onPress={() => onReply('out')} />
-        <Button label="Maybe" variant={variants.maybe} style={styles.button} accessibilityState={{ selected: status === 'maybe' }} disabled={disabled} onPress={() => onReply('maybe')} />
-      </Row>
+    <View style={styles.group} role="group" aria-label="Your reply">
+      {waitlistAction ? choice('in', waiting ? 'Leave waitlist' : 'Join waitlist', true) : null}
+      <View style={[styles.row, stacked && styles.group]}>
+        {waitlistAction ? null : choice('in', 'In')}
+        {choice('out', 'Out')}
+        {choice('maybe', 'Maybe')}
+      </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  wrap: { gap: 8 },
-  prompt: { ...textStyles.strong, fontSize: 14, color: colors.muted },
-  promptOnDark: { color: 'rgba(255,255,255,0.78)' },
-  button: { paddingHorizontal: 6 },
-  waitlist: { flex: 2 },
-});
+const useStyles = themedStyles(() => ({
+  group: { flexDirection: 'column', gap: space[8] },
+  row: { flexDirection: 'row', gap: space[8] },
+  share: { flex: 1, minWidth: 0 },
+  choice: {
+    minHeight: size.touch, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space[4],
+    paddingHorizontal: space[8], paddingVertical: space[8], borderRadius: radius.full,
+  },
+  label: { flexShrink: 1 },
+}));

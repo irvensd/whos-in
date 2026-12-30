@@ -1,17 +1,11 @@
-import { Link, Stack } from 'expo-router';
-import { Text, View } from 'react-native';
-import { colors } from '../src/theme';
+import { Stack } from 'expo-router';
+import { UnavailableScreen } from '../src/components/GroupLoadNotice';
 
 export default function NotFoundScreen() {
   return (
     <>
       <Stack.Screen options={{ title: 'Not found' }} />
-      <View style={{ flex: 1, backgroundColor: colors.canvas, padding: 24, justifyContent: 'center', gap: 12 }}>
-        <Text style={{ fontSize: 32, fontWeight: '700', letterSpacing: -0.8, color: colors.ink }}>That screen is gone.</Text>
-        <Link href="/" style={{ color: colors.grass, fontWeight: '700', fontSize: 16 }}>
-          Back home
-        </Link>
-      </View>
+      <UnavailableScreen icon="compass-outline" title="Page not found" message="This link may be old or mistyped." />
     </>
   );
 }

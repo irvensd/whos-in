@@ -1,36 +1,49 @@
-import { Link } from 'expo-router';
+import { useRouter } from 'expo-router';
 import type { ReactNode } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
 import type { PlayerIdentity } from '../people';
-import { colors } from '../theme';
+import { size } from '../theme';
 import { PlayerAvatar } from './PlayerProfileScreen';
-import { Hint, textStyles } from './ui';
+import { ListItem } from './ui';
 
-export function NetworkPlayerRow({ player, action, children, link = true, compact = false }: {
-  player: PlayerIdentity; action?: ReactNode; children?: ReactNode; link?: boolean; compact?: boolean;
+export function NetworkPlayerRow({
+  player, action, children, link = true,
+  trailing, value, meta, accessibilityLabel, checked, disabled, onPress,
+}: {
+  player: PlayerIdentity;
+  action?: ReactNode;
+  children?: ReactNode;
+  link?: boolean;
+  trailing?: ReactNode;
+  value?: string;
+  meta?: string;
+  accessibilityLabel?: string;
+  checked?: boolean;
+  disabled?: boolean;
+  onPress?: () => void;
 }) {
-  const description = [player.username && '@' + player.username, player.skillLevel].filter(Boolean).join(' · ');
+  const router = useRouter();
+  const description = [player.username && '@' + player.username, player.skillLevel].filter(Boolean).join(', ');
+  const selecting = checked !== undefined;
+  const press = onPress ?? (link && !selecting
+    ? () => router.push({ pathname: '/profile/[playerId]', params: { playerId: player.id } })
+    : undefined);
+  const label = accessibilityLabel ?? [player.name, description, meta, value].filter(Boolean).join(', ');
   return (
-    <View style={[styles.row, compact && styles.compactRow]}>
-      <View style={[styles.identity, compact && styles.compactIdentity]}>
-        <PlayerAvatar profile={{ id: player.id, name: player.name, details: { avatarVersion: player.avatarVersion ?? null } }} size={compact ? 36 : 44} />
-        <View style={styles.text}>
-          {link ? <Link href={{ pathname: '/profile/[playerId]', params: { playerId: player.id } }} style={textStyles.strong}>{player.name}</Link>
-            : <Text style={textStyles.strong}>{player.name}</Text>}
-          {description ? (compact ? <Text style={styles.compactDescription}>{description}</Text> : <Hint>{description}</Hint>) : null}
-        </View>
-        {action}
-      </View>
+    <ListItem
+      title={player.name}
+      subtitle={description || undefined}
+      meta={meta}
+      value={value}
+      leading={<PlayerAvatar profile={{ id: player.id, name: player.name, details: { avatarVersion: player.avatarVersion ?? null } }} size={size.avatar} />}
+      trailing={trailing}
+      accessory={action}
+      onPress={press}
+      role={selecting ? 'checkbox' : press && link && !onPress ? 'link' : undefined}
+      checked={checked}
+      disabled={disabled}
+      accessibilityLabel={label}
+    >
       {children}
-    </View>
+    </ListItem>
   );
 }
-
-const styles = StyleSheet.create({
-  row: { borderBottomColor: colors.line, borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 9, gap: 8 },
-  identity: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  text: { flex: 1, minWidth: 0 },
-  compactRow: { paddingVertical: 4, gap: 2 },
-  compactIdentity: { gap: 8 },
-  compactDescription: { ...textStyles.strong, fontSize: 13, fontWeight: '400', color: colors.muted },
-});

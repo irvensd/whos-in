@@ -39,7 +39,7 @@ export function quoteCardPay(group: Group, memberId: string, sessionId: string) 
   if (session.rsvps?.[memberId] !== 'in') throw new GroupError('Mark in before you pay.');
   if (playerPayment(session, memberId)) throw new GroupError("You're already paid.");
   const charge = playerCharge(perPlayerFee(session));
-  if (charge.totalCents <= 0) throw new GroupError("There's no court fee on this day.");
+  if (charge.totalCents <= 0) throw new GroupError("There's no court fee for this game.");
   return { charge, description: `${group.name} court share` };
 }
 

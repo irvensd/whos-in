@@ -37,20 +37,27 @@ export function useGroupView(id: string) {
     if (!key || !viewerId) return undefined;
     let stopped = false;
     let pending: Promise<void> | null = null;
+    const isMine = () => store.getState().groups.some((item) => item.id === id);
+
+    const loaded = (preview?: Group) => setRead((previous) =>
+      previous?.key === key && !previous.issue && !previous.retrying && !preview && !previous.preview
+        ? previous : { key, preview });
+
+    const failed = (error: unknown) => {
+      const issue = loadIssue(error);
+      setRead((previous) => ({
+        key,
+        issue,
+        preview: previous?.key === key && (issue === 'offline' || issue === 'failed') ? previous.preview : undefined,
+      }));
+    };
 
     const load = async () => {
       try {
         const next = await store.openGroup(id);
-        if (stopped) return;
-        setRead({ key, preview: isMember(next, viewerId) ? undefined : next });
+        if (!stopped) loaded(isMember(next, viewerId) ? undefined : next);
       } catch (error) {
-        if (stopped) return;
-        const issue = loadIssue(error);
-        setRead((previous) => ({
-          key,
-          issue,
-          preview: previous?.key === key && (issue === 'offline' || issue === 'failed') ? previous.preview : undefined,
-        }));
+        if (!stopped) failed(error);
       }
     };
 
@@ -62,12 +69,24 @@ export function useGroupView(id: string) {
       setRead((previous) => previous?.key === key ? { ...previous, retrying: true } : previous);
       pull();
     };
+
+    // Groups you belong to stay current through the app-wide refresh. Only previews need their own.
+    const unsubscribe = store.subscribeToRefresh((error) => {
+      if (stopped || pending) return;
+      if (isMine()) {
+        if (error) failed(error);
+        else loaded();
+      } else if (error) {
+        failed(error);
+      } else {
+        pull();
+      }
+    });
     pull();
-    const timer = setInterval(pull, 4000);
     return () => {
       stopped = true;
       retryAction.current = null;
-      clearInterval(timer);
+      unsubscribe();
     };
   }, [id, key, store, viewerId]));
 

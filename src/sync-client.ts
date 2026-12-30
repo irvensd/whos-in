@@ -78,7 +78,8 @@ export type SyncClient = {
   profilePhotos: boolean;
   playerProfile(id: string | null, token: string): Promise<PlayerProfile>;
   savePlayerProfile(profile: PlayerProfileUpdate, revision: number, token: string): Promise<PlayerProfile>;
-  playerAvatar(id: string, token: string): Promise<string>;
+  /** Links to the photos the viewer may see, by player id. */
+  playerAvatars(ids: string[], token: string): Promise<Record<string, string>>;
   savePlayerAvatar(photo: ArrayBuffer | null, revision: number, token: string): Promise<PlayerProfile>;
   playerDirectory(token: string): Promise<PlayerDirectory>;
   searchPlayer(username: string, token: string): Promise<PlayerIdentity | null>;
@@ -96,22 +97,33 @@ export type SyncClient = {
   cardsConnected(): Promise<boolean>;
 };
 
+const REQUEST_TIMEOUT_MS = 20_000;
+
 export function httpSync(baseUrl: string): SyncClient {
   async function request<T>(path: string, token?: string, init?: RequestInit): Promise<T> {
     let response: Response;
+    let body: { error?: string };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
       response = await fetch(`${baseUrl}${path}`, {
         ...init,
+        signal: controller.signal,
         headers: {
           'x-client-info': locationClientInfo,
           ...(init?.body ? { 'content-type': 'application/json' } : {}),
           ...(token ? { authorization: `Bearer ${token}` } : {}),
         },
       });
+      body = (await response.json().catch((error: unknown) => {
+        if (controller.signal.aborted) throw error;
+        return {};
+      })) as { error?: string };
     } catch {
       throw new SyncError("Can't reach the group server, so other phones can't see this yet.");
+    } finally {
+      clearTimeout(timer);
     }
-    const body = (await response.json().catch(() => ({}))) as { error?: string };
     if (!response.ok) throw new SyncError(body.error || 'The group server rejected that.', response.status);
     return body as T;
   }
@@ -284,7 +296,7 @@ export function httpSync(baseUrl: string): SyncClient {
     savePlayerProfile(profile, revision, token) {
       return request<PlayerProfile>('/player-profile/me', token, { method: 'POST', body: JSON.stringify({ profile, revision }) });
     },
-    async playerAvatar() { throw new SyncError('Photos are unavailable on this server.', 404); },
+    async playerAvatars() { return {}; },
     async savePlayerAvatar() { throw new SyncError('Photos are unavailable on this server.', 404); },
     playerDirectory(token) {
       return request<PlayerDirectory>('/people', token);

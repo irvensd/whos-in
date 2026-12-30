@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index';
 import { createGroup, emptyLocal } from './groups';
-import { directionsUrl, effectiveLocation } from './locations';
+import { anyDirectionsUrl, directionsUrl, effectiveLocation, simpleLocation } from './locations';
 import { playerOweLine } from './logic';
 import { legacyPayments } from './payments';
 import { createStore, LOCAL_KEY, type SessionStorage } from './store';
@@ -45,6 +45,76 @@ async function fixture(run: (sync: SyncClient) => Promise<void>) {
 }
 
 describe('shared groups', () => {
+  it('works without a username and with one-field venues', async () => {
+    await fixture(async (sync) => {
+      const host = createStore(memoryStorage(), sync, memoryCredentials());
+      const player = createStore(memoryStorage(), sync, memoryCredentials());
+      const { username: _username, ...plain } = alex;
+      await expect(host.signUp(plain)).resolves.toMatchObject({ name: 'Alex', username: null });
+      await player.signUp(blair);
+      const address = { name: 'River Park', streetAddress: '1 Main St', city: 'Houston' };
+      const group = await host.createGroup({ ...groupInput, venue: address.name, location: address });
+      await player.join(group.code);
+      await expect(player.saveProfile({ name: 'Blair K', venmo: '', cashapp: '' })).resolves.toMatchObject({ name: 'Blair K' });
+
+      const draft: SessionDraft = { date: '2099-08-22', time: '19:00', venue: address.name, location: address,
+        courts: 1, cap: 4, totalCost: 0, splitMode: 'even', fixedPerPlayer: 0 };
+      const session = await host.createSession(group.id, draft);
+      expect(simpleLocation(' River Park ', address)).toBe(address);
+      expect(simpleLocation('Other', undefined)).toBeUndefined();
+      const edited = await host.updateSession(group.id, session.id, { ...draft, venue: 'Lake Park', location: simpleLocation('Lake Park', address) });
+      expect(effectiveLocation(edited, edited.sessions[0])).toEqual({ name: 'Lake Park' });
+      expect(anyDirectionsUrl({ name: 'Lake Park' }, 'google')).toContain('destination=Lake%20Park');
+
+      await host.setDelegate(group.id, player.getState().profile!.id);
+      await expect(host.updateSettings(group.id, { venmo: 'alex' })).resolves.toMatchObject({ settings: { venmo: 'alex' } });
+    });
+  });
+
+  it('shares overlapping refreshes and stays quiet when nothing changed', async () => {
+    await fixture(async (sync) => {
+      const list = jest.fn(sync.list);
+      const store = createStore(memoryStorage(), { ...sync, list }, memoryCredentials());
+      await store.signUp(alex);
+      const group = await store.createGroup(groupInput);
+      await store.refresh();
+      list.mockClear();
+      const before = store.getState();
+      const published = jest.fn();
+      store.subscribe(published);
+      await Promise.all([store.refresh(), store.refresh()]);
+      await store.openGroup(group.id);
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(published).not.toHaveBeenCalled();
+      expect(store.getState()).toBe(before);
+    });
+  });
+
+  it('keeps a reply saved while an older group read was in flight', async () => {
+    await fixture(async (sync) => {
+      let release = () => {};
+      let captured = () => {};
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const read = new Promise<void>((resolve) => { captured = resolve; });
+      const store = createStore(memoryStorage(), { ...sync, open: async (id, token) => {
+        const snapshot = await sync.open(id, token);
+        captured();
+        await gate;
+        return snapshot;
+      } }, memoryCredentials());
+      const me = await store.signUp(alex);
+      const group = await store.createGroup(groupInput);
+      const session = await store.createSession(group.id, { date: '2099-08-22', time: '19:00', venue: 'Park',
+        courts: 1, cap: 4, totalCost: 0, splitMode: 'even', fixedPerPlayer: 0 });
+      const stale = store.openGroup(group.id);
+      await read;
+      await store.setRsvp(group.id, session.id, me!.id, 'in');
+      release();
+      await stale;
+      expect(store.getState().groups[0].sessions[0].rsvps[me!.id]).toBe('in');
+    });
+  });
+
   it('loads venue capabilities with the signed-in session and shares an edited legacy address only with members', async () => {
     await fixture(async (sync) => {
       const host = createStore(memoryStorage(), sync, memoryCredentials());

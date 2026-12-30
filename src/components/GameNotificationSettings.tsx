@@ -1,9 +1,9 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Linking, Text, View } from 'react-native';
+import { Linking } from 'react-native';
 import { useApp } from '../context';
 import { requestGameAlertToken, supportsGameAlerts } from '../device-notifications';
-import { Button, Card, Hint, textStyles } from './ui';
+import { Flash, List, ListItem, Section, SwitchRow } from './ui';
 
 export function GameNotificationSettings() {
   const { store } = useApp();
@@ -59,24 +59,21 @@ export function GameNotificationSettings() {
     }
   }
 
+
   return (
-    <Card>
-      <Text style={textStyles.cardTitle}>Notifications</Text>
-      <Hint>Get an alert when you move off the waitlist or a game’s time or venue changes.</Hint>
-      <Button
-        label={busy ? 'Please wait…' : enabled === null ? 'Retry' : enabled ? 'Turn off notifications' : 'Turn on notifications'}
-        variant="secondary"
-        disabled={busy}
-        onPress={enabled === null ? refresh : toggle}
-      />
-      {permissionBlocked ? (
-        <Button
-          label="Open phone settings"
-          variant="ghost"
-          onPress={() => { void Linking.openSettings().catch(() => setMessage('Open Notifications in your phone settings.')); }}
-        />
-      ) : null}
-      {message ? <View role="status" accessibilityLiveRegion="polite"><Hint>{message}</Hint></View> : null}
-    </Card>
+    <Section title="Notifications" footer="Get an alert when you move off the waitlist or a game’s time or venue changes.">
+      <List>
+        {enabled === null ? <ListItem title={busy ? 'Loading…' : 'Try again'} tone="action" disabled={busy} onPress={refresh} />
+          : <SwitchRow label="Game alerts" value={enabled} disabled={busy} onChange={() => { void toggle(); }} />}
+        {permissionBlocked ? (
+          <ListItem
+            title="Open phone settings"
+            tone="action"
+            onPress={() => { void Linking.openSettings().catch(() => setMessage('Open Notifications in your phone settings.')); }}
+          />
+        ) : null}
+      </List>
+      {message ? <Flash text={message} tone={permissionBlocked ? 'warning' : 'danger'} /> : null}
+    </Section>
   );
 }

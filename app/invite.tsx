@@ -1,34 +1,27 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Platform, ScrollView } from 'react-native';
+import { GameHeading } from '../src/components/GameSummary';
+import { UnavailableScreen } from '../src/components/GroupLoadNotice';
 import { UsernameSetup } from '../src/components/UsernameSetup';
 import { SignInForm } from '../src/components/SignInForm';
-import { Button, Hint, Lede, Screen, Title } from '../src/components/ui';
+import { Avatar, Button, Loading, MessageScreen, Notice, Page } from '../src/components/ui';
 import { useApp } from '../src/context';
+import { features } from '../src/features';
 import { missingInviteGameMessage, readInvite, type InviteParams, type InvitePreview, type InviteTarget } from '../src/invites';
+import { separateWhen } from '../src/logic';
 import { SyncError } from '../src/sync-client';
-import { colors } from '../src/theme';
 
 export default function InviteScreen() {
   const { code, groupId, sessionId } = useLocalSearchParams<InviteParams>();
   const target = useMemo(() => readInvite({ code, groupId, sessionId }), [code, groupId, sessionId]);
   const { ready, state } = useApp();
 
-  if (!ready) return <InviteLoading label="Restoring your sign-in" />;
-  if (!target) return <InviteProblem message="This link is incomplete. Ask the organizer for a new invite." />;
+  if (!ready) return <Loading full label="Restoring your sign-in" />;
+  if (!target) return <InviteProblem message="This link is incomplete. Ask the host for a new invite." />;
 
   if (!state.profile) return <JoinFromInvite target={target} />;
-  if (!state.profile.username) {
-    return (
-      <Screen>
-        <ScrollView
-          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
-          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-          keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: 24, paddingBottom: 36 }}>
-          <UsernameSetup key={state.profile.id} />
-        </ScrollView>
-      </Screen>
-    );
+  if (features.social && !state.profile.username) {
+    return <UsernameSetup key={state.profile.id} />;
   }
 
   return <OpenInvite key={`${state.profile.id}/${target.code ?? target.groupId}/${target.sessionId ?? ''}`} target={target} />;
@@ -45,41 +38,34 @@ function JoinFromInvite({ target }: { target: InviteTarget }) {
     store.previewInvite(target).then((next) => {
       if (!cancel) setPreview(next);
     }).catch((error: unknown) => {
-      if (!cancel) setProblem(error instanceof Error ? error.message : 'Could not open this invite.');
+      if (!cancel) setProblem(error instanceof Error ? error.message : 'Couldn’t open this invite.');
     });
     return () => { cancel = true; };
   }, [store, target]);
 
   if (problem) return <InviteProblem message={problem} />;
-  if (preview === undefined) return <InviteLoading label="Opening invite" />;
-  if (!preview) return <InviteProblem message="This invite is no longer available. Ask the organizer for a new one." />;
+  if (preview === undefined) return <Loading full label="Opening invite" />;
+  if (!preview) return <InviteProblem message="This invite is no longer available. Ask the host for a new one." />;
 
   return (
-    <Screen>
-      <ScrollView
-          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
-          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-          keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 24, paddingBottom: 36, gap: 16 }}>
-        <ViewDetails preview={preview} />
-        <SignInForm
-          invite={target}
-          title={preview.when ? 'Join this game' : 'Join this group'}
-          description={preview.when ? 'Create an account or sign in. You will land on this game.' : 'Create an account or sign in to join the group.'}
-        />
-        <Button label="Home" variant="ghost" onPress={() => router.replace('/')} />
-      </ScrollView>
-    </Screen>
+    <Page width="narrow">
+      <InviteDetails preview={preview} />
+      <SignInForm
+        invite={target}
+        title={preview.when ? 'Join this game' : 'Join this group'}
+        description={preview.when ? 'Sign in or create an account to open this game.' : 'Sign in or create an account to join the group.'}
+      />
+      <Button label="Back to home" variant="plain" onPress={() => router.dismissTo('/')} />
+    </Page>
   );
 }
 
-function ViewDetails({ preview }: { preview: InvitePreview }) {
+function InviteDetails({ preview }: { preview: InvitePreview }) {
   return (
     <>
-      <Title>{preview.name}</Title>
-      {preview.missingGame ? <Lede>This game is no longer on the schedule.</Lede> : null}
-      {preview.when ? <Lede>{preview.when}</Lede> : null}
-      {preview.venue ? <Hint>{preview.venue}</Hint> : null}
-      {preview.summary ? <Hint>{preview.summary}</Hint> : null}
+      <GameHeading leading={<Avatar name={preview.name} square diameter={64} />} title={preview.name}
+        lines={[separateWhen(preview.when || '') || 'You’re invited to join this group', preview.venue, preview.summary]} />
+      {preview.missingGame ? <Notice tone="warning">This game is no longer on the schedule.</Notice> : null}
     </>
   );
 }
@@ -102,7 +88,7 @@ function OpenInvite({ target }: { target: InviteTarget }) {
         setFlash('');
         router.replace({ pathname: '/group/[id]/session/[sessionId]', params: { id: group.id, sessionId } });
       } else {
-        setFlash(`You're in ${group.name}.`, { nextScreen: true });
+        setFlash(`You’re in ${group.name}.`, { nextScreen: true, tone: 'success' });
         router.replace({ pathname: '/group/[id]', params: { id: group.id } });
       }
     }
@@ -113,7 +99,7 @@ function OpenInvite({ target }: { target: InviteTarget }) {
       }
       setFailure({
         attempt,
-        message: error instanceof Error ? error.message : 'Could not open this invite.',
+        message: error instanceof Error ? error.message : 'Couldn’t open this invite.',
         retryable: !(error instanceof SyncError && error.status && error.status < 500),
       });
     });
@@ -126,27 +112,16 @@ function OpenInvite({ target }: { target: InviteTarget }) {
     );
   }
 
-  return <InviteLoading label={target.sessionId ? 'Opening game' : 'Opening group'} />;
-}
-
-function InviteLoading({ label }: { label: string }) {
-  return (
-    <Screen>
-      <ActivityIndicator accessibilityLabel={label} color={colors.court} style={{ marginTop: 40 }} />
-    </Screen>
-  );
+  return <Loading full label={target.sessionId ? 'Opening game' : 'Opening group'} />;
 }
 
 function InviteProblem({ message, onRetry }: { message: string; onRetry?: () => void }) {
   const router = useRouter();
+  if (!onRetry) return <UnavailableScreen icon="mail-outline" title="Couldn’t open invite" message={message} />;
   return (
-    <Screen>
-      <ScrollView contentContainerStyle={{ paddingTop: 24, gap: 16 }}>
-        <Title>Couldn’t open invite</Title>
-        <Lede>{message}</Lede>
-        {onRetry ? <Button label="Try again" onPress={onRetry} /> : null}
-        <Button label="Home" variant="secondary" onPress={() => router.replace('/')} />
-      </ScrollView>
-    </Screen>
+    <MessageScreen icon="mail-outline" title="Couldn’t open invite" message={message}>
+      <Button label="Try again" icon="refresh" onPress={onRetry} />
+      <Button label="Back to home" variant="plain" onPress={() => router.dismissTo('/')} />
+    </MessageScreen>
   );
 }

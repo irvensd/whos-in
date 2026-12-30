@@ -1,20 +1,21 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { Keyboard, Modal } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useApp } from '../context';
+import { features } from '../features';
 import { directionsUrl, locationLimits, validateLocation, venueAddress, type VenueLocation } from '../locations';
 import { searchVenues, venueProviderKey } from '../venue-provider';
 import { VenueAttribution, VenueMap } from './VenueMap';
-import { colors } from '../theme';
-import { Button, Field, Hint, Row, SectionLabel, textStyles } from './ui';
+import {
+  Button, Cluster, Field, Flash, Form, Hint, List, ListItem, Page, SearchField, Section, SelectField, Stack, Text, TextButton, useInForm,
+} from './ui';
 
 export function useLocationSupport(extended = false) {
   const { store, state } = useApp();
   const accountId = state.profile?.id;
   const [available, setAvailable] = useState(false);
   useEffect(() => {
-    if (!accountId) return;
+    if (!accountId || !features.venuePicker) return;
     let active = true;
     void store.locationsAvailable(extended).then((result) => { if (active) setAvailable(result); }).catch(() => undefined);
     return () => { active = false; };
@@ -32,27 +33,27 @@ export function LocationPicker({ label, value, recent = [], onChange, allowClear
 }) {
   const [open, setOpen] = useState(Boolean(initiallyOpen));
   const address = venueAddress(value);
+  const grouped = useInForm();
+  const field = (
+    <SelectField label={label} value={value?.name} placeholder={grouped ? 'Choose' : 'Choose a location'} icon="location-outline" onPress={() => setOpen(true)}
+      hint={value ? address || 'Add an address so players can get directions.' : undefined} />
+  );
+  const editor = open ? (
+    <LocationEditor initial={value} recent={recent} onClose={() => setOpen(false)} onConfirm={onChange}
+      onRemove={value && allowClear && grouped ? () => { onChange(null); setOpen(false); } : undefined} />
+  ) : null;
+  if (grouped) return <>{field}{editor}</>;
   return (
-    <View style={styles.selection}>
-      <SectionLabel>{label}</SectionLabel>
-      {value ? (
-        <>
-          <Text style={textStyles.strong}>{value.name}</Text>
-          <Hint>{address || 'Address needed for directions.'}</Hint>
-        </>
-      ) : null}
-      <Row>
-        <Button label={value ? (directionsUrl(value, 'google') ? 'Change location' : 'Add address') : 'Select location'} variant="secondary" onPress={() => setOpen(true)} />
-        {value && allowClear ? <Button label="Remove location" variant="ghost" onPress={() => onChange(null)} /> : null}
-      </Row>
-      {open ? (
-        <LocationEditor initial={value} recent={recent} onClose={() => setOpen(false)} onConfirm={onChange} />
-      ) : null}
-    </View>
+    <Stack gap={4}>
+      {field}
+      {value && allowClear ? <TextButton label="Remove location" tone="danger" onPress={() => onChange(null)} /> : null}
+      {editor}
+    </Stack>
   );
 }
 
-function LocationEditor({ initial, recent, onClose, onConfirm }: {
+function LocationEditor({ initial, recent, onClose, onConfirm, onRemove }: {
+  onRemove?: () => void;
   initial?: VenueLocation;
   recent: VenueLocation[];
   onClose: () => void;
@@ -109,7 +110,7 @@ function LocationEditor({ initial, recent, onClose, onConfirm }: {
 
   function field(key: keyof typeof locationLimits, label: string) {
     return (
-      <Field label={label} value={draft[key] ?? ''} maxLength={locationLimits[key]}
+      <Field label={label} placeholder={key === 'name' ? 'Required' : 'Optional'} value={draft[key] ?? ''} maxLength={locationLimits[key]}
         autoCapitalize={key === 'countryCode' ? 'characters' : 'words'}
         onChangeText={(value) => {
           setDraft((current) => {
@@ -123,115 +124,103 @@ function LocationEditor({ initial, recent, onClose, onConfirm }: {
   }
 
   return (
-    <Modal visible animationType="slide" onRequestClose={close}>
+    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
       <SafeAreaProvider>
-        <SafeAreaView style={styles.screen}>
-          <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-            <View style={styles.header}>
-              <Text accessibilityRole="header" style={styles.title}>{initial ? 'Change location' : 'Select location'}</Text>
-              <Pressable accessibilityRole="button" onPress={close} style={styles.cancel}>
-                <Text style={styles.actionLabel}>Cancel</Text>
-              </Pressable>
-            </View>
-            <ScrollView style={styles.scroll} contentContainerStyle={styles.content}
-              keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
-              {canSearch ? (
-                <View style={styles.form}>
-                  <Field label="Search venues or addresses" placeholder="Venue or street address"
-                    value={query} maxLength={160} onChangeText={(value) => {
+        <Page
+          width="narrow"
+          safeTop
+          header={(
+            <Cluster justify="space-between" gap={12}>
+              <Text variant="title3" heading={1}>{initial ? 'Change location' : 'Choose location'}</Text>
+              <TextButton label="Cancel" onPress={close} />
+            </Cluster>
+          )}
+          footer={(
+            <>
+              {error ? <Flash text={error} tone="danger" /> : null}
+              <Button label="Confirm location" onPress={confirm} />
+            </>
+          )}
+        >
+          {canSearch ? (
+            <>
+              <Stack gap={16}>
+                <SearchField
+                    label="Search venues or addresses"
+                    value={query}
+                    maxLength={160}
+                    onChangeText={(value) => {
                       setQuery(value);
                       setSearch({ query: '', results: [] });
-                    }} />
-                  {needle.length >= 3 ? (
-                    search.query !== needle ? <Hint>Searching…</Hint> : search.failed
-                      ? <Hint>Search is unavailable. Enter the address below.</Hint> : search.results.length === 0
-                        ? <Hint>No matching venues. Try adding the city or enter the address below.</Hint>
-                        : search.results.map((item) => (
-                          <Pressable key={item.providerPlaceId} accessibilityRole="button"
-                            accessibilityLabel={`Select ${item.name}, ${venueAddress(item)}`}
-                            onPress={() => select(item)} style={({ pressed }) => [styles.recentItem, pressed && styles.pressed]}>
-                            <Text style={textStyles.strong}>{item.name}</Text>
-                            <Hint>{venueAddress(item)}</Hint>
-                            {item.sourceAttribution ? <Hint>{item.sourceAttribution}</Hint> : null}
-                          </Pressable>
-                        ))
-                  ) : null}
-                  <VenueAttribution />
-                </View>
-              ) : null}
-              {recent.length > 0 ? (
-                <View style={styles.recent}>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Recent locations" aria-expanded={showRecent}
-                    onPress={() => {
-                      Keyboard.dismiss();
-                      setShowRecent((previous) => !previous);
-                    }} style={styles.recentToggle}>
-                    <Text style={textStyles.strong}>Recent locations</Text>
-                    <Ionicons name={showRecent ? 'chevron-up' : 'chevron-down'} size={17} color={colors.muted} accessible={false} />
-                  </Pressable>
-                  {showRecent ? recent.map((item, index) => {
-                    const address = venueAddress(item);
-                    return (
-                      <Pressable key={`${item.name}/${index}`} accessibilityRole="button"
-                        accessibilityLabel={address ? `${item.name}, ${address}` : item.name}
-                        onPress={() => select(item)}
-                        style={({ pressed }) => [styles.recentItem, pressed && styles.pressed]}>
-                        <Text style={textStyles.strong}>{item.name}</Text>
-                        {address ? <Hint>{address}</Hint> : null}
-                      </Pressable>
-                    );
-                  }) : null}
-                </View>
-              ) : null}
-              <VenueMap location={draft} />
-              <View style={styles.form}>
-                {draft.formattedAddress ? <Hint>{draft.formattedAddress}</Hint> : null}
+                    }}
+                  />
+                {needle.length >= 3 ? (
+                  search.query !== needle ? <Hint>Searching…</Hint> : search.failed
+                    ? <Hint>Search is unavailable. Enter the address below.</Hint> : search.results.length === 0
+                      ? <Hint>No matching venues. Try adding the city or enter the address below.</Hint>
+                      : (
+                        <List>
+                          {search.results.map((item) => (
+                            <ListItem
+                              key={item.providerPlaceId}
+                              title={item.name}
+                              subtitle={venueAddress(item) || undefined}
+                              meta={item.sourceAttribution}
+                              chevron={false}
+                              accessibilityLabel={`Select ${item.name}, ${venueAddress(item)}`}
+                              onPress={() => select(item)}
+                            />
+                          ))}
+                        </List>
+                      )
+                ) : null}
+                <VenueAttribution />
+              </Stack>
+            </>
+          ) : null}
+          {recent.length > 0 ? (
+            <List>
+              <ListItem
+                title="Recent locations"
+                expanded={showRecent}
+                accessibilityLabel="Recent locations"
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setShowRecent((previous) => !previous);
+                }}
+              />
+              {showRecent ? recent.map((item, index) => {
+                const address = venueAddress(item);
+                return (
+                  <ListItem
+                    key={`${item.name}/${index}`}
+                    title={item.name}
+                    subtitle={address || undefined}
+                    chevron={false}
+                    accessibilityLabel={address ? `${item.name}, ${address}` : item.name}
+                    onPress={() => select(item)}
+                  />
+                );
+              }) : null}
+            </List>
+          ) : null}
+          <VenueMap location={draft} />
+          <Section footer="Add a city or postal code with the street address so players can get directions.">
+            <Stack gap={12}>
+              {draft.formattedAddress ? <Hint>{draft.formattedAddress}</Hint> : null}
+              <Form>
                 {field('name', 'Venue name')}
                 {field('streetAddress', 'Street address')}
-                <View style={styles.fieldRow}>
-                  <View style={styles.field}>{field('city', 'City')}</View>
-                  <View style={styles.field}>{field('region', 'State or region')}</View>
-                </View>
-                <View style={styles.fieldRow}>
-                  <View style={styles.field}>{field('postalCode', 'Postal code')}</View>
-                  <View style={styles.field}>{field('countryCode', 'Country code')}</View>
-                </View>
-                <Hint>Add a city or postal code with the street address so players can get directions.</Hint>
-              </View>
-            </ScrollView>
-            <View style={styles.footer}>
-              {error ? <Text role="alert" style={styles.error}>{error}</Text> : null}
-              <Button label="Confirm location" onPress={confirm} />
-            </View>
-          </KeyboardAvoidingView>
-        </SafeAreaView>
+                {field('city', 'City')}
+                {field('region', 'State or region')}
+                {field('postalCode', 'Postal code')}
+                {field('countryCode', 'Country code')}
+              </Form>
+            </Stack>
+          </Section>
+          {onRemove ? <List><ListItem tone="danger" title="Remove location" onPress={onRemove} /></List> : null}
+        </Page>
       </SafeAreaProvider>
     </Modal>
   );
 }
-
-const styles = StyleSheet.create({
-  selection: { gap: 8 },
-  screen: { flex: 1, backgroundColor: colors.canvas },
-  header: {
-    width: '100%', maxWidth: 560, alignSelf: 'center', flexDirection: 'row', alignItems: 'center',
-    gap: 12, paddingHorizontal: 16, paddingVertical: 6,
-  },
-  title: { ...textStyles.cardTitle, flex: 1, fontSize: 20 },
-  cancel: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
-  actionLabel: { ...textStyles.strong, color: colors.inInk, fontSize: 14 },
-  scroll: { flex: 1 },
-  content: { width: '100%', maxWidth: 560, alignSelf: 'center', padding: 16, paddingTop: 4, gap: 10 },
-  form: { gap: 10, backgroundColor: colors.card, borderRadius: 18, padding: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
-  fieldRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  field: { flexGrow: 1, flexBasis: 112 },
-  recent: { backgroundColor: colors.card, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
-  recentToggle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 48, paddingHorizontal: 12 },
-  recentItem: { padding: 12, minHeight: 44, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line },
-  pressed: { opacity: 0.68 },
-  footer: {
-    width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 12,
-    gap: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line,
-  },
-  error: { color: colors.danger, fontSize: 14 },
-});

@@ -1,9 +1,11 @@
+import { isRunningInExpoGo } from 'expo';
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import * as Linking from 'expo-linking';
 import * as Sharing from 'expo-sharing';
 import { Platform, Share } from 'react-native';
+import { calendarFile, type CalendarEvent } from './calendar';
 import { publicInviteOrigin, webInviteUrl, type InviteTarget } from './invites';
 
 export function inviteHref(target: InviteTarget): string {
@@ -37,6 +39,40 @@ export async function openLink(url: string): Promise<string> {
     return '';
   } catch {
     return 'Could not open that link.';
+  }
+}
+
+/** Opens the system event editor. Expo Go and the browser don't have one, so they hand over a calendar file. */
+export async function addToCalendar(event: CalendarEvent): Promise<string> {
+  if (Platform.OS !== 'web' && !isRunningInExpoGo()) {
+    try {
+      const { createEventInCalendarAsync } = await import('expo-calendar/legacy');
+      const { action } = await createEventInCalendarAsync({
+        title: event.title, startDate: event.start, endDate: event.end, location: event.location,
+        ...(event.timeZone ? { timeZone: event.timeZone } : {}),
+      });
+      return action === 'saved' ? 'Added to your calendar.' : '';
+    } catch {
+      // Phones without the editor can still open the file.
+    }
+  }
+  try {
+    const contents = calendarFile(event);
+    if (Platform.OS === 'web') {
+      const url = URL.createObjectURL(new Blob([contents], { type: 'text/calendar' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'game.ics';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return 'Calendar file downloaded.';
+    }
+    const file = new File(Paths.cache, 'game.ics');
+    file.write(contents);
+    await Sharing.shareAsync(file.uri, { mimeType: 'text/calendar', dialogTitle: 'Add to calendar', UTI: 'com.apple.ical.ics' });
+    return '';
+  } catch {
+    return 'Couldn’t add this game to your calendar.';
   }
 }
 

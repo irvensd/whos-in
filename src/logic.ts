@@ -321,6 +321,16 @@ export function formatSessionWhen(session: Pick<Session, 'date' | 'time'>, inclu
   return [day, time].filter(Boolean).join(' ');
 }
 
+/** A formatted game time as it reads on screen. */
+export function separateWhen(when: string): string {
+  return when.replace(/ (\d{1,2}(:\d{2})? [AP]M)$/, ' at $1');
+}
+
+/** A calendar date for records such as payments and invitations. */
+export function formatDate(value: number | string | Date): string {
+  return new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
 export function isDayBefore(session: Pick<Session, 'date'>, now = new Date()): boolean {
   const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
   return formatISODate(tomorrow) === session.date;

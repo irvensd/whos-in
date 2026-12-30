@@ -1,8 +1,6 @@
 import { useRouter } from 'expo-router';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { colors } from '../theme';
 import type { GroupLoadIssue } from '../use-group-view';
-import { Button, Hint, Lede, Screen, textStyles, Title } from './ui';
+import { Button, Loading, MessageScreen, Notice, type IconName } from './ui';
 
 type GroupStatusProps = {
   issue?: GroupLoadIssue;
@@ -14,60 +12,58 @@ export function GroupLoadNotice({ issue, retrying, retry, cached }: GroupStatusP
   if (issue !== 'offline' && issue !== 'failed') return null;
 
   return (
-    <View style={styles.notice}>
-      <View role="status" accessibilityLiveRegion="polite" style={styles.message}>
-        <Text style={textStyles.strong}>{issue === 'offline' ? 'Offline' : 'Couldn’t load group'}</Text>
-        {cached ? <Hint>Showing the last synced details.</Hint> : issue === 'offline' ? <Hint>Can’t reach the group server.</Hint> : null}
-      </View>
-      <Button label={retrying ? 'Retrying…' : 'Retry'} variant="secondary" style={styles.retry} onPress={retry} disabled={retrying} />
-    </View>
+    <Notice tone="warning" title={issue === 'offline' ? 'You’re offline' : 'Couldn’t load this group'}
+      action={<Button label={retrying ? 'Trying again…' : 'Try again'} variant="secondary" icon="refresh" compact inline onPress={retry} disabled={retrying} />}>
+      {cached ? 'Showing the last synced details.' : issue === 'offline' ? 'Check your connection and try again.' : undefined}
+    </Notice>
   );
+}
+
+/** A full-screen message with a way back home. */
+export function UnavailableScreen({ icon = 'alert-circle-outline', title, message, safeTop }: {
+  icon?: IconName; title: string; message?: string; safeTop?: boolean;
+}) {
+  const router = useRouter();
+  return (
+    <MessageScreen icon={icon} title={title} message={message} safeTop={safeTop}>
+      <Button label="Back to home" onPress={() => router.dismissTo('/')} />
+    </MessageScreen>
+  );
+}
+
+export function SignInRequiredScreen({ message, safeTop }: { message: string; safeTop?: boolean }) {
+  return <UnavailableScreen safeTop={safeTop} icon="person-circle-outline" title="Sign in required" message={message} />;
+}
+
+export function RestrictedScreen({ message }: { message: string }) {
+  const router = useRouter();
+  const back = router.canGoBack();
+  return (
+    <MessageScreen icon="lock-closed-outline" title="Hosts only" message={message}>
+      <Button label={back ? 'Go back' : 'Back to home'} onPress={() => (back ? router.back() : router.replace('/'))} />
+    </MessageScreen>
+  );
+}
+
+export function GameUnavailableScreen() {
+  return <UnavailableScreen icon="calendar-outline" title="Game unavailable" message="This game may have been removed." />;
 }
 
 export function GroupLoadScreen({ issue, retrying, retry }: GroupStatusProps) {
   const router = useRouter();
-  if (!issue) {
-    return (
-      <Screen>
-        <ActivityIndicator accessibilityLabel="Loading group" color={colors.court} style={{ marginTop: 40 }} />
-      </Screen>
-    );
-  }
+  if (!issue) return <Loading label="Loading group" full />;
+  if (issue === 'missing') return <UnavailableScreen icon="people-outline" title="Group unavailable" message="This group couldn’t be found." />;
 
-  return (
-    <Screen>
-      <ScrollView contentContainerStyle={styles.screenBody}>
-        {issue === 'private' ? (
-          <>
-            <Title>Private group</Title>
-            <Lede>Ask the organizer for an invite code to open this group.</Lede>
-            <Button label="Enter a code" onPress={() => router.push('/join')} />
-          </>
-        ) : issue === 'missing' ? (
-          <>
-            <Title>Group unavailable</Title>
-            <Lede>This group could not be found.</Lede>
-          </>
-        ) : (
-          <GroupLoadNotice issue={issue} retrying={retrying} retry={retry} />
-        )}
-        <Button label="Home" variant="ghost" onPress={() => router.replace('/')} />
-      </ScrollView>
-    </Screen>
+  return issue === 'private' ? (
+    <MessageScreen icon="lock-closed-outline" title="Private group" message="Ask the host for an invite code to open this group.">
+      <Button label="Enter a code" onPress={() => router.push('/join')} />
+      <Button label="Back to home" variant="plain" onPress={() => router.dismissTo('/')} />
+    </MessageScreen>
+  ) : (
+    <MessageScreen icon="cloud-offline-outline" title={issue === 'offline' ? 'You’re offline' : 'Couldn’t load this group'}
+      message="Check your connection and try again.">
+      <Button label={retrying ? 'Trying again…' : 'Try again'} icon="refresh" onPress={retry} disabled={retrying} />
+      <Button label="Back to home" variant="plain" onPress={() => router.dismissTo('/')} />
+    </MessageScreen>
   );
 }
-
-const styles = StyleSheet.create({
-  notice: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginTop: 8,
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: colors.maybeSoft,
-  },
-  message: { flex: 1, gap: 2 },
-  retry: { flex: 0 },
-  screenBody: { paddingTop: 16, gap: 14 },
-});

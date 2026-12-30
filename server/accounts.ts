@@ -70,22 +70,22 @@ export function ensureDemoAccounts(accounts: Account[]): Account[] {
   ];
 }
 
-export function registerAccount(accounts: Account[], input: { name: string; email: string; password: string; username: string }): { accounts: Account[]; profile: Profile } {
+export function registerAccount(accounts: Account[], input: { name: string; email: string; password: string; username?: string }): { accounts: Account[]; profile: Profile } {
   const name = normalizeDisplayName(input.name);
   const email = normalizeEmail(input.email);
   if (!name) throw new GroupError(displayNameHelp);
   if (!email.includes('@') || !email.split('@')[1]?.includes('.')) throw new GroupError('Use an email like you@example.com.');
   if (input.password.trim().length < 6) throw new GroupError('Use at least 6 characters.');
   if (accounts.some((account) => account.email === email)) throw new GroupError('An account already uses that email.');
-  const username = claimableUsername(input.username);
-  if (!username) throw new GroupError(usernameClaimHelp);
+  const username = input.username === undefined ? undefined : claimableUsername(input.username);
+  if (username === null) throw new GroupError(usernameClaimHelp);
   const account: Account = {
     id: `u_${randomBytes(8).toString('hex')}`,
     email,
     name,
     passwordHash: hashPassword(input.password),
     createdAt: new Date().toISOString(),
-    username,
+    ...(username ? { username } : {}),
     venmo: '',
     cashapp: '',
   };

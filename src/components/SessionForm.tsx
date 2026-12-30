@@ -1,10 +1,10 @@
-import { useState } from 'react';
-import { View } from 'react-native';
-import { locationInstructionsLimit, type VenueLocation } from '../locations';
+import { useState, type ReactNode } from 'react';
+import { features } from '../features';
+import { locationInstructionsLimit, locationLimits, simpleLocation, venueAddress, type VenueLocation } from '../locations';
 import { LocationPicker, useLocationSupport } from './LocationPicker';
 import type { SessionDraft } from '../types';
 import { defaultCap, formatISODate, formatTimeValue, isPositiveInteger, validateSessionDraft } from '../logic';
-import { Button, DateTimeField, Field, Hint } from './ui';
+import { Button, DateTimeField, Field, FieldError, Form, List, ListBlock, ListItem, Notice, Section, SegmentedControl, Stack, Stepper, SwitchRow } from './ui';
 
 export function SessionForm({
   initial,
@@ -14,6 +14,7 @@ export function SessionForm({
   canSaveHomeCourt,
   submitLabel,
   onSubmit,
+  feedback,
 }: {
   initial: SessionDraft;
   recents?: VenueLocation[];
@@ -22,13 +23,16 @@ export function SessionForm({
   canSaveHomeCourt?: boolean;
   submitLabel: string;
   onSubmit: (draft: SessionDraft) => Promise<void>;
+  feedback?: ReactNode;
 }) {
   const locations = useLocationSupport();
   const [draft, setDraft] = useState(initial);
   const [courtsAtCapLink, setCourtsAtCapLink] = useState(Number(initial.cap) === defaultCap(Number(initial.courts)));
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
-  const validation = validateSessionDraft(draft);
+  const location = features.venuePicker ? draft.location : simpleLocation(String(draft.venue ?? ''), initial.location);
+  const validation = validateSessionDraft({ ...draft, location });
+  const savedAddress = features.venuePicker ? '' : venueAddress(location);
   const errors = attempted ? validation.errors : {};
   const now = new Date();
   const inThePast = Boolean(
@@ -50,88 +54,82 @@ export function SessionForm({
     if (key === 'cap') setCourtsAtCapLink(Number(value) === defaultCap(Number(draft.courts)));
   }
 
+  const invalid = attempted && !validation.fields;
+
   return (
-    <View style={{ gap: 12 }}>
-      <DateTimeField label="Date" mode="date" value={draft.date} error={errors.date} onChange={(value) => set('date', value)} />
-      <DateTimeField label="Time" mode="time" value={draft.time} error={errors.time} onChange={(value) => set('time', value)} />
-      {inThePast ? <Hint>That time has already passed, so this game will show up under History.</Hint> : null}
-      {lockLocation ? <Hint>{draft.venue || 'Venue TBD'}</Hint> : locations ? (
-        <>
-          <LocationPicker label="Venue" value={draft.location ?? (draft.venue ? { name: draft.venue } : undefined)}
-            recent={recents} initiallyOpen={openLocation} allowClear onChange={(location) => setDraft((current) => ({ ...current, location, venue: location?.name ?? '' }))} />
-          <Field label="Location instructions" value={draft.locationInstructions ?? ''} multiline maxLength={locationInstructionsLimit}
-            onChangeText={(value) => set('locationInstructions', value)} placeholder="Court numbers, parking, or entrance" />
-          {canSaveHomeCourt && draft.location ? (
-            <Button label={draft.useAsHomeCourt ? '✓ Use as group home court' : 'Use as group home court'}
-              accessibilityState={{ selected: Boolean(draft.useAsHomeCourt) }} variant="secondary"
-              onPress={() => set('useAsHomeCourt', !draft.useAsHomeCourt)} />
+    <Stack gap={24}>
+      <Section title="When">
+        <Form>
+          <DateTimeField label="Date" mode="date" value={draft.date} error={errors.date} onChange={(value) => set('date', value)} />
+          <DateTimeField label="Time" mode="time" value={draft.time} error={errors.time} onChange={(value) => set('time', value)} />
+        </Form>
+        {inThePast ? <Notice tone="warning">This time has passed, so the game will appear in History.</Notice> : null}
+      </Section>
+
+      <Section title="Where">
+        {lockLocation ? (
+          <List><ListItem icon="location-outline" title={String(draft.venue || 'Venue TBD')} subtitle="The venue can’t change after the game starts." /></List>
+        ) : (
+          <Form>
+            {locations ? (
+              <>
+                <LocationPicker label="Venue" value={draft.location ?? (draft.venue ? { name: draft.venue } : undefined)}
+                  recent={recents} initiallyOpen={openLocation} allowClear onChange={(location) => setDraft((current) => ({ ...current, location, venue: location?.name ?? '' }))} />
+                {errors.location ? <ListBlock><FieldError>{errors.location}</FieldError></ListBlock> : null}
+                <Field label="Host instructions" value={draft.locationInstructions ?? ''} multiline maxLength={locationInstructionsLimit}
+                  onChangeText={(value) => set('locationInstructions', value)} placeholder="Court numbers, parking, or entrance" />
+                {canSaveHomeCourt && draft.location ? (
+                    <SwitchRow label="Use as home court" description="New games in this group will start here."
+                      value={Boolean(draft.useAsHomeCourt)} onChange={(value) => set('useAsHomeCourt', value)} />
+                ) : null}
+              </>
+            ) : (
+              <Field label="Venue" value={String(draft.venue ?? '')} onChangeText={(value) => set('venue', value)}
+                placeholder="Park or address" maxLength={locationLimits.name} error={errors.location} hint={savedAddress || undefined} />
+            )}
+          </Form>
+        )}
+      </Section>
+
+      <Section title="Capacity" footer="The limit starts at four players per court. Extra players join the waitlist.">
+        <Form>
+          <Stepper label="Courts" error={errors.courts} value={String(draft.courts)} onChange={(value) => set('courts', value)} />
+          <Stepper label="Player limit" error={errors.cap} value={String(draft.cap)} onChange={(value) => set('cap', value)} />
+        </Form>
+      </Section>
+
+      <Section title="Cost">
+        <Form>
+          <Field label="Court cost" prefix="$" error={errors.totalCost} value={String(draft.totalCost)}
+            onChangeText={(value) => set('totalCost', value)} placeholder="0" keyboardType="decimal-pad" />
+          <SegmentedControl label="Split" showLabel value={draft.splitMode === 'fixed' ? 'fixed' : 'even'} onChange={(value) => set('splitMode', value)}
+            options={[{ value: 'even', label: 'Split evenly' }, { value: 'fixed', label: 'Fixed amount' }]}
+            hint={draft.splitMode === 'fixed' ? 'Each player pays the amount you set.' : 'The total is divided among the players who are in.'} />
+          {draft.splitMode === 'fixed' ? (
+            <Field label="Amount per player" prefix="$" error={errors.fixedPerPlayer} value={String(draft.fixedPerPlayer)}
+              onChangeText={(value) => set('fixedPerPlayer', value)} placeholder="0" keyboardType="decimal-pad" />
           ) : null}
-          {errors.location ? <Hint>{errors.location}</Hint> : null}
-        </>
-      ) : <Field label="Venue" value={String(draft.venue)} onChangeText={(value) => set('venue', value)} placeholder="Memorial Park" />}
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        <View style={{ flex: 1 }}>
-          <Field
-            label="Courts"
-            error={errors.courts}
-            value={String(draft.courts)}
-            onChangeText={(value) => set('courts', value)}
-            keyboardType="numeric"
-          />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Field
-            label="Cap"
-            error={errors.cap}
-            value={String(draft.cap)}
-            onChangeText={(value) => set('cap', value)}
-            keyboardType="numeric"
-          />
-        </View>
-      </View>
-      <Hint>Cap starts at four spots per court.</Hint>
-      <Field
-        label="Total court cost"
-        error={errors.totalCost}
-        value={String(draft.totalCost)}
-        onChangeText={(value) => set('totalCost', value)}
-        keyboardType="decimal-pad"
-      />
-      <View style={{ flexDirection: 'row', gap: 8 }}>
+        </Form>
+      </Section>
+
+      <Stack gap={12}>
+        {invalid ? <Notice tone="danger">Check the highlighted fields and try again.</Notice> : null}
+        {feedback}
         <Button
-          label="Even split"
-          variant={draft.splitMode === 'even' ? 'primary' : 'ghost'}
-          onPress={() => set('splitMode', 'even')}
+          label={saving ? 'Saving…' : submitLabel}
+          disabled={saving}
+          onPress={async () => {
+            setAttempted(true);
+            if (!validation.fields || saving) return;
+            setSaving(true);
+            try {
+              await onSubmit({ ...validation.fields, ...(draft.useAsHomeCourt && validation.fields.location ? { useAsHomeCourt: true } : {}) });
+            } finally {
+              setSaving(false);
+            }
+          }}
         />
-        <Button
-          label="Fixed each"
-          variant={draft.splitMode === 'fixed' ? 'primary' : 'ghost'}
-          onPress={() => set('splitMode', 'fixed')}
-        />
-      </View>
-      {draft.splitMode === 'fixed' ? (
-        <Field
-          label="Fixed amount each"
-          error={errors.fixedPerPlayer}
-          value={String(draft.fixedPerPlayer)}
-          onChangeText={(value) => set('fixedPerPlayer', value)}
-          keyboardType="decimal-pad"
-        />
-      ) : null}
-      <Button
-        label={saving ? 'Saving…' : submitLabel}
-        disabled={saving}
-        onPress={async () => {
-          setAttempted(true);
-          if (!validation.fields || saving) return;
-          setSaving(true);
-          try {
-            await onSubmit({ ...validation.fields, ...(draft.useAsHomeCourt && validation.fields.location ? { useAsHomeCourt: true } : {}) });
-          } finally {
-            setSaving(false);
-          }
-        }}
-      />
-    </View>
+      </Stack>
+    </Stack>
   );
 }

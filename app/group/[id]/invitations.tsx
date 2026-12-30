@@ -1,21 +1,26 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
 import { GroupInvitationComposer, InvitationOutcome, useGroupInvitationSender } from '../../../src/components/GroupInvitationControls';
+import { UnavailableScreen } from '../../../src/components/GroupLoadNotice';
 import { NetworkPlayerRow } from '../../../src/components/NetworkPlayerRow';
-import { SafetyLoading, safetyError, useSafetyData } from '../../../src/components/SafetyControls';
-import { Button, Card, Confirm, Flash, Hint, Screen, SectionLabel, textStyles } from '../../../src/components/ui';
+import { safetyError, useSafetyData } from '../../../src/components/SafetyControls';
+import { Badge, Button, Confirm, EmptyState, ErrorState, Flash, List, ListItem, Loading, Page, Section, SectionHeader, Stack, TextButton } from '../../../src/components/ui';
 import { useApp } from '../../../src/context';
-import { groupInviteStatus } from '../../../src/group-invitations';
+import { groupInviteStatus, type GroupInviteStatus } from '../../../src/group-invitations';
 import { isCreator } from '../../../src/groups';
+import { formatDate } from '../../../src/logic';
+
+const statusTone: Record<GroupInviteStatus, 'success' | 'warning' | 'danger' | 'neutral'> = {
+  pending: 'warning', accepted: 'success', declined: 'neutral', canceled: 'neutral', expired: 'neutral',
+};
 
 export default function ManageGroupInvitationsRoute() {
   const { id, compose } = useLocalSearchParams<{ id: string; compose?: string }>();
   const { ready, state, store } = useApp();
-  if (!ready) return <Screen><Hint>Loading the group…</Hint></Screen>;
+  if (!ready) return <Loading label="Loading the group" full />;
   const group = state.groups.find((item) => item.id === id);
   if (!state.profile || !store.groupInvitations || !group || !isCreator(group, state.profile.id)) {
-    return <Screen><Hint>Open a group you created to manage its invitations.</Hint></Screen>;
+    return <UnavailableScreen icon="mail-outline" title="Invitations unavailable" message="Open a group you created to manage its invitations." />;
   }
   return <GroupInvitations key={state.profile.id + '/' + id} groupId={id} name={group.name} initialCompose={compose === '1'} />;
 }
@@ -46,53 +51,102 @@ function GroupInvitations({ groupId, name, initialCompose }: { groupId: string; 
     }
   }
 
+  const composing = compose && !sender.result;
+  const invitePrimary = !composing && !sender.result;
+
   return (
-    <Screen>
-      <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingTop: 8, paddingBottom: 40, gap: 14 }}>
-        <Card>
-          <Text style={textStyles.cardTitle}>{name}</Text>
-          <Button label={compose ? 'Close player selection' : 'Invite players'} disabled={sender.busy}
-            onPress={() => { sender.reset(); setCompose(!compose); }} />
-          <Button label="View group" variant="secondary" onPress={() => router.replace({ pathname: '/group/[id]', params: { id: groupId } })} />
-        </Card>
-        <Flash text={notice || sender.error} />
-        {compose && !sender.result ? (
-          <GroupInvitationComposer groupId={groupId} busy={sender.busy} onSend={async (players) => {
-            if (await sender.send(() => Promise.resolve(groupId), players)) retry();
-          }} />
-        ) : null}
-        {sender.result ? (
+    <Page>
+      <SectionHeader title={name} />
+      <Stack gap={12}>
+        <Button
+          label={compose ? 'Close player selection' : 'Invite players'}
+          icon={compose ? 'close' : 'person-add-outline'}
+          variant={invitePrimary ? 'primary' : 'secondary'}
+          disabled={sender.busy}
+          onPress={() => { sender.reset(); setCompose(!compose); }}
+        />
+        <List>
+          <ListItem
+            title="View group"
+            icon="people-outline"
+            role="link"
+            onPress={() => router.replace({ pathname: '/group/[id]', params: { id: groupId } })}
+          />
+        </List>
+      </Stack>
+      <Flash text={notice} tone={notice === 'Invitation canceled.' ? 'success' : notice ? 'danger' : 'neutral'} />
+      <Flash text={sender.error} tone="danger" />
+      {composing ? (
+        <GroupInvitationComposer groupId={groupId} busy={sender.busy} onSend={async (players) => {
+          if (await sender.send(() => Promise.resolve(groupId), players)) retry();
+        }} />
+      ) : null}
+      {sender.result ? (
+        <>
+          <InvitationOutcome result={sender.result} />
+          {sender.result.failed.length ? (
+            <Button
+              label="Try again"
+              icon="refresh"
+              disabled={sender.busy}
+              onPress={async () => {
+                const result = sender.result;
+                if (result && await sender.send(() => Promise.resolve(groupId), result.failed.map(({ player }) => player), result)) retry();
+              }}
+            />
+          ) : null}
+          <Button
+            label="Invite more players"
+            variant={sender.result.failed.length ? 'secondary' : 'primary'}
+            disabled={sender.busy}
+            onPress={sender.reset}
+          />
+        </>
+      ) : null}
+      <Section title="Invitation history" actions={<TextButton label="Refresh" icon="refresh" accessibilityLabel="Refresh history" onPress={retry} />}>
+        {!data && error ? <ErrorState message={error} onRetry={retry} /> : null}
+        {!data && !error ? <Loading label="Loading invitations" /> : null}
+        {data ? (
           <>
-            <InvitationOutcome result={sender.result} />
-            {sender.result.failed.length ? <Button label="Retry failed invitations" disabled={sender.busy} onPress={async () => {
-              const result = sender.result;
-              if (result && await sender.send(() => Promise.resolve(groupId), result.failed.map(({ player }) => player), result)) retry();
-            }} /> : null}
-            <Button label="Invite more players" variant="secondary" disabled={sender.busy} onPress={sender.reset} />
+            {data.invitations.length ? (
+              <List>
+                {data.invitations.map((invite) => {
+                  const player = invite.player ?? { id: invite.id, name: 'Unavailable player', username: null };
+                  const status = groupInviteStatus[invite.status];
+                  const date = formatDate(invite.createdAt);
+                  return (
+                    <NetworkPlayerRow
+                      key={invite.id}
+                      player={player}
+                      link={Boolean(invite.player)}
+                      meta={date}
+                      trailing={<Badge label={status} tone={statusTone[invite.status]} />}
+                      accessibilityLabel={[player.name, player.username && '@' + player.username, status, date].filter(Boolean).join(', ')}
+                    >
+                      {invite.status === 'pending' ? (
+                        <Confirm
+                          label="Withdraw invitation"
+                          prompt="Withdraw this pending invitation?"
+                          confirmLabel="Withdraw"
+                          cancelLabel="Keep"
+                          onConfirm={() => { void cancel(invite.id); }}
+                          subtle
+                        />
+                      ) : null}
+                    </NetworkPlayerRow>
+                  );
+                })}
+              </List>
+            ) : <EmptyState icon="mail-outline" title="No invitations yet" message="Invitations you send will appear here." />}
+            {page > 0 || data.nextPage != null ? (
+              <Stack gap={12}>
+                {page > 0 ? <Button label="Previous page" variant="secondary" onPress={() => setPage(page - 1)} /> : null}
+                {data.nextPage != null ? <Button label="Next page" variant="secondary" onPress={() => setPage(page + 1)} /> : null}
+              </Stack>
+            ) : null}
           </>
         ) : null}
-        <Card>
-          <SectionLabel>Invitation history</SectionLabel>
-          {!data ? <SafetyLoading error={error} retry={retry} /> : (
-            <>
-              {data.invitations.length ? data.invitations.map((invite) => (
-                <NetworkPlayerRow key={invite.id} player={invite.player ?? { id: invite.id, name: 'Unavailable player', username: null }}
-                  link={Boolean(invite.player)} action={<Hint>{groupInviteStatus[invite.status]}</Hint>}>
-                  <View style={{ gap: 6 }}>
-                    <Hint>{new Date(invite.createdAt).toLocaleDateString()}</Hint>
-                    {invite.status === 'pending' ? <Confirm label="Cancel invitation" prompt="Withdraw this pending invitation?"
-                      confirmLabel="Withdraw invitation" cancelLabel="Keep invitation" onConfirm={() => { void cancel(invite.id); }} subtle /> : null}
-                  </View>
-                </NetworkPlayerRow>
-              )) : <Hint>No invitations yet.</Hint>}
-              {page > 0 ? <Button label="Previous page" variant="secondary" onPress={() => setPage(page - 1)} /> : null}
-              {data.nextPage != null ? <Button label="More invitations" variant="secondary" onPress={() => setPage(page + 1)} /> : null}
-              <Button label="Refresh history" variant="secondary" onPress={retry} />
-            </>
-          )}
-        </Card>
-      </ScrollView>
-    </Screen>
+      </Section>
+    </Page>
   );
 }

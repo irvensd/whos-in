@@ -1,13 +1,8 @@
 import * as WebBrowser from 'expo-web-browser';
-import { Lede, Screen, Title } from '../src/components/ui';
+import { MessageScreen } from '../src/components/ui';
 
 WebBrowser.maybeCompleteAuthSession();
 
 export default function PayReturnScreen() {
-  return (
-    <Screen>
-      <Title>Card</Title>
-      <Lede>You can close this and go back to Who's In.</Lede>
-    </Screen>
-  );
+  return <MessageScreen safeTop icon="card-outline" title="Return to Who’s In" message="You can close this page and go back to the app." />;
 }

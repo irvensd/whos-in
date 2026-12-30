@@ -1,6 +1,6 @@
 import { createGroup } from './groups';
 import { replyForTap } from './logic';
-import { gameSchedule, gamesForPlayer, playerRsvpLabel } from './schedule';
+import { gameSchedule, gamesForPlayer, homeGames, playerRsvpLabel, quickReplies } from './schedule';
 import type { Session } from './types';
 
 const owner = { id: 'alex', name: 'Alex', venmo: '', cashapp: '' };
@@ -51,6 +51,12 @@ it('features the game a player is playing, waiting on, or still answering, and k
   expect(upcoming.map(({ session }) => session.id)).toEqual(['declined', 'open', 'waiting', 'playing', 'also_playing', 'soft', 'declined_later']);
   expect(gamesForPlayer(upcoming, owner.id).map(({ session }) => session.id)).toEqual(['playing', 'also_playing', 'waiting', 'open', 'soft']);
   expect(gamesForPlayer(upcoming.filter(({ session }) => session.rsvps.alex === 'out'), owner.id).map(({ session }) => session.id)).toEqual(['declined']);
+
+  const home = homeGames(upcoming, owner.id);
+  expect(home.featured.session.id).toBe('playing');
+  expect(home.label).toBe('Your next game');
+  expect(home.rest.map(({ session }) => session.id)).toEqual(['open', 'waiting', 'also_playing', 'soft']);
+  expect(homeGames(upcoming.slice(3), owner.id).label).toBe('Next game');
 });
 
 it('shows the waitlist position or confirmation for the signed-in player', () => {
@@ -58,7 +64,17 @@ it('shows the waitlist position or confirmation for the signed-in player', () =>
   queued.waitlistOrder = ['blair', 'alex'];
   expect(playerRsvpLabel(queued, 'alex')).toBe('Waitlist #2');
   const promoted = { ...queued, rsvps: { alex: 'in', blair: 'waitlist' } as const, waitlistPromotions: { alex: true } as const };
-  expect(playerRsvpLabel(promoted, 'alex')).toBe('In · Spot confirmed');
+  expect(playerRsvpLabel(promoted, 'alex')).toBe('Spot confirmed');
   expect(replyForTap('waitlist', 'in')).toBe('');
   expect(replyForTap('out', 'in')).toBe('in');
+});
+
+it('offers only the replies that would change something', () => {
+  const labels = (session: Session) => quickReplies(session, owner.id).map(({ label }) => label);
+  const full = { ana: 'in', ben: 'in', cam: 'in', dee: 'in' } as const;
+  expect(labels(game('open', '2026-12-04', '18:00'))).toEqual(['In', 'Out', 'Maybe']);
+  expect(labels(game('playing', '2026-12-04', '18:00', { alex: 'in' }))).toEqual(['Out', 'Maybe']);
+  expect(labels(game('full', '2026-12-04', '18:00', full))).toEqual(['Join waitlist', 'Out', 'Maybe']);
+  const waiting = game('waiting', '2026-12-04', '18:00', { ...full, alex: 'waitlist' });
+  expect(quickReplies(waiting, owner.id)[0]).toEqual({ reply: '', label: 'Leave waitlist' });
 });

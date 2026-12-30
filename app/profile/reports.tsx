@@ -1,8 +1,8 @@
 import { useCallback } from 'react';
-import { Text } from 'react-native';
 import { SafetyGate, SafetyLoading, useSafetyData } from '../../src/components/SafetyControls';
-import { Card, Hint, textStyles } from '../../src/components/ui';
+import { EmptyState, List, ListItem } from '../../src/components/ui';
 import { useApp } from '../../src/context';
+import { formatDate } from '../../src/logic';
 import { reportReasons, reportStatuses } from '../../src/people';
 
 export default function ReportsRoute() {
@@ -14,13 +14,14 @@ function Reports() {
   const load = useCallback(() => store.playerReports(), [store]);
   const { data, error, retry } = useSafetyData(load);
   if (!data) return <SafetyLoading retry={retry} error={error} />;
-  if (!data.length) return <Card><Hint>You haven’t submitted any reports.</Hint></Card>;
+  if (!data.length) return <EmptyState icon="flag-outline" title="No reports yet" message="Reports you submit will appear here with their status." />;
 
-  return data.map((report) => (
-    <Card key={report.id}>
-      <Text style={textStyles.cardTitle}>{reportReasons[report.reason]}</Text>
-      {report.playerName ? <Hint>{report.playerName}</Hint> : null}
-      <Hint>{reportStatuses[report.status] + ' · ' + new Date(report.createdAt).toLocaleDateString()}</Hint>
-    </Card>
-  ));
+  return (
+    <List>
+      {data.map((report) => (
+        <ListItem key={report.id} title={reportReasons[report.reason]} subtitle={report.playerName ?? undefined}
+          meta={`${reportStatuses[report.status]}, ${formatDate(report.createdAt)}`} />
+      ))}
+    </List>
+  );
 }

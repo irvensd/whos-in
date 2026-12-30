@@ -3,15 +3,18 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Privacy · Who's In</title>
+    <title>Privacy · Who’s In</title>
     <style>
-      body { margin: 0; background: #F4F5F2; color: #121614; font: 17px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-      main { max-width: 640px; margin: 0 auto; padding: 32px 20px 64px; }
-      h1 { font-size: 34px; letter-spacing: -0.8px; margin: 0 0 4px; }
-      p.date, p { color: #505A54; margin: 0; }
-      section { margin-top: 22px; }
-      h2 { font-size: 16px; color: #121614; margin: 0 0 8px; }
-      section p + p { margin-top: 8px; }
+      :root { --s4: 4px; --s8: 8px; --s16: 16px; --s24: 24px; --s32: 32px; }
+      body { margin: 0; background: #F2F3F1; color: #111513; font: 400 1rem/1.3125rem -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+      main { max-width: 640px; margin: 0 auto; padding: var(--s32) var(--s16); }
+      @media (min-width: 600px) { main { padding-left: var(--s24); padding-right: var(--s24); } }
+      h1 { font-size: 2.125rem; line-height: 2.5625rem; font-weight: 700; letter-spacing: -0.6px; margin: 0 0 var(--s4); }
+      p { margin: 0; overflow-wrap: anywhere; }
+      p.date { color: #5C625E; font-size: 0.9375rem; line-height: 1.25rem; }
+      section { margin-top: var(--s24); }
+      h2 { font-size: 1.25rem; line-height: 1.5625rem; font-weight: 600; letter-spacing: -0.2px; margin: 0 0 var(--s8); }
+      section p + p { margin-top: var(--s8); }
     </style>
   </head>
   <body>

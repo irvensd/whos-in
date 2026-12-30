@@ -1,9 +1,10 @@
-import { displayNameHelp, normalizeDisplayName, type PlayerProfileUpdate } from './player-profile';
+import { displayNameHelp, normalizeDisplayName, type PlayerProfile, type PlayerProfileUpdate } from './player-profile';
+import { createPlayerCache, type PhotoLoader } from './player-cache';
 import { isDemoProfile } from './demo';
 import { applyGroupAction, emptyLocal, isMember, type GroupCommand, type GroupDefaults, type GroupModerationAction } from './groups';
 import { STORAGE_KEY, emptyState } from './logic';
 import { cacheOwnPaymentStatus } from './payments';
-import { claimableUsername, normalizeUsername, usernameClaimHelp, usernameHelp, type PlayerAction, type PlayerIdentity, type ReportReason, type SafetyPreferences } from './people';
+import { claimableUsername, normalizeUsername, usernameClaimHelp, usernameHelp, type PlayerAction, type PlayerDirectory, type PlayerIdentity, type ReportReason, type SafetyPreferences } from './people';
 import type { DiscoveryQuery } from './player-discovery';
 import { sendInvitations, type GroupInviteDecision } from './group-invitations';
 import { isSyncUnavailable, SyncError, type GroupCreationInput, type SyncClient } from './sync-client';
@@ -60,7 +61,14 @@ function sortGroups(groups: Group[]): Group[] {
   return [...groups].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function createStore(storage: KeyValueStorage, client: SyncClient, sessionStorage: SessionStorage, key = LOCAL_KEY) {
+function sameGroup(a: Group | undefined, b: Group): boolean {
+  return a !== undefined && (a === b || JSON.stringify(a) === JSON.stringify(b));
+}
+
+const noPhotos: PhotoLoader<never> = { saved: async () => null, load: () => Promise.reject(new Error('No photos.')), clear: () => undefined };
+
+export function createStore<Photo = never>(storage: KeyValueStorage, client: SyncClient, sessionStorage: SessionStorage, key = LOCAL_KEY,
+  photos: PhotoLoader<Photo> = noPhotos) {
   let state = emptyLocal();
   let session: SavedSession | null = null;
   let epoch = 0;
@@ -70,8 +78,29 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
   const listeners = new Set<(next: LocalState) => void>();
   const safetyListeners = new Set<() => void>();
   let safetyVersion = 0;
+  let pendingRefresh: { epoch: number; result: Promise<Group[]> } | null = null;
+  let lastRefresh: { at: number; error?: unknown } | null = null;
+  const refreshListeners = new Set<(error?: unknown) => void>();
+  const locationSupport = new Map<boolean, Promise<boolean>>();
 
-  function invalidatePeople() {
+  function reportRefresh(error?: unknown) {
+    lastRefresh = { at: Date.now(), error };
+    for (const listener of refreshListeners) listener(error);
+  }
+
+  const players = createPlayerCache<Photo>({ links: (ids) => withSession((token) => client.playerAvatars(ids, token)), loader: photos });
+
+  /** Remembers an answer unless something changed while it was on its way. */
+  async function recalling<T>(request: (token: string) => Promise<T>, remember: (value: T) => void): Promise<T> {
+    const era = players.era();
+    const value = await withSession(request);
+    if (era === players.era()) remember(value);
+    return value;
+  }
+
+  function invalidatePeople(remember?: () => void) {
+    players.invalidate();
+    remember?.();
     safetyVersion += 1;
     for (const listener of safetyListeners) listener();
   }
@@ -91,6 +120,11 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
 
   function replaceGroup(group: Group) {
     if (deletedGroupIds.has(group.id)) throw new SyncError('That group is gone.', 404);
+    if (sameGroup(state.groups.find((item) => item.id === group.id), group)) {
+      // Nothing to redraw, but an older refresh still must not overwrite this.
+      epoch += 1;
+      return group;
+    }
     const groups = sortGroups([group, ...state.groups.filter((item) => item.id !== group.id)]);
     state = { ...state, groups };
     emit();
@@ -106,6 +140,8 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
 
   async function clearSession() {
     session = null;
+    lastRefresh = null;
+    players.setViewer(null);
     state = { ...state, profile: null, groups: [] };
     emit();
     await sessionStorage.write(null);
@@ -125,10 +161,13 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
       throw new SyncError('Could not save your sign-in on this device.');
     }
     session = next;
+    players.setViewer(next.accountId);
     const samePerson = state.profile?.id === profile.id;
     let groups = samePerson ? state.groups : [];
+    lastRefresh = null;
     try {
       groups = sortGroups(await client.list(token));
+      lastRefresh = { at: Date.now() };
     } catch (error) {
       if (!samePerson || !isSyncUnavailable(error)) groups = [];
     }
@@ -165,8 +204,33 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     const { legacy, profile, migrated } = state;
     if (!legacy || !profile || migrated || isDemoProfile(profile.id)) return;
     const group = await withSession((token) => client.importLegacy(legacy, token));
-    state = { ...state, legacy: null, migrated: true };
-    replaceGroup(group);
+    if (deletedGroupIds.has(group.id)) throw new SyncError('That group is gone.', 404);
+    const groups = sortGroups([group, ...state.groups.filter((item) => item.id !== group.id)]);
+    state = { ...state, groups, legacy: null, migrated: true };
+    emit();
+  }
+
+  async function pullGroups(): Promise<Group[]> {
+    await migrate();
+    const seen = epoch;
+    let groups: Group[];
+    try {
+      groups = sortGroups(await withSession(client.list));
+    } catch (error) {
+      if (session) reportRefresh(error);
+      throw error;
+    }
+    reportRefresh();
+    if (seen !== epoch) return state.groups;
+    const known = new Map(state.groups.map((group) => [group.id, group]));
+    const merged = groups.map((group) => {
+      const previous = known.get(group.id);
+      return previous && sameGroup(previous, group) ? previous : group;
+    });
+    if (merged.length === state.groups.length && merged.every((group, index) => group === state.groups[index])) return state.groups;
+    state = { ...state, groups: merged };
+    emit();
+    return merged;
   }
 
   async function saveUsername(value: string) {
@@ -174,6 +238,8 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     if (!username) throw new SyncError(usernameClaimHelp, 400);
     const profileId = state.profile?.id;
     const directory = await withSession((token) => client.actOnPeople({ type: 'username', username }, token));
+    players.invalidate();
+    players.rememberDirectory(directory);
     if (state.profile?.id === profileId && state.profile) {
       state = { ...state, profile: { ...state.profile, username: directory.username, requestedUsername: undefined } };
       emit();
@@ -215,6 +281,7 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
           if (isSyncUnavailable(error) && active && local.profile?.id === active.accountId) profile = local.profile;
         }
         session = profile && active?.accountId === profile.id ? active : null;
+        players.setViewer(session?.accountId ?? null);
         state = { ...local, profile: session ? profile : null, groups: session && local.profile?.id === profile?.id ? local.groups : [] };
         emit();
         await localWrite; // Replace pre-upgrade caches before hydration finishes.
@@ -228,13 +295,13 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     signUp(input: RegistrationInput) {
       const name = normalizeDisplayName(input.name);
       const email = input.email.trim();
-      const username = claimableUsername(input.username);
+      const username = input.username === undefined ? undefined : claimableUsername(input.username);
       if (!name) return Promise.reject(new SyncError(displayNameHelp, 400));
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return Promise.reject(new SyncError('Enter a valid email address.', 400));
       if (input.password.trim().length < 6) return Promise.reject(new SyncError('Use at least 6 characters.', 400));
-      if (!username) return Promise.reject(new SyncError(usernameClaimHelp, 400));
+      if (username === null) return Promise.reject(new SyncError(usernameClaimHelp, 400));
       return changeSession(async () => {
-        const result = await client.signUp({ ...input, name, email, username });
+        const result = await client.signUp({ ...input, name, email, ...(username ? { username } : {}) });
         if ('verificationRequired' in result) return null;
         return signInWith(async () => result);
       });
@@ -289,20 +356,36 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
         await clearSession();
       });
     },
-    async refresh() {
-      if (!session) return state.groups;
-      await migrate();
-      const seen = epoch;
-      const groups = sortGroups(await withSession(client.list));
-      if (seen !== epoch) return state.groups;
-      state = { ...state, groups };
-      emit();
-      return groups;
+    /** Overlapping calls share one request unless local state changed after it started. */
+    refresh(): Promise<Group[]> {
+      if (!session) return Promise.resolve(state.groups);
+      if (pendingRefresh?.epoch === epoch) return pendingRefresh.result;
+      const current = {
+        epoch,
+        result: pullGroups().finally(() => {
+          if (pendingRefresh === current) pendingRefresh = null;
+        }),
+      };
+      pendingRefresh = current;
+      return current.result;
+    },
+    lastRefresh: () => lastRefresh,
+    subscribeToRefresh(listener: (error?: unknown) => void) {
+      refreshListeners.add(listener);
+      return () => { refreshListeners.delete(listener); };
     },
     async createGroup(input: GroupCreationInput) {
       return replaceGroup(await withSession((token) => client.createGroup(input, token)));
     },
-    locationsAvailable: (extended?: boolean) => withSession((token) => client.locationsAvailable?.(extended, token) ?? Promise.resolve(false)),
+    locationsAvailable(extended = false): Promise<boolean> {
+      const cached = locationSupport.get(extended);
+      if (cached) return cached;
+      const result = withSession((token) => client.locationsAvailable?.(extended, token) ?? Promise.resolve(false));
+      locationSupport.set(extended, result);
+      // Only a confirmed capability is remembered, so a failed check is retried later.
+      result.then((available) => { if (!available) locationSupport.delete(extended); }, () => locationSupport.delete(extended));
+      return result;
+    },
     groupInvitations: invitationClient ? {
       async create(input: GroupCreationInput, requestId: string) {
         return replaceGroup(await withSession((token) => invitationClient.create(input, requestId, token)));
@@ -321,7 +404,8 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
         return withSession((token) => invitationClient.inbox(token));
       },
       history(groupId: string, page = 0) {
-        return withSession((token) => invitationClient.history(groupId, page, token));
+        return recalling((token) => invitationClient.history(groupId, page, token),
+          ({ invitations }) => players.rememberPlayers(invitations.flatMap(({ player }) => player ?? [])));
       },
       async respond(invitationId: string, decision: GroupInviteDecision) {
         const result = await withSession((token) => invitationClient.respond(invitationId, decision, token));
@@ -350,7 +434,7 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     },
     async setPlayerBlock(playerId: string, blocked: boolean) {
       const result = await withSession((token) => client.setPlayerBlock(playerId, blocked, token));
-      invalidatePeople();
+      invalidatePeople(() => players.forget(playerId));
       return result;
     },
     playerReports() {
@@ -370,8 +454,16 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
       replaceGroup(result.group);
       return result.restricted;
     },
-    playerProfile(id: string | null = null) {
-      return withSession((token) => client.playerProfile(id, token));
+    /** What this player has already loaded, to show while fresh data is on its way. */
+    players,
+    async playerProfile(id: string | null = null) {
+      const era = players.era();
+      try {
+        return await recalling((token) => client.playerProfile(id, token), players.rememberProfile);
+      } catch (error) {
+        if (id && era === players.era() && error instanceof SyncError && (error.status === 403 || error.status === 404)) players.forget(id);
+        throw error;
+      }
     },
     async savePlayerProfile(profile: PlayerProfileUpdate, revision: number) {
       const saved = await withSession((token) => client.savePlayerProfile(profile, revision, token));
@@ -379,23 +471,26 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
         state = { ...state, profile: { ...state.profile, name: saved.name } };
         emit();
       }
-      invalidatePeople();
+      invalidatePeople(() => players.rememberProfile(saved));
       return saved;
     },
-    playerAvatar(id: string) {
-      return withSession((token) => client.playerAvatar(id, token));
+    async savePlayerAvatar(photo: ArrayBuffer | null, revision: number): Promise<PlayerProfile> {
+      const saved = await withSession((token) => client.savePlayerAvatar(photo, revision, token));
+      players.supersede();
+      players.rememberProfile(saved);
+      return saved;
     },
-    savePlayerAvatar(photo: ArrayBuffer | null, revision: number) {
-      return withSession((token) => client.savePlayerAvatar(photo, revision, token));
-    },
-    playerDirectory() {
-      return withSession(client.playerDirectory);
+    playerDirectory(): Promise<PlayerDirectory> {
+      return recalling(client.playerDirectory, players.rememberDirectory);
     },
     discoverPlayers(query: DiscoveryQuery) {
-      return withSession((token) => client.discoverPlayers(query, token));
+      return recalling((token) => client.discoverPlayers(query, token), (page) => players.rememberPlayers(page.players));
     },
-    setPlayerFavorite(playerId: string, favorite: boolean) {
-      return withSession((token) => client.setPlayerFavorite(playerId, favorite, token));
+    async setPlayerFavorite(playerId: string, favorite: boolean) {
+      const saved = await withSession((token) => client.setPlayerFavorite(playerId, favorite, token));
+      players.supersede();
+      players.rememberDirectory(saved);
+      return saved;
     },
     async searchPlayer(query: string) {
       const username = normalizeUsername(query);
@@ -405,15 +500,23 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
     async actOnPeople(action: PlayerAction) {
       if (action.type === 'username') return saveUsername(action.username);
       const result = await withSession((token) => client.actOnPeople(action, token));
-      invalidatePeople();
+      invalidatePeople(() => players.rememberDirectory(result));
       return result;
     },
     async openGroup(id: string) {
       if (deletedGroupIds.has(id)) throw new SyncError('That group is gone.', 404);
       const active = session;
+      const before = state.groups.find((item) => item.id === id);
+      const seen = epoch;
       try {
         const group = await withSession((token) => client.open(id, token));
         if (deletedGroupIds.has(id)) throw new SyncError('That group is gone.', 404);
+        if (before && seen !== epoch) {
+          // A change landed while this read was in flight. Keep the newer copy.
+          const latest = state.groups.find((item) => item.id === id);
+          if (latest && latest !== before) return latest;
+          if (!latest) return group;
+        }
         if (state.profile && isMember(group, state.profile.id)) return replaceGroup(group);
         forgetGroup(id);
         return group;
@@ -513,10 +616,11 @@ export function createStore(storage: KeyValueStorage, client: SyncClient, sessio
         : group,
       );
       state = { ...state, profile, groups };
+      players.invalidate();
       emit();
       return profile;
     },
   };
 }
 
-export type Store = ReturnType<typeof createStore>;
+export type Store<Photo = unknown> = ReturnType<typeof createStore<Photo>>;

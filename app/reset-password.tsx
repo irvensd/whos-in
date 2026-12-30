@@ -1,11 +1,9 @@
 import * as Linking from 'expo-linking';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, ScrollView } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Button, Field, Flash, Lede, Screen, Title } from '../src/components/ui';
+import { Platform } from 'react-native';
+import { Button, Flash, Form, Lede, Loading, MessageScreen, Page, PasswordField } from '../src/components/ui';
 import { useApp } from '../src/context';
-import { colors } from '../src/theme';
 
 export default function ResetPasswordScreen() {
   const router = useRouter();
@@ -47,34 +45,31 @@ export default function ResetPasswordScreen() {
     setMessage('');
     try {
       await store.changePassword(password);
-      setFlash('Password saved.', { nextScreen: true });
+      setFlash('Password saved.', { nextScreen: true, tone: 'success' });
       router.dismissTo('/');
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Could not save that password.');
+      setMessage(error instanceof Error ? error.message : 'Couldn’t save that password.');
       setSaving(false);
     }
   }
 
+  if (linkReady == null) return <Loading label="Checking reset link" full />;
+
+  if (!linkReady) {
+    return (
+      <MessageScreen icon="key-outline" title="Reset link unavailable"
+        message={(checked?.url === url ? checked.error : undefined) || 'This reset link is missing or has expired. Request a new one from the sign-in screen.'}>
+        <Button label="Back to sign in" onPress={() => router.replace('/sign-in')} />
+      </MessageScreen>
+    );
+  }
+
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.canvas }} edges={['top']}>
-      <Screen>
-        <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 28, paddingBottom: 40, gap: 18 }}>
-          <Title>New password</Title>
-          {linkReady == null ? <ActivityIndicator color={colors.court} /> : linkReady ? (
-            <>
-              <Lede>Choose a new password for this account.</Lede>
-              <Field label="Password" value={password} onChangeText={setPassword} placeholder="At least 6 characters" secureTextEntry autoCapitalize="none" />
-              <Button label={saving ? 'Saving…' : 'Save password'} disabled={saving} onPress={save} />
-            </>
-          ) : (
-            <>
-              <Lede>This reset link is missing or has expired.</Lede>
-              <Button label="Back to sign in" onPress={() => router.replace('/')} />
-            </>
-          )}
-          <Flash text={message || (checked?.url === url ? checked.error : undefined) || ''} />
-        </ScrollView>
-      </Screen>
-    </SafeAreaView>
+    <Page width="narrow">
+      <Lede>Choose a new password for this account.</Lede>
+      <Form><PasswordField isNew label="New password" value={password} onChangeText={setPassword} returnKeyType="done" onSubmitEditing={save} /></Form>
+      <Flash text={message} tone="danger" />
+      <Button label={saving ? 'Saving…' : 'Save password'} disabled={saving} onPress={save} />
+    </Page>
   );
 }

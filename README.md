@@ -47,6 +47,15 @@ Set `EXPO_PUBLIC_INVITE_WEB_URL` to the deployed Expo web app's HTTPS base URL w
 
 For local demo testing, add `WHOS_IN_DEMO_MODE=1` to `.env.local` before starting the group server. The app then shows the sample accounts. Each demo button signs in through the same session flow as a regular account.
 
+## Optional extras
+
+The social features (usernames, the Players tab, profiles, photos, safety
+settings, and direct invitations) and the multi-field venue picker are on by
+default. To hide them, set `EXPO_PUBLIC_SHOW_EXTRAS=0` in `.env.local` and
+restart, or turn off one switch in `src/features.ts`. Their code and saved
+data stay in place. Accounts created while extras are hidden choose a
+username the first time they open the app after extras come back.
+
 ## Username and signup
 
 Players choose a username when they register. The local Supabase preview signs
@@ -82,7 +91,9 @@ to share playing details with all signed-in players.
 
 Supabase stores photos in the private `player-avatars` bucket. The
 `player-avatar` Edge Function issues short-lived photo links after checking
-the current profile visibility. The HTTP backend supports text profiles,
+the current profile visibility. It handles up to 20 photos per request. The app
+keeps loaded photos on the device and shows one again only while the server
+still lists that photo for the viewer. Signing out clears them. The HTTP backend supports text profiles,
 privacy, and connections. Photo controls are available on Supabase.
 
 Apply the profile, avatar, and display name migrations and deploy the

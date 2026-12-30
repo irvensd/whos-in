@@ -1,13 +1,10 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { useApp } from '../context';
 import type { PlayerConnection, PlayerIdentity } from '../people';
 import { canSelectPlayer, normalizeDiscoveryQuery, rankPlayer, sortConnections, toggleSelected, type SelectionEligibility } from '../player-discovery';
-import { colors } from '../theme';
 import { usePlayerDiscovery } from '../use-player-discovery';
 import { NetworkPlayerRow } from './NetworkPlayerRow';
-import { Button, Chip, Field, Flash, Hint, SectionLabel } from './ui';
+import { Button, Chip, Cluster, ErrorState, Flash, Hint, List, Loading, SearchField, SectionLabel, Stack } from './ui';
 
 type Props = {
   connections: PlayerConnection[] | null;
@@ -58,7 +55,7 @@ function Selection({ connections, eligibility, limit, onSelect, checkEligibility
     void Promise.all(pages.map(checkEligibility)).then((allowed) => {
       if (active) setEligibilityResult({ key: checkKey, allowed: new Set(allowed.flat()) });
     }).catch((error: unknown) => {
-      if (active) setEligibilityResult({ key: checkKey, allowed: new Set(), error: error instanceof Error ? error.message : 'Could not check invitation eligibility.' });
+      if (active) setEligibilityResult({ key: checkKey, allowed: new Set(), error: error instanceof Error ? error.message : 'Couldn’t check invitation eligibility.' });
     });
     return () => { active = false; };
   }, [candidateKey, checkEligibility, checkKey]);
@@ -102,7 +99,7 @@ function Selection({ connections, eligibility, limit, onSelect, checkEligibility
       if (store.safetyVersion() === safety) onSelect(validIds, valid);
     } catch (error) {
       setSelection(undefined);
-      setMessage(error instanceof Error ? error.message : 'Could not verify the selected players.');
+      setMessage(error instanceof Error ? error.message : 'Couldn’t verify the selected players.');
     } finally {
       setChecking(false);
     }
@@ -112,48 +109,62 @@ function Selection({ connections, eligibility, limit, onSelect, checkEligibility
     const checked = validIds.includes(player.id);
     const disabled = Boolean(submitting || limit < 1 || (multiple && valid.length >= limit && !checked));
     return (
-      <NetworkPlayerRow key={player.id} link={false} player={player} action={
-        <Pressable accessibilityRole="button" accessibilityLabel={`${checked ? 'Deselect' : 'Select'} ${player.name}`}
-          accessibilityState={{ selected: checked, disabled }} disabled={disabled} onPress={() => toggle(player)}
-          style={({ pressed }) => [styles.selectionButton, (disabled || pressed) && styles.selectionButtonMuted]}>
-          <Ionicons name={checked ? 'checkmark-circle' : 'ellipse-outline'} size={25} color={checked ? colors.in : colors.muted} />
-        </Pressable>
-      } />
+      <NetworkPlayerRow
+        key={player.id}
+        link={false}
+        player={player}
+        checked={checked}
+        disabled={disabled}
+        onPress={() => toggle(player)}
+      />
     );
   }
 
   return (
-    <View style={styles.panel}>
-      <Field label="Find players" placeholder={lookup ? 'Search connections or usernames' : 'Search connections'}
-        value={query} onChangeText={setQuery} autoCapitalize="none" />
-      <SectionLabel>{`${valid.length} selected · up to ${multiple ? limit : Math.min(1, limit)}`}</SectionLabel>
-      {hiddenSelections.length ? <View style={styles.hiddenSelections}>
-        {hiddenSelections.map((player) => <Chip key={player.id} label={`${player.name} ×`} accessibilityLabel={`Remove ${player.name}`}
-          on tone="in" disabled={submitting} style={styles.hiddenSelection} onPress={() => toggle(player)} />)}
-      </View> : null}
-      {connections === null || discovery.loading || verifying ? <ActivityIndicator accessibilityLabel="Loading players" /> : null}
-      {discovery.error || message ? <Flash text={message || discovery.error || ''} /> : null}
-      {eligibilityError ? <><Flash text={eligibilityError} /><Button label="Retry eligibility check" variant="secondary" onPress={() => setRetry(retry + 1)} /></> : null}
-      {favoritePlayers.length ? <View>
-        <SectionLabel>Favorites</SectionLabel>
-        {favoritePlayers.map(renderPlayer)}
-      </View> : null}
-      {otherPlayers.length ? <View>
-        <SectionLabel>{normalized.term ? 'Search results' : 'Connections'}</SectionLabel>
-        {otherPlayers.map(renderPlayer)}
-      </View> : null}
+    <Stack gap={16}>
+      <SearchField
+        label={lookup ? 'Search connections or usernames' : 'Search connections'}
+        value={query}
+        onChangeText={setQuery}
+      />
+      <Hint>{`${valid.length} of ${multiple ? limit : Math.min(1, limit)} selected`}</Hint>
+      {hiddenSelections.length ? (
+        <Cluster>
+          {hiddenSelections.map((player) => (
+            <Chip
+              key={player.id}
+              label={player.name}
+              accessibilityLabel={`Remove ${player.name}`}
+              on
+              icon="close"
+              disabled={submitting}
+              onPress={() => toggle(player)}
+            />
+          ))}
+        </Cluster>
+      ) : null}
+      {connections === null || discovery.loading || verifying ? <Loading label="Loading players" /> : null}
+      {discovery.error || message ? <Flash text={message || discovery.error || ''} tone="danger" /> : null}
+      {eligibilityError ? <ErrorState message={eligibilityError} onRetry={() => setRetry(retry + 1)} /> : null}
+      {favoritePlayers.length ? (
+        <Stack gap={8}>
+          <SectionLabel>Favorites</SectionLabel>
+          <List>{favoritePlayers.map(renderPlayer)}</List>
+        </Stack>
+      ) : null}
+      {otherPlayers.length ? (
+        <Stack gap={8}>
+          <SectionLabel>{normalized.term ? 'Search results' : 'Connections'}</SectionLabel>
+          <List>{otherPlayers.map(renderPlayer)}</List>
+        </Stack>
+      ) : null}
       {connections && !discovery.loading && !discovery.error && !verifying && !eligibilityError && !eligible.length ? <Hint>No eligible players.</Hint> : null}
-      {discovery.hasMore ? <Button label="More players" variant="secondary" onPress={() => { void discovery.loadMore(); }} /> : null}
-      <Button label={submitting ? 'Sending…' : checking ? 'Checking players…' : submitLabel?.(valid.length) ?? 'Use selected players'} disabled={checking || submitting || !valid.length}
-        onPress={() => { void confirm(); }} />
-    </View>
+      {discovery.hasMore ? <Button label="Show more players" variant="secondary" onPress={() => { void discovery.loadMore(); }} /> : null}
+      <Button
+        label={submitting ? 'Sending…' : checking ? 'Checking…' : submitLabel?.(valid.length) ?? 'Use selected players'}
+        disabled={checking || submitting || !valid.length}
+        onPress={() => { void confirm(); }}
+      />
+    </Stack>
   );
 }
-
-const styles = StyleSheet.create({
-  panel: { gap: 12 },
-  selectionButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  selectionButtonMuted: { opacity: 0.45 },
-  hiddenSelections: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  hiddenSelection: { flexGrow: 0, flexBasis: 'auto' },
-});

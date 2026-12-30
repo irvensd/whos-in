@@ -1,33 +1,78 @@
-import { useRouter } from 'expo-router';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { GroupInvitationsEntry } from './GroupInvitationControls';
-import { textStyles } from './ui';
-import { avatarInitials } from '../player-profile';
-import { colors } from '../theme';
+import { Stack, useRouter } from 'expo-router';
+import { View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useApp } from '../context';
+import { features } from '../features';
+import { radius, size, space } from '../theme';
+import { themedStyles } from '../use-theme';
+import { useInvitationCount } from './GroupInvitationControls';
+import { barElements, nativeBar, shownActions, type BarActions } from './navigation';
+import { Avatar, IconButton, Tappable, Text, useContentStyle } from './ui';
 
-export function MainHeader({ title, profile }: { title: string; profile: { id: string; name: string } }) {
+type Props = { title: string; wide?: boolean; actions?: BarActions };
+
+/** The top of each tab: screen actions, invitations, and the way into your account. */
+export function MainHeader(props: Props) {
+  const profile = useApp().state.profile;
+  return profile ? <Header key={profile.id} {...props} name={profile.name} /> : null;
+}
+
+function Header({ title, wide, actions = [], name }: Props & { name: string }) {
   const router = useRouter();
+  const { top } = useSafeAreaInsets();
+  const styles = useStyles();
+  const content = useContentStyle(wide ? 'wide' : 'content');
+  const count = useInvitationCount();
+  const accountLabel = features.social ? 'Your profile' : 'Account settings';
+  const openAccount = () => router.push(features.social ? '/profile' : '/you');
+  const all: BarActions = [
+    ...actions,
+    count !== null && { label: count ? `Invitations (${count})` : 'Invitations', icon: 'mail-outline', badge: count, onPress: () => router.push('/invitations') },
+  ];
+
+  if (nativeBar) {
+    return (
+      <Stack.Toolbar placement="right">
+        {barElements(all)}
+        <Stack.Toolbar.View hidesSharedBackground separateBackground>
+          <Tappable label={accountLabel} style={styles.account} feedback="scale" onPress={openAccount}>
+            <Avatar name={name} diameter={size.compact} />
+          </Tappable>
+        </Stack.Toolbar.View>
+      </Stack.Toolbar>
+    );
+  }
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      <View style={styles.header}>
-        <Text style={styles.title} accessibilityRole="header">{title}</Text>
-        <GroupInvitationsEntry key={profile.id} />
-        <Pressable accessibilityRole="button" accessibilityLabel="Your profile" onPress={() => router.push('/profile')}
-          style={({ pressed }) => [styles.avatar, pressed && styles.pressed]}>
-          <Text style={styles.initials}>{avatarInitials(profile.name)}</Text>
-        </Pressable>
+    <View style={[styles.bar, { paddingTop: top }]}>
+      <View style={[content, styles.header]}>
+        <Text variant="largeTitle" heading={1} style={styles.title}>{title}</Text>
+        {shownActions(all).map((action) => action.onPress ? (
+          <View key={action.icon}>
+            <IconButton filled icon={action.icon} label={action.label} expanded={action.expanded} onPress={action.onPress} />
+            {action.badge ? (
+              <View pointerEvents="none" aria-hidden style={styles.badge}>
+                <Text variant="tab" numeric allowFontScaling={false} style={styles.badgeText}>{action.badge > 99 ? '99+' : String(action.badge)}</Text>
+              </View>
+            ) : null}
+          </View>
+        ) : null)}
+        <Tappable label={accountLabel} style={styles.account} feedback="scale" onPress={openAccount}>
+          <Avatar name={name} diameter={size.touch} />
+        </Tappable>
       </View>
-    </SafeAreaView>
+    </View>
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: { backgroundColor: colors.canvas },
-  header: { alignSelf: 'center', width: '100%', maxWidth: 680, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 20, paddingTop: 6, paddingBottom: 10 },
-  title: { ...textStyles.strong, flex: 1, minWidth: 0, fontSize: 22, fontWeight: '700', letterSpacing: -0.6 },
-  avatar: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.inSoft, alignItems: 'center', justifyContent: 'center' },
-  initials: { ...textStyles.strong, color: colors.inInk, fontSize: 15, fontWeight: '700' },
-  pressed: { opacity: 0.65 },
-});
+const useStyles = themedStyles((colors) => ({
+  bar: { backgroundColor: colors.canvas },
+  header: { flexDirection: 'row', alignItems: 'center', gap: space[8], paddingTop: space[16], paddingBottom: space[12] },
+  title: { flex: 1, minWidth: 0 },
+  account: { width: size.touch, height: size.touch, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center' },
+  badge: {
+    position: 'absolute', top: -space[4], right: -space[4], minWidth: size.icon, height: size.icon, paddingHorizontal: space[4],
+    borderRadius: radius.full, backgroundColor: colors.badge, alignItems: 'center', justifyContent: 'center',
+  },
+  badgeText: { color: colors.onBadge },
+}));

@@ -1,27 +1,18 @@
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState } from 'react-native';
 import { useApp } from '../context';
-import { colors } from '../theme';
-import { ProfileScroll } from './PlayerProfileScreen';
-import { Button, Card, Flash, Hint, Title, textStyles } from './ui';
+import { SignInRequiredScreen, UnavailableScreen } from './GroupLoadNotice';
+import { ErrorState, Loading, Page, RadioList } from './ui';
 
 export function SafetyGate({ children, reports = false }: { children: ReactNode; reports?: boolean }) {
   const { ready, state, store } = useApp();
-  const router = useRouter();
-  if (!ready) return <ProfileScroll><ActivityIndicator accessibilityLabel="Loading your account" /></ProfileScroll>;
-  if (!state.profile || (reports && !store.supportsPlayerReports)) {
-    return (
-      <ProfileScroll>
-        <Card>
-          <Title>{state.profile ? 'Reporting unavailable' : 'Sign in to continue'}</Title>
-          <Hint>{state.profile ? 'Player reports are available on Who’s In’s Supabase service.' : 'Safety settings belong to your account.'}</Hint>
-          <Button label="Home" onPress={() => router.replace('/')} />
-        </Card>
-      </ProfileScroll>
-    );
+  if (!ready) return <Loading label="Loading your account" full />;
+  if (!state.profile) return <SignInRequiredScreen message="Sign in to manage safety settings." />;
+  if (reports && !store.supportsPlayerReports) {
+    return <UnavailableScreen icon="flag-outline" title="Reporting unavailable" message="Player reports aren’t available on this server." />;
   }
-  return <ProfileScroll key={state.profile.id}>{children}</ProfileScroll>;
+  return <Page key={state.profile.id}>{children}</Page>;
 }
 
 export function useSafetyData<T>(load: () => Promise<T>, { retainOnRetry = false } = {}) {
@@ -72,8 +63,8 @@ export function useSafetyData<T>(load: () => Promise<T>, { retainOnRetry = false
 }
 
 export function SafetyLoading({ error, retry }: { error: string; retry: () => void }) {
-  return error ? <Card><Flash text={error} /><Button label="Try again" onPress={retry} /></Card>
-    : <ActivityIndicator accessibilityLabel="Loading safety settings" color={colors.court} />;
+  return error ? <ErrorState message={error} onRetry={retry} />
+    : <Loading label="Loading safety settings" />;
 }
 
 export function safetyError(error: unknown) {
@@ -86,24 +77,5 @@ export function Options<T extends string>({ label, selected, options, onSelect }
   options: readonly { value: T; label: string }[];
   onSelect: (value: T) => void;
 }) {
-  return (
-    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.options}>
-      <Text style={textStyles.strong}>{label}</Text>
-      {options.map((option) => (
-        <Pressable key={option.value} accessibilityRole="radio" accessibilityState={{ checked: selected === option.value }}
-          onPress={() => onSelect(option.value)} style={styles.option}>
-          <View style={[styles.radio, selected === option.value && styles.checked]} />
-          <Text style={[textStyles.strong, styles.optionLabel]}>{option.label}</Text>
-        </Pressable>
-      ))}
-    </View>
-  );
+  return <RadioList label={label} options={options} value={selected} onChange={onSelect} />;
 }
-
-const styles = StyleSheet.create({
-  options: { gap: 3 },
-  option: { minHeight: 44, flexDirection: 'row', alignItems: 'center', paddingVertical: 8, gap: 12 },
-  radio: { width: 20, height: 20, borderWidth: 1, borderColor: colors.faint, borderRadius: 10 },
-  checked: { borderWidth: 6, borderColor: colors.inInk },
-  optionLabel: { flex: 1 },
-});

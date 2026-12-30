@@ -1,15 +1,14 @@
-import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useApp } from '../context';
+import { features } from '../features';
 import { groupInviteLimit, type InvitationAttempts } from '../group-invitations';
 import { createId } from '../logic';
 import type { PlayerIdentity } from '../people';
-import { colors } from '../theme';
+import { size } from '../theme';
+import { PlayerAvatar } from './PlayerProfileScreen';
 import { PlayerSelector } from './PlayerSelector';
-import { SafetyLoading, safetyError, useSafetyData } from './SafetyControls';
-import { Card, Flash, Hint, SectionLabel, textStyles } from './ui';
+import { safetyError, useSafetyData } from './SafetyControls';
+import { ErrorState, Flash, Hint, List, ListItem, Loading, Section } from './ui';
 
 type SendAttempt = InvitationAttempts & { groupId: string; key: string };
 
@@ -46,17 +45,23 @@ export function useGroupInvitationSender() {
 
 export function InvitationOutcome({ result }: { result: InvitationAttempts }) {
   return (
-    <Card>
-      <SectionLabel>Invitation results</SectionLabel>
-      {result.sent.length ? <Text style={textStyles.strong}>{`${result.sent.length} ${result.sent.length === 1 ? 'invitation' : 'invitations'} sent`}</Text> : null}
-      {result.sent.map((player) => <Hint key={player.id}>{player.name}</Hint>)}
-      {result.failed.map(({ player, message }) => (
-        <View key={player.id} style={{ gap: 4 }}>
-          <Text style={textStyles.strong}>{player.name}</Text>
-          <Hint>{message}</Hint>
-        </View>
-      ))}
-    </Card>
+    <Section title="Invitation results">
+      {result.sent.length ? <Hint>{`${result.sent.length} ${result.sent.length === 1 ? 'invitation' : 'invitations'} sent`}</Hint> : null}
+      {result.sent.length ? (
+        <List>
+          {result.sent.map((player) => (
+            <ListItem key={player.id} title={player.name} leading={<PlayerAvatar profile={{ id: player.id, name: player.name, details: { avatarVersion: player.avatarVersion ?? null } }} size={size.avatar} />} />
+          ))}
+        </List>
+      ) : null}
+      {result.failed.length ? (
+        <List>
+          {result.failed.map(({ player, message }) => (
+            <ListItem key={player.id} title={player.name} subtitle={message} leading={<PlayerAvatar profile={{ id: player.id, name: player.name, details: { avatarVersion: player.avatarVersion ?? null } }} size={size.avatar} />} />
+          ))}
+        </List>
+      ) : null}
+    </Section>
   );
 }
 
@@ -73,69 +78,34 @@ export function GroupInvitationComposer({ groupId, busy, onSend, creating = fals
     [store, groupId]);
 
   return (
-    <Card>
-      <SectionLabel>Choose players</SectionLabel>
-      {error ? <SafetyLoading error={error} retry={retry} /> : <PlayerSelector
-        connections={data?.connections ?? null}
-        eligibility={{}}
-        limit={groupInviteLimit}
-        multiple lookup
-        checkEligibility={eligible}
-        submitting={busy}
-        submitLabel={(count) => `${creating ? 'Create group & invite' : 'Invite'} ${count} ${count === 1 ? 'player' : 'players'}`}
-        onSelect={(_ids, players) => onSend(players)}
-      />}
-    </Card>
+    <Section title="Choose players">
+      {error ? <ErrorState message={error} onRetry={retry} /> : !data && !error ? <Loading label="Loading players" /> : (
+        <PlayerSelector
+          connections={data?.connections ?? null}
+          eligibility={{}}
+          limit={groupInviteLimit}
+          multiple lookup
+          checkEligibility={eligible}
+          submitting={busy}
+          submitLabel={(count) => `${creating ? 'Create group and invite' : 'Invite'} ${count} ${count === 1 ? 'player' : 'players'}`}
+          onSelect={(_ids, players) => onSend(players)}
+        />
+      )}
+    </Section>
   );
 }
 
-export function GroupInvitationsEntry() {
-  const router = useRouter();
+/** Pending invitations, or null when invitations aren't available. */
+export function useInvitationCount(): number | null {
   const { store, state } = useApp();
-  const supported = Boolean(store.groupInvitations && state.profile?.username);
+  const supported = Boolean(features.social && store.groupInvitations && state.profile?.username);
   const load = useCallback(() => supported && store.groupInvitations
     ? store.groupInvitations.inbox()
     : Promise.resolve({ pendingCount: 0, invitations: [] }), [supported, store]);
   const { data } = useSafetyData(load);
-  if (!supported) return null;
-  const count = data?.pendingCount ?? 0;
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={count ? `Invitations (${count})` : 'Invitations'}
-      onPress={() => router.push('/invitations')}
-      style={({ pressed }) => [styles.inbox, pressed && styles.pressed]}
-    >
-      <Ionicons name="mail-outline" size={23} color={colors.court} accessible={false} />
-      {count > 0 ? (
-        <View style={styles.badge} pointerEvents="none" accessible={false}>
-          <Text style={styles.badgeText} maxFontSizeMultiplier={1.25}>{count > 99 ? '99+' : count}</Text>
-        </View>
-      ) : null}
-    </Pressable>
-  );
+  return supported ? data?.pendingCount ?? 0 : null;
 }
 
 export function InvitationError({ message }: { message: string }) {
-  return message ? <Flash text={message} /> : null;
+  return message ? <Flash text={message} tone="danger" /> : null;
 }
-
-const styles = StyleSheet.create({
-  inbox: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  badge: {
-    position: 'absolute',
-    top: 1,
-    end: 1,
-    minWidth: 18,
-    minHeight: 18,
-    paddingHorizontal: 3,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.in,
-    borderColor: colors.canvas,
-    borderWidth: 1,
-    borderRadius: 12,
-  },
-  badgeText: { ...textStyles.strong, color: colors.white, fontSize: 10, lineHeight: 14 },
-  pressed: { opacity: 0.65 },
-});

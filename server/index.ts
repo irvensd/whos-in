@@ -206,9 +206,9 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
     limitIdentityLookup(`registration:${req.socket.remoteAddress ?? 'unknown'}`);
     const body = await readBody(req);
     const session = await enqueue(async () => {
-      const username = claimableUsername(string(body.username));
-      if (!username) throw new GroupError(usernameClaimHelp);
-      if (!usernameAvailable(db.accounts, db.usernameHolds, username)) throw new GroupError('That username is already taken.', 409);
+      const username = body.username === undefined ? undefined : claimableUsername(string(body.username));
+      if (username === null) throw new GroupError(usernameClaimHelp);
+      if (username && !usernameAvailable(db.accounts, db.usernameHolds, username)) throw new GroupError('That username is already taken.', 409);
       const { accounts, profile } = registerAccount(db.accounts, {
         name: string(body.name), email: string(body.email), password: string(body.password), username,
       });
@@ -653,7 +653,7 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
       const group = getMemberGroup(groupId);
       const sessionId = string(body.sessionId);
       const returnUrl = string(body.returnUrl);
-      if (!sessionId) throw new GroupError('Pick a day first.');
+      if (!sessionId) throw new GroupError('Pick a game first.');
       if (!cardCheckout) throw new GroupError('Card payments are not connected yet.');
       if (!allowedReturnUrl(returnUrl)) throw new GroupError('That return page is not allowed.');
       const quote = quoteCardPay(group, actorId, sessionId);

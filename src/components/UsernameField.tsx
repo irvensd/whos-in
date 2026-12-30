@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
 import { useApp } from '../context';
 import { claimableUsername, usernameClaimHelp } from '../people';
-import { colors } from '../theme';
 import { checkUsernameAfterDelay, type AvailabilityResult } from '../username-availability';
 import { Field } from './ui';
 
@@ -14,7 +12,7 @@ const messages = {
   checking: 'Checking availability…',
   available: 'Username is available.',
   taken: 'That username is already taken.',
-  unavailable: 'Unable to verify availability.',
+  unavailable: 'Couldn’t check that username.',
 } satisfies Record<Status, string>;
 
 export function useUsername(value: string, { enabled = true, current }: { enabled?: boolean; current?: string | null } = {}) {
@@ -39,26 +37,19 @@ export function UsernameField({ value, onChangeText, status }: {
   onChangeText: (value: string) => void;
   status: Status;
 }) {
+  const failed = status === 'taken' || status === 'invalid';
   return (
-    <View style={styles.field}>
-      <Field
-        label="Username"
-        prefix="@"
-        value={value}
-        onChangeText={(text) => onChangeText(text.replace(/^@/, ''))}
-        placeholder="your_handle"
-        autoCapitalize="none"
-      />
-      <Text accessibilityLiveRegion="polite" role="status" style={[
-        styles.message,
-        status === 'available' && { color: colors.inInk },
-        (status === 'taken' || status === 'invalid') && { color: colors.danger },
-      ]}>{messages[status]}</Text>
-    </View>
+    <Field
+      label="Username"
+      prefix="@"
+      value={value}
+      onChangeText={(text) => onChangeText(text.replace(/^@/, ''))}
+      placeholder="your_handle"
+      autoCapitalize="none"
+      error={failed ? messages[status] : undefined}
+      hint={failed ? undefined : messages[status]}
+      hintTone={status === 'available' ? 'success' : undefined}
+      live={!failed}
+    />
   );
 }
-
-const styles = StyleSheet.create({
-  field: { gap: 6 },
-  message: { color: colors.muted, fontSize: 14, lineHeight: 20 },
-});

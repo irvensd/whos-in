@@ -1,6 +1,6 @@
 import { effectiveLocation, indoorLocation, locationKey, scheduledLocation, venueClock } from './locations';
-import { formatISODate, formatTimeValue, waitlistPosition } from './logic';
-import type { Group, Session } from './types';
+import { formatISODate, formatTimeShort, formatTimeValue, formatWeekday, sessionStats, waitlistPosition } from './logic';
+import type { Group, RsvpReply, Session } from './types';
 
 export type ScheduledGame = { group: Group; session: Session };
 
@@ -8,7 +8,7 @@ export function gameSchedule(groups: Group[], now = new Date()) {
   const currentTime = `${formatISODate(now)}T${formatTimeValue(now)}`;
   const games = groups
     .flatMap((group) => group.sessions.map((session) => ({ group, session, start: `${session.date}T${session.time || '00:00'}` })))
-    .sort((a, b) => a.start.localeCompare(b.start));
+    .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
   const upcoming: ScheduledGame[] = [];
   const history: ScheduledGame[] = [];
 
@@ -32,8 +32,32 @@ export function gamesForPlayer(games: ScheduledGame[], viewerId: string): Schedu
   return ranked.length > 0 ? ranked.map((item) => item.game) : games.slice(0, 1);
 }
 
+/** The featured game, then the rest in date order. `label` only says "Next game" when nothing comes sooner. */
+export function homeGames(games: ScheduledGame[], viewerId: string) {
+  const [featured, ...others] = gamesForPlayer(games, viewerId);
+  const rest = others.length ? games.filter((game) => others.includes(game)) : [];
+  const reply = featured?.session.rsvps?.[viewerId];
+  const label = featured === games[0] ? 'Next game' : reply === 'in' ? 'Your next game' : 'Coming up';
+  return { featured, rest, label };
+}
+
 export function gameVenue(group: Group, session: Session): string {
   return effectiveLocation(group, session)?.name || 'Venue TBD';
+}
+
+export function venueLabel(group: Group, session: Session): string {
+  return gameVenue(group, session) + (session.indoors ? ' (indoors)' : '');
+}
+
+export function gameWhen(session: Pick<Session, 'date' | 'time'>): string {
+  return [formatWeekday(session.date), formatTimeShort(session.time)].filter(Boolean).join(' at ');
+}
+
+/** "6 PM at City Courts" */
+export function timeAndPlace(group: Group, session: Session): string {
+  const time = formatTimeShort(session.time);
+  const place = venueLabel(group, session);
+  return [time, place].filter(Boolean).join(effectiveLocation(group, session)?.name ? ' at ' : ', ');
 }
 
 function beforeStartToday(session: Pick<Session, 'date' | 'time' | 'canceledAt' | 'venueTimeZone'>, now: Date): boolean {
@@ -57,9 +81,21 @@ export function canMoveOutdoors(group: Group, session: Session, now = new Date()
   return beforeStartToday(session, now);
 }
 
+/** What a player can change their reply to from a list, leaving out the reply they already have. */
+export function quickReplies(session: Session, viewerId: string): { reply: RsvpReply; label: string }[] {
+  const current = session.rsvps?.[viewerId] || '';
+  const joining = current !== 'in' && sessionStats(session).open === 0 ? 'Join waitlist' : 'In';
+  const choices: { reply: RsvpReply; label: string }[] = [
+    current === 'waitlist' ? { reply: '', label: 'Leave waitlist' } : { reply: 'in', label: joining },
+    { reply: 'out', label: 'Out' },
+    { reply: 'maybe', label: 'Maybe' },
+  ];
+  return choices.filter(({ reply }) => reply !== current);
+}
+
 export function playerRsvpLabel(session: Session, memberId: string): string {
   switch (session.rsvps?.[memberId]) {
-    case 'in': return session.waitlistPromotions?.[memberId] ? 'In · Spot confirmed' : 'In';
+    case 'in': return session.waitlistPromotions?.[memberId] ? 'Spot confirmed' : 'In';
     case 'out': return 'Out';
     case 'maybe': return 'Maybe';
     case 'waitlist': return `Waitlist #${waitlistPosition(session, memberId)}`;

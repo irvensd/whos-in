@@ -1,36 +1,11 @@
-import { Pressable, Text, View } from 'react-native';
-import { colors } from '../theme';
-import { textStyles } from './ui';
+import { Button, Stack } from './ui';
 
-export function CourtPayLinks({
-  venmo,
-  cashapp,
-  onDark,
-  onOpen,
-}: {
-  venmo: string;
-  cashapp: string;
-  onDark?: boolean;
-  onOpen: (url: string) => void;
-}) {
+export function CourtPayLinks({ venmo, cashapp, onOpen }: { venmo: string; cashapp: string; onOpen: (url: string) => void }) {
   if (!venmo && !cashapp) return null;
-  const label = onDark ? { ...textStyles.strong, color: colors.lime } : textStyles.strong;
-  const link = (url: string, name: string) => (
-    <Pressable
-      key={name}
-      accessibilityRole="link"
-      accessibilityLabel={name}
-      hitSlop={8}
-      onPress={() => onOpen(url)}
-      style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}
-    >
-      <Text style={label}>{name}</Text>
-    </Pressable>
-  );
   return (
-    <View>
-      {venmo ? link(venmo, 'Pay with Venmo') : null}
-      {cashapp ? link(cashapp, 'Pay with Cash App') : null}
-    </View>
+    <Stack gap={8}>
+      {venmo ? <Button link compact variant="secondary" icon="open-outline" label="Pay with Venmo" onPress={() => onOpen(venmo)} /> : null}
+      {cashapp ? <Button link compact variant="secondary" icon="open-outline" label="Pay with Cash App" onPress={() => onOpen(cashapp)} /> : null}
+    </Stack>
   );
 }

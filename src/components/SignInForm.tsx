@@ -1,27 +1,31 @@
-import { Ionicons } from '@expo/vector-icons';
-import { Link } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useRef, useState, type ComponentRef } from 'react';
-import { Pressable, Text, View, type TextInput } from 'react-native';
+import type { TextInput } from 'react-native';
 import { useApp } from '../context';
-import type { InviteTarget } from '../invites';
-import { UsernameField, useUsername } from './UsernameField';
 import { DEMO_PASSWORD, demoEmail, demoPeople } from '../demo';
-import { colors } from '../theme';
+import { features } from '../features';
+import type { InviteTarget } from '../invites';
 import type { Profile } from '../types';
-import { Button, Card, Eyebrow, Field, Flash, Hint, Lede, SectionLabel, textStyles, Title } from './ui';
+import { AppFlash } from './AppFlash';
+import { Avatar, Button, Chip, Cluster, Field, Flash, Form, List, ListItem, Notice, PageHeader, PasswordField, Section, Stack, TextButton } from './ui';
+import { UsernameField, useUsername } from './UsernameField';
 
 function useSignIn() {
-  const { store, refresh, setFlash } = useApp();
+  const { store, setFlash } = useApp();
   const [signingIn, setSigningIn] = useState(false);
+  const pending = useRef(false);
 
   async function authenticate(request: () => Promise<Profile | null>) {
+    if (pending.current) return;
+    pending.current = true;
     setSigningIn(true);
     setFlash('');
     try {
-      if (await request()) await refresh();
+      await request();
     } catch (error) {
-      setFlash(error instanceof Error ? error.message : 'Could not sign in.');
+      setFlash(error instanceof Error ? error.message : 'Couldn’t sign in.', { tone: 'danger' });
     } finally {
+      pending.current = false;
       setSigningIn(false);
     }
   }
@@ -31,8 +35,8 @@ function useSignIn() {
 }
 
 export function SignInForm({
-  title = "Who's in.",
-  description = 'Sign in and this account is yours on the next phone.',
+  title = 'Sign in',
+  description = 'Your groups and games stay with you on any phone.',
   initialMode = 'in',
   invite,
   playerProfileTarget,
@@ -43,169 +47,166 @@ export function SignInForm({
   invite?: InviteTarget;
   playerProfileTarget?: string;
 }) {
-  const { store, flash, setFlash } = useApp();
+  const router = useRouter();
+  const { store, setFlash } = useApp();
   const { authenticate, signingIn } = useSignIn();
   const [mode, setMode] = useState<'in' | 'up' | 'reset'>(initialMode);
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
   const [email, setEmail] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [verificationEmail, setVerificationEmail] = useState('');
   const [resending, setResending] = useState(false);
   const [resent, setResent] = useState(false);
-  const { username, status, blocked } = useUsername(handle, { enabled: mode === 'up' && !verificationEmail });
+  const { username, status, blocked } = useUsername(handle, { enabled: features.social && mode === 'up' && !verificationEmail });
   const passwordInput = useRef<ComponentRef<typeof TextInput>>(null);
   const [password, setPassword] = useState('');
   const [resetSent, setResetSent] = useState(false);
   const [sendingReset, setSendingReset] = useState(false);
+  const nested = Boolean(invite || playerProfileTarget);
+
+  function switchTo(next: typeof mode) {
+    setMode(next);
+    setResetSent(false);
+    setFlash('');
+  }
 
   if (verificationEmail) {
     return (
-      <Card>
-        <Title>Check your email</Title>
-        <Lede>Open the verification link to finish creating your account.</Lede>
-        {resent ? <Hint>If confirmation is still needed, another link is on its way.</Hint> : null}
-        <Button label={resending ? 'Sending…' : 'Resend verification email'} disabled={resending} variant="secondary" onPress={async () => {
-          setResending(true);
-          setFlash('');
-          try {
-            await store.resendVerification(verificationEmail);
-            setResent(true);
-          } catch (error) {
-            setFlash(error instanceof Error ? error.message : 'Could not send another link.');
-          } finally {
-            setResending(false);
-          }
-        }} />
-        <Button label="Back to sign in" variant="ghost" onPress={() => { setVerificationEmail(''); setResent(false); setMode('in'); }} />
-        <Flash text={flash} />
-      </Card>
+      <Stack gap={24}>
+        <PageHeader nested={nested} title="Check your email" description={`Open the link sent to ${verificationEmail} to finish creating your account.`} />
+        <Flash tone="success" text={resent ? 'If confirmation is still needed, another link is on its way.' : ''} />
+        <AppFlash />
+        <Stack gap={12}>
+          <Button label={resending ? 'Sending…' : 'Resend email'} disabled={resending} variant="secondary" onPress={async () => {
+            setResending(true);
+            setFlash('');
+            try {
+              await store.resendVerification(verificationEmail);
+              setResent(true);
+            } catch (error) {
+              setFlash(error instanceof Error ? error.message : 'Couldn’t send another link.', { tone: 'danger' });
+            } finally {
+              setResending(false);
+            }
+          }} />
+          <Button label="Back to sign in" variant="plain" onPress={() => { setVerificationEmail(''); setResent(false); switchTo('in'); }} />
+        </Stack>
+      </Stack>
     );
   }
 
-  const form = (
-    <>
-      <View>
-        <Eyebrow>{mode === 'up' ? "Who's In" : 'Pickleball'}</Eyebrow>
-        <Title>{mode === 'reset' ? 'Reset password' : mode === 'up' ? 'Create your account' : title}</Title>
-        {mode !== 'up' ? <Lede>{mode === 'reset' ? "We'll email a link to choose a new one." : description}</Lede> : null}
-      </View>
+  const cannotSubmit = signingIn || (features.social && mode === 'up' && blocked);
+
+  function submit() {
+    if (cannotSubmit) return;
+    if (mode === 'in' && (!email.trim() || !password)) {
+      setFlash('Enter your email and password.', { tone: 'danger' });
+      return;
+    }
+    void authenticate(async () => {
+      if (mode !== 'up' || (features.social && !username)) return store.signIn(email, password);
+      const person = await store.signUp({
+        name, email, password, invite, playerProfileTarget,
+        ...(features.social && username ? { username } : {}),
+      });
+      setPassword('');
+      if (!person) setVerificationEmail(email.trim());
+      return person;
+    });
+  }
+
+  function sendReset() {
+    if (sendingReset) return;
+    setSendingReset(true);
+    setFlash('');
+    store.requestPasswordReset(email).then(() => setResetSent(true)).catch((error: unknown) => {
+      setFlash(error instanceof Error ? error.message : 'Couldn’t send the reset link.', { tone: 'danger' });
+    }).finally(() => setSendingReset(false));
+  }
+
+  const emailProps = {
+    label: 'Email', value: email, onChangeText: setEmail, placeholder: 'you@example.com',
+    keyboardType: 'email-address', autoCapitalize: 'none', autoComplete: 'email',
+  } as const;
+
+  return (
+    <Stack gap={24}>
+      <PageHeader nested={nested}
+        title={mode === 'reset' ? 'Reset password' : mode === 'up' ? 'Create an account' : title}
+        description={mode === 'reset' ? 'Enter your email to get a link for choosing a new password.' : mode === 'up' && !nested ? undefined : description} />
       {mode === 'reset' ? (
-        resetSent ? <Hint>If that email has an account, the link is on its way.</Hint> : (
-          <>
-            <Field label="Email" value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" />
-            <Button label={sendingReset ? 'Sending…' : 'Email the link'} disabled={sendingReset} onPress={() => {
-              setSendingReset(true);
-              setFlash('');
-              store.requestPasswordReset(email).then(() => setResetSent(true)).catch((error: unknown) => {
-                setFlash(error instanceof Error ? error.message : 'Could not send the reset link.');
-              }).finally(() => setSendingReset(false));
-            }} />
-          </>
-        )
+        <Stack gap={16}>
+          {resetSent ? <Notice tone="success">If that email has an account, a reset link is on its way.</Notice> : (
+            <Form><Field {...emailProps} returnKeyType="done" onSubmitEditing={sendReset} /></Form>
+          )}
+          <AppFlash />
+          {resetSent ? null : <Button label={sendingReset ? 'Sending…' : 'Send reset link'} disabled={sendingReset} onPress={sendReset} />}
+        </Stack>
       ) : (
-        <>
+        <Stack gap={16}>
+          <Form>
           {mode === 'up' ? (
             <>
-              <Field label="Display name" value={name} onChangeText={setName} placeholder="Jordan Smith" />
-              <UsernameField value={handle} onChangeText={setHandle} status={status} />
+              <Field label="Name" value={name} onChangeText={setName} placeholder="Jordan Smith" autoCapitalize="words" autoComplete="name" />
+              {features.social ? <UsernameField value={handle} onChangeText={setHandle} status={status} /> : null}
             </>
           ) : null}
-          <Field
-            label="Email address"
-            value={email}
-            onChangeText={setEmail}
-            placeholder="you@example.com"
-            keyboardType="email-address"
-            autoCapitalize="none"
-            returnKeyType="next"
-            submitBehavior="submit"
-            onSubmitEditing={() => passwordInput.current?.focus()}
-          />
-          {mode === 'up' ? <Hint>Your email is private and used for account security.</Hint> : null}
-          <Field
-            label="Password"
-            inputRef={passwordInput}
-            returnKeyType="done"
-            submitBehavior="blurAndSubmit"
-            value={password}
-            onChangeText={setPassword}
-            placeholder={mode === 'up' ? 'At least 6 characters' : 'Password'}
-            secureTextEntry={!showPassword}
-            autoCapitalize="none"
-            endControl={
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
-                onPress={() => setShowPassword((visible) => !visible)}
-                style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}
-              >
-                <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={22} color={colors.ink} />
-              </Pressable>
-            }
-          />
+          <Field {...emailProps} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => passwordInput.current?.focus()}
+            hint={mode === 'up' ? 'Kept private and used only for your account.' : undefined} />
+          <PasswordField key={mode} isNew={mode === 'up'} label="Password" inputRef={passwordInput} returnKeyType="done"
+            submitBehavior="blurAndSubmit" onSubmitEditing={submit} value={password} onChangeText={setPassword} placeholder="Required" />
+          </Form>
+          <AppFlash />
           <Button
             label={signingIn ? (mode === 'up' ? 'Creating account…' : 'Signing in…') : mode === 'up' ? 'Create account' : 'Sign in'}
-            disabled={signingIn || (mode === 'up' && blocked)}
-            onPress={() => authenticate(async () => {
-              if (mode !== 'up' || !username) return store.signIn(email, password);
-              const person = await store.signUp({ name, email, password, username, invite, playerProfileTarget });
-              setPassword('');
-              setShowPassword(false);
-              if (!person) setVerificationEmail(email.trim());
-              return person;
-            })}
+            disabled={cannotSubmit}
+            onPress={submit}
           />
-        </>
+        </Stack>
       )}
-      {mode === 'in' && store.supportsEmailVerification ? (
-        <Pressable accessibilityRole="button" disabled={signingIn} onPress={() => { setMode('reset'); setResetSent(false); setFlash(''); }}>
-          <Text style={textStyles.strong}>Forgot password?</Text>
-        </Pressable>
-      ) : null}
-      <Pressable accessibilityRole="button" disabled={signingIn} onPress={() => { setMode(mode === 'up' ? 'in' : mode === 'reset' ? 'in' : 'up'); setResetSent(false); setFlash(''); }}>
-        <Text style={textStyles.strong}>{mode === 'up' ? 'Already have an account? Sign in' : mode === 'reset' ? 'Back to sign in' : 'Create an account'}</Text>
-      </Pressable>
-      <Link href="/privacy" asChild>
-        <Pressable accessibilityRole="link" hitSlop={8}>
-          <Text style={textStyles.strong}>Privacy policy</Text>
-        </Pressable>
-      </Link>
-      <Flash text={flash} />
-      {mode === 'in' ? <DemoSignInButtons /> : null}
-    </>
+      <Stack gap={0}>
+        {mode === 'in' && store.supportsEmailVerification ? (
+          <TextButton center label="Forgot password?" disabled={signingIn} onPress={() => switchTo('reset')} />
+        ) : null}
+        <TextButton center disabled={signingIn} onPress={() => switchTo(mode === 'in' ? 'up' : 'in')}
+          label={mode === 'up' ? 'Already have an account? Sign in' : mode === 'reset' ? 'Back to sign in' : 'New here? Create an account'} />
+        <TextButton center link tone="secondary" label="Privacy policy" onPress={() => router.push('/privacy')} />
+      </Stack>
+      {mode === 'in' ? <DemoSignInButtons embedded /> : null}
+    </Stack>
   );
-  return mode === 'up' ? <Card>{form}</Card> : form;
 }
 
-export function DemoSignInButtons() {
+export function DemoSignInButtons({ embedded }: { embedded?: boolean }) {
   const { demoMode } = useApp();
   const { signingIn, signInAsDemo } = useSignIn();
   if (!demoMode) return null;
   return (
-    <View style={{ gap: 10 }}>
-      <SectionLabel>Demo people</SectionLabel>
-      <Hint>{`Tap a name, or sign in as ${demoEmail('Maya')} with password ${DEMO_PASSWORD}.`}</Hint>
-      {demoPeople.map(({ profile }) => (
-        <Button key={profile.id} label={profile.name} variant="secondary" disabled={signingIn} onPress={() => signInAsDemo(profile)} />
-      ))}
-    </View>
+    <Section title="Try a demo account" footer={`Or sign in as ${demoEmail('Maya')} with the password ${DEMO_PASSWORD}.`}>
+      {embedded ? null : <AppFlash />}
+      <List>
+        {demoPeople.map(({ profile, note }) => (
+          <ListItem key={profile.id} title={profile.name} subtitle={note} leading={<Avatar name={profile.name} />}
+            disabled={signingIn} onPress={() => signInAsDemo(profile)} />
+        ))}
+      </List>
+    </Section>
   );
 }
 
-export function DemoAccountSwitcher({ currentId }: { currentId: string }) {
+export function DemoAccountSwitcher({ currentId, note }: { currentId: string; note?: string }) {
   const { signingIn, signInAsDemo } = useSignIn();
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
-      <Hint>Try as</Hint>
-      {demoPeople.map(({ profile }) => {
-        const current = profile.id === currentId;
-        return (
-          <Pressable key={profile.id} accessibilityRole="button" disabled={signingIn || current} onPress={() => signInAsDemo(profile)}>
-            <Text style={current ? textStyles.strong : { ...textStyles.strong, color: colors.faint }}>{profile.name}</Text>
-          </Pressable>
-        );
-      })}
-    </View>
+    <Section title="Demo account" description={note}>
+      <Cluster>
+        {demoPeople.map(({ profile }) => {
+          const current = profile.id === currentId;
+          return (
+            <Chip key={profile.id} label={profile.name} accessibilityLabel={`Switch to ${profile.name}`} on={current}
+              disabled={signingIn} onPress={() => { if (!current) void signInAsDemo(profile); }} />
+          );
+        })}
+      </Cluster>
+    </Section>
   );
 }

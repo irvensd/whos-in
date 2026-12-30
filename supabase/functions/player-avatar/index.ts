@@ -1,5 +1,6 @@
 import jpeg from 'npm:jpeg-js@0.4.4';
 import { inspectAvatarJpeg, maxAvatarSize } from './jpeg.ts';
+import { isPlayerId, linkSeconds, photoBatch, photoLinks } from './links.ts';
 
 declare const Deno: {
   env: { get(key: string): string | undefined };
@@ -98,34 +99,52 @@ Deno.serve(async (request) => {
       return json({ ok: true });
     }
     if (!authorization) throw new RequestError('Sign in to continue.', 401);
-    const auth = await fetch(`${base}/auth/v1/user`, { headers: { apikey: anon, authorization } });
-    const user = auth.ok ? await auth.json() : null;
-    if (!user?.id || !user.email_confirmed_at) throw new RequestError('Sign in to continue.', 401);
+    const verify = async (): Promise<string | null> => {
+      const auth = await fetch(`${base}/auth/v1/user`, { headers: { apikey: anon, authorization } });
+      const user = auth.ok ? await auth.json() : null;
+      return user?.id && user.email_confirmed_at ? user.id : null;
+    };
 
     if (request.method === 'GET') {
+      const batch = query.get('targets');
       const target = query.get('target');
-      if (!target || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(target)) throw new RequestError('Photo unavailable.', 404);
-      const path = await rpc<string | null>('authorized_player_avatar', { viewer_id: user.id, target_id: target });
-      if (!path) throw new RequestError('Photo unavailable.', 404);
-      const signed = await fetch(`${base}/storage/v1/object/sign/${bucket}/${path}`, {
-        method: 'POST', headers: { ...privileged, 'content-type': 'application/json' },
-        body: JSON.stringify({ expiresIn: 60 }),
+      const targets = batch !== null ? photoBatch(batch) : isPlayerId(target) ? [target] : null;
+      if (!targets) {
+        if (!await verify()) throw new RequestError('Sign in to continue.', 401);
+        throw new RequestError('Photo unavailable.', batch !== null ? 400 : 404);
+      }
+      const links = await photoLinks(targets, {
+        verify,
+        authorize: (viewer, id) => rpc<string | null>('authorized_player_avatar', { viewer_id: viewer, target_id: id }),
+        sign: async (paths) => {
+          const signed = await fetch(`${base}/storage/v1/object/sign/${bucket}`, {
+            method: 'POST', headers: { ...privileged, 'content-type': 'application/json' },
+            body: JSON.stringify({ expiresIn: linkSeconds, paths }),
+          });
+          if (signed.status >= 500) throw new RequestError('Photo service unavailable.', 502);
+          if (!signed.ok) return [];
+          const result = await signed.json();
+          return Array.isArray(result) ? result : [];
+        },
       });
-      if (!signed.ok) throw new RequestError('Photo unavailable.', 404);
-      const { signedURL } = await signed.json();
-      if (typeof signedURL !== 'string' || !signedURL.startsWith('/object/sign/')) throw new RequestError('Photo unavailable.', 404);
-      return json({ storagePath: signedURL });
+      if (!links) throw new RequestError('Sign in to continue.', 401);
+      if (batch !== null) return json({ photos: links });
+      const storagePath = links[targets[0]];
+      if (!storagePath) throw new RequestError('Photo unavailable.', 404);
+      return json({ storagePath });
     }
 
+    const viewerId = await verify();
+    if (!viewerId) throw new RequestError('Sign in to continue.', 401);
     if (request.method !== 'POST' && request.method !== 'DELETE') throw new RequestError('Method unavailable.', 405);
     const revision = request.headers.get('x-profile-revision');
     if (!revision || !/^\d{1,9}$/.test(revision)) throw new RequestError('Reload your profile and try again.', 400);
     let path: string | null = null;
-    const args = { viewer_id: user.id, expected_revision: Number(revision) };
+    const args = { viewer_id: viewerId, expected_revision: Number(revision) };
     if (request.method === 'POST') {
       if (request.headers.get('content-type') !== 'image/jpeg') throw new RequestError('Choose a JPEG photo.', 400);
       const photo = await readPhoto(request);
-      path = `${user.id}/${crypto.randomUUID()}.jpg`;
+      path = `${viewerId}/${crypto.randomUUID()}.jpg`;
       await rpc('stage_player_avatar', { ...args, upload_path: path });
       const uploaded = await fetch(`${base}/storage/v1/object/${bucket}/${path}`, {
         method: 'POST', headers: { ...privileged, 'content-type': 'image/jpeg', 'cache-control': '0' },

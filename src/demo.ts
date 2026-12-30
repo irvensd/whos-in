@@ -9,19 +9,19 @@ export const DEMO_PASSWORD = 'demo';
 export const demoPeople: { profile: Profile; note: string }[] = [
   {
     profile: { id: 'demo_maya', name: 'Maya', venmo: 'maya', cashapp: 'maya', email: demoEmail('Maya') },
-    note: 'You created these groups. Open one, then Group settings, and hand this week to Robin.',
+    note: 'You host these groups. Hand this week to Robin in Group settings.',
   },
   {
     profile: { id: 'demo_jordan', name: 'Jordan', venmo: '', cashapp: '', email: demoEmail('Jordan') },
-    note: 'You can join a day. Public and private stays with Maya.',
+    note: 'You’re a player. Reply to a game or join another group.',
   },
   {
     profile: { id: 'demo_sam', name: 'Sam', venmo: '', cashapp: '', email: demoEmail('Sam') },
-    note: 'You can search and open Riverside open play. Tuesday night crew stays closed.',
+    note: 'Find Riverside open play in search. Tuesday night crew stays private.',
   },
   {
     profile: { id: 'demo_robin', name: 'Robin', venmo: '', cashapp: '', email: demoEmail('Robin') },
-    note: 'When Maya hands you this week, you can start the day, set the courts, and mark who paid.',
+    note: 'When Maya makes you host for the week, you can schedule games and record payments.',
   },
 ];
 

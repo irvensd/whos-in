@@ -335,10 +335,12 @@ export function applyGroupAction(group: Group, action: GroupAction, now = new Da
     case 'add-guest':
       return addGuest(group, action.actorId, action.name);
     case 'update-settings': {
-      requireWeekRunner(group, action.actorId);
+      // The creator keeps control of group settings while someone else runs the week.
       if (typeof action.settings?.venmo === 'string' || typeof action.settings?.cashapp === 'string' || typeof action.settings?.backupVenue === 'string'
         || action.settings?.homeLocation !== undefined || action.settings?.backupLocation !== undefined) {
         requireCreator(group, action.actorId);
+      } else {
+        requireWeekRunner(group, action.actorId);
       }
       return updateGroupSettings(group, action.settings);
     }
@@ -550,7 +552,7 @@ function toSummary(group: Group): GroupSummary {
 
 function requireValidSessionDraft(draft: SessionDraft) {
   const { fields, errors } = validateSessionDraft(draft);
-  if (!fields) throw new GroupError(Object.values(errors)[0] ?? 'Check the day details.');
+  if (!fields) throw new GroupError(Object.values(errors)[0] ?? 'Check the game details.');
   return fields;
 }
 

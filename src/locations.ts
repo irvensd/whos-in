@@ -64,6 +64,28 @@ export function directionsUrl(location: VenueLocation | undefined, provider: 'ap
     : 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(destination);
 }
 
+/** Directions for any venue. A venue saved by name alone is looked up in maps by that name. */
+export function anyDirectionsUrl(location: VenueLocation | undefined, provider: 'apple' | 'google'): string | null {
+  const exact = directionsUrl(location, provider);
+  if (exact) return exact;
+  const place = [location?.name?.trim(), venueAddress(location)].filter(Boolean).join(', ');
+  if (!place || /^(venue )?tbd$/i.test(place)) return null;
+  return provider === 'apple'
+    ? 'https://maps.apple.com/?daddr=' + encodeURIComponent(place)
+    : 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(place);
+}
+
+/**
+ * The location to save for a one-field venue. Leaving the name unchanged keeps any saved address.
+ * A new name replaces a saved location, and stays plain text when there was none.
+ */
+export function simpleLocation(name: string, saved: VenueLocation | null | undefined): VenueLocation | null | undefined {
+  if (saved === undefined) return undefined;
+  const next = name.trim();
+  if (saved && saved.name.trim() === next) return saved;
+  return next ? { name: next } : null;
+}
+
 export function homeLocation(group: Pick<Group, 'venue' | 'settings'>): VenueLocation | undefined {
   const label = group.venue?.trim() || group.settings.defaultVenue?.trim();
   return group.settings.homeLocation ?? (label ? { name: label } : undefined);
@@ -100,10 +122,17 @@ export function recentLocations(group: Group): VenueLocation[] {
     }).slice(0, 8);
 }
 
+const clockFormats = new Map<string, Intl.DateTimeFormat>();
+
 export function venueClock(now: Date, timeZone?: string): string {
   if (timeZone) {
-    const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now);
+    let format = clockFormats.get(timeZone);
+    if (!format) {
+      format = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+      clockFormats.set(timeZone, format);
+    }
+    const parts = format.formatToParts(now);
     const byType = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
     return `${byType.year}-${byType.month}-${byType.day}T${byType.hour}:${byType.minute}`;
   }

@@ -1,59 +1,46 @@
 import { recentLocations } from '../../../src/locations';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ScrollView } from 'react-native';
+import { useLocalSearchParams } from 'expo-router';
+import { AppFlash } from '../../../src/components/AppFlash';
+import { GroupLoadScreen, RestrictedScreen } from '../../../src/components/GroupLoadNotice';
+import { leaveSheet } from '../../../src/components/navigation';
 import { SessionForm } from '../../../src/components/SessionForm';
-import { Button, Flash, Lede, Screen } from '../../../src/components/ui';
+import { Lede, Page } from '../../../src/components/ui';
 import { useApp } from '../../../src/context';
 import { isCreator, canRunWeek, weekDelegate } from '../../../src/groups';
 import { newSessionDraft } from '../../../src/logic';
 
 export default function NewGroupSessionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const router = useRouter();
-  const { store, state, flash, setFlash } = useApp();
+  const { store, state, ready, setFlash } = useApp();
   const group = state.groups.find((item) => item.id === id);
   const profile = state.profile;
 
-  if (!group || !profile) {
-    return (
-      <Screen>
-        <Lede>That group isn't on this phone yet.</Lede>
-        <Button label="Home" onPress={() => router.replace('/')} />
-      </Screen>
-    );
-  }
+  if (!group || !profile) return <GroupLoadScreen issue={ready ? 'missing' : undefined} retrying={false} retry={() => undefined} />;
 
   const delegate = weekDelegate(group);
   if (!canRunWeek(group, profile.id)) {
-    return (
-      <Screen>
-        <Lede>{delegate ? `${delegate.name} has this week, until Sunday.` : 'The host schedules the games.'}</Lede>
-        <Button label="Back" onPress={() => router.back()} />
-      </Screen>
-    );
+    return <RestrictedScreen message={delegate ? `${delegate.name} is hosting this week, until Sunday.` : 'Only the host can schedule games.'} />;
   }
 
   return (
-    <Screen>
-      <ScrollView showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingTop: 8, paddingBottom: 40, gap: 14 }}>
-        <Lede>Everyone in {group.name} will see this and can mark themselves in.</Lede>
-        <Flash text={flash} />
-        <SessionForm
-          recents={recentLocations(group)}
-          canSaveHomeCourt={isCreator(group, profile.id)}
-          initial={{ ...newSessionDraft({ ...group.settings, defaultVenue: group.venue || group.settings.defaultVenue }), ...(group.settings.homeLocation ? { location: group.settings.homeLocation } : {}) }}
-          submitLabel="Schedule game"
-          onSubmit={async (draft) => {
-            try {
-              const created = await store.createSession(group.id, { ...draft, ...(draft.location ? { venueTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}) });
-              setFlash('Game scheduled.', { nextScreen: true });
-              router.replace(`/group/${group.id}/session/${created.id}`);
-            } catch (error) {
-              setFlash(error instanceof Error ? error.message : 'Could not schedule the game.');
-            }
-          }}
-        />
-      </ScrollView>
-    </Screen>
+    <Page>
+    <Lede>{`Everyone in ${group.name} will see this game and can reply.`}</Lede>
+    <SessionForm
+      recents={recentLocations(group)}
+      canSaveHomeCourt={isCreator(group, profile.id)}
+      initial={{ ...newSessionDraft({ ...group.settings, defaultVenue: group.venue || group.settings.defaultVenue }), ...(group.settings.homeLocation ? { location: group.settings.homeLocation } : {}) }}
+      submitLabel="Schedule game"
+      feedback={<AppFlash />}
+      onSubmit={async (draft) => {
+        try {
+          const created = await store.createSession(group.id, { ...draft, ...(draft.location ? { venueTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}) });
+          setFlash('Game scheduled.', { nextScreen: true, tone: 'success' });
+          leaveSheet(`/group/${group.id}/session/${created.id}`);
+        } catch (error) {
+          setFlash(error instanceof Error ? error.message : 'Couldn’t schedule the game.', { tone: 'danger' });
+        }
+      }}
+    />
+    </Page>
   );
 }
