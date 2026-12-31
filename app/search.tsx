@@ -10,7 +10,9 @@ type SearchResult = {
   accountId: string;
   query: string;
   groups: GroupSummary[];
+  nextPage?: number | null;
   error?: string;
+  more?: 'loading' | 'failed';
 };
 
 export default function SearchScreen() {
@@ -29,9 +31,9 @@ export default function SearchScreen() {
     let cancel = false;
     const timer = setTimeout(() => store
       .search(query)
-      .then((groups) => {
+      .then(({ groups, nextPage }) => {
         if (!cancel) {
-          setFound({ accountId: profileId, query, groups });
+          setFound({ accountId: profileId, query, groups, nextPage });
         }
       })
       .catch((error: unknown) => {
@@ -50,12 +52,27 @@ export default function SearchScreen() {
     };
   }, [attempt, query, store, profileId]);
 
+  async function showMore() {
+    if (!current || current.nextPage == null || current.more === 'loading') return;
+    const pending: SearchResult = { ...current, more: 'loading' };
+    // A newer search replaces this result, and then the late page is dropped.
+    const finish = (next: SearchResult) => setFound((latest) => latest === pending ? next : latest);
+    setFound(pending);
+    try {
+      const { groups, nextPage } = await store.search(current.query, current.nextPage);
+      const shown = new Set(current.groups.map((group) => group.id));
+      finish({ ...current, more: undefined, nextPage, groups: [...current.groups, ...groups.filter((group) => !shown.has(group.id))] });
+    } catch {
+      finish({ ...current, more: 'failed' });
+    }
+  }
+
   if (!ready) return <Loading full />;
   if (!profileId) return <SignInRequiredScreen message="Sign in to find groups." />;
 
   return (
     <Page>
-      <SearchField label="Search by name or court" value={query} onChangeText={setQuery} />
+      <SearchField label="Search by name or court" value={query} onChangeText={setQuery} maxLength={100} />
       {!loading && current?.error ? (
         <ErrorState message={current.error} onRetry={() => {
           setFound(undefined);
@@ -83,6 +100,12 @@ export default function SearchScreen() {
             ))}
           </List>
         </Section>
+      ) : null}
+      {!loading && current?.more === 'failed' ? (
+        <ErrorState message="Couldn't load more groups. Check your connection." onRetry={() => { void showMore(); }} />
+      ) : !loading && current?.nextPage != null ? (
+        <Button label={current.more === 'loading' ? 'Loading…' : 'Show more groups'} variant="secondary"
+          disabled={current.more === 'loading'} onPress={() => { void showMore(); }} />
       ) : null}
     </Page>
   );

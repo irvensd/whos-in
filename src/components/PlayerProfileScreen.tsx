@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image, type ImageRef } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
 import * as Linking from 'expo-linking';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, Platform, View } from 'react-native';
 import { useApp } from '../context';
 import { publicInviteOrigin } from '../invites';
@@ -20,10 +20,6 @@ import {
   Avatar, Badge, Button, Cluster, Confirm, confirmNatively, Disclosure, ErrorState, Flash, List, ListItem,
   Loading, Notice, Page, Row, Section, Stack, Text, TextButton,
 } from './ui';
-
-export function ProfileScroll({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
-  return <Page footer={footer}>{children}</Page>;
-}
 
 type ProfileState = { profile: PlayerProfile | null; error: string } | null;
 
@@ -78,10 +74,27 @@ export function ProfileLoadNotice({ error, retry }: { error?: string; retry?: ()
   return <UnavailableScreen icon="person-outline" title="Profile unavailable" message={error} />;
 }
 
-export function PlayerAvatar({ profile, preview, size = tokenSize.avatarLarge }: {
+/** The version of your own photo, checked again when the screen or the app comes back into view. */
+export function useOwnPhoto(enabled: boolean) {
+  const { store, online } = useApp();
+  const read = store.players.ownPhoto;
+  const version = useSyncExternalStore(store.players.subscribe, read, read);
+  useFocusEffect(useCallback(() => {
+    if (!enabled || !online) return undefined;
+    // A failed check keeps what is already showing.
+    const refresh = () => { store.refreshOwnProfile().catch(() => undefined); };
+    refresh();
+    const foreground = AppState.addEventListener('change', (next) => { if (next === 'active') refresh(); });
+    return () => foreground.remove();
+  }, [enabled, online, store]));
+  return enabled ? version : null;
+}
+
+export function PlayerAvatar({ profile, preview, size = tokenSize.avatarLarge, decorative }: {
   profile: Pick<PlayerProfile, 'id' | 'name'> & { details?: { avatarVersion: string | null } };
   preview?: string;
   size?: number;
+  decorative?: boolean;
 }) {
   const { store } = useApp();
   const { id } = profile;
@@ -110,8 +123,8 @@ export function PlayerAvatar({ profile, preview, size = tokenSize.avatarLarge }:
   const { colors } = useTheme();
   if (!source) return <Avatar name={profile.name} diameter={size} />;
   return (
-    <View style={{ width: size, height: size, borderRadius: radius.full, backgroundColor: colors.fill, overflow: 'hidden' }}>
-      <Image accessibilityLabel={`Photo of ${profile.name}`} style={{ width: size, height: size }} source={source}
+    <View aria-hidden={decorative} style={{ width: size, height: size, borderRadius: radius.full, backgroundColor: colors.fill, overflow: 'hidden' }}>
+      <Image accessibilityLabel={decorative ? undefined : `Photo of ${profile.name}`} style={{ width: size, height: size }} source={source}
         contentFit="cover" loading="eager" onError={() => setFailedUri(preview ?? '')} />
     </View>
   );

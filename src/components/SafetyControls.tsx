@@ -3,7 +3,7 @@ import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import { useApp } from '../context';
 import { SignInRequiredScreen, UnavailableScreen } from './GroupLoadNotice';
-import { ErrorState, Loading, Page, RadioList } from './ui';
+import { ErrorState, Loading, Page } from './ui';
 
 export function SafetyGate({ children, reports = false }: { children: ReactNode; reports?: boolean }) {
   const { ready, state, store } = useApp();
@@ -69,13 +69,4 @@ export function SafetyLoading({ error, retry }: { error: string; retry: () => vo
 
 export function safetyError(error: unknown) {
   return error instanceof Error ? error.message : 'Something went wrong. Try again.';
-}
-
-export function Options<T extends string>({ label, selected, options, onSelect }: {
-  label: string;
-  selected: T | null;
-  options: readonly { value: T; label: string }[];
-  onSelect: (value: T) => void;
-}) {
-  return <RadioList label={label} options={options} value={selected} onChange={onSelect} />;
 }

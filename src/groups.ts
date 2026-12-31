@@ -1,4 +1,4 @@
-import type { AppState, Group, GroupSummary, GroupVisibility, LocalState, ManualPaymentMethod, Member, PaymentRecord, Player, Profile, RsvpReply, RsvpStatus, Session, SessionDraft, Settings } from './types';
+import type { AppState, Group, GroupSearchPage, GroupSummary, GroupVisibility, LocalState, ManualPaymentMethod, Member, PaymentRecord, Player, Profile, RsvpReply, RsvpStatus, Session, SessionDraft, Settings } from './types';
 import { isManualPaymentMethod, legacyPayments, paymentRecords, playerPayment } from './payments';
 import {
   applyRsvp,
@@ -195,6 +195,14 @@ export function searchGroups(groups: Group[], query: string, memberId: string): 
     })
     .map((group) => toSummary(group))
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export const SEARCH_PAGE_SIZE = 30;
+
+export function searchPage(groups: GroupSummary[], page: number): GroupSearchPage {
+  const start = Math.max(0, Math.floor(page) || 0) * SEARCH_PAGE_SIZE;
+  const end = start + SEARCH_PAGE_SIZE;
+  return { groups: groups.slice(start, end), nextPage: groups.length > end ? end / SEARCH_PAGE_SIZE : null };
 }
 
 function clearDelegate(settings: Settings, actorId: string): Settings {

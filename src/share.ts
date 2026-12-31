@@ -1,6 +1,5 @@
 import { isRunningInExpoGo } from 'expo';
 import * as Clipboard from 'expo-clipboard';
-import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import * as Linking from 'expo-linking';
 import * as Sharing from 'expo-sharing';
@@ -74,27 +73,4 @@ export async function addToCalendar(event: CalendarEvent): Promise<string> {
   } catch {
     return 'Couldn’t add this game to your calendar.';
   }
-}
-
-export async function exportRosterFile(json: string): Promise<string> {
-  const file = new File(Paths.cache, 'whos-in-roster.json');
-  file.write(json);
-  if (await Sharing.isAvailableAsync()) {
-    await Sharing.shareAsync(file.uri, {
-      mimeType: 'application/json',
-      dialogTitle: 'Export roster',
-      UTI: 'public.json',
-    });
-    return 'Roster file ready to share.';
-  }
-  return copyText(json);
-}
-
-export async function pickRosterFile(): Promise<string | null> {
-  const result = await DocumentPicker.getDocumentAsync({
-    type: 'application/json',
-    copyToCacheDirectory: true,
-  });
-  if (result.canceled || !result.assets?.[0]) return null;
-  return new File(result.assets[0].uri).text();
 }

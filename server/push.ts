@@ -1,7 +1,7 @@
 import { effectiveLocation, locationKey } from '../src/locations';
 import { randomUUID } from 'node:crypto';
 import { isMember } from '../src/groups';
-import { gameSchedule, gameVenue } from '../src/schedule';
+import { gameSchedule } from '../src/schedule';
 import type { Group, RsvpStatus } from '../src/types';
 import { gameAlertChannel, type GameAlertData } from '../src/notification-data';
 import type { StoredAccountSession } from './sessions';

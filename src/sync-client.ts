@@ -5,7 +5,7 @@ import type { InvitePreview, InviteTarget } from './invites';
 import type { PlayerAction, PlayerDirectory, PlayerIdentity, PlayerReport, PlayerSafety, ReportReason, SafetyPreferences } from './people';
 import type { DiscoveryPage, DiscoveryQuery } from './player-discovery';
 import type { EligibleInvitationGroup, GroupInvitationHistory, GroupInvitationInbox, GroupInviteDecision, GroupInviteStatus } from './group-invitations';
-import type { AccountSession, AppState, Group, GroupSummary, GroupVisibility, Profile, ProfileUpdate, RegistrationInput } from './types';
+import type { AccountSession, AppState, Group, GroupSearchPage, GroupSummary, GroupVisibility, Profile, ProfileUpdate, RegistrationInput } from './types';
 
 export class SyncError extends Error {
   constructor(message: string, readonly status?: number) {
@@ -32,7 +32,7 @@ export type GroupInvitationClient = {
 
 export type SyncClient = {
   list(token: string): Promise<Group[]>;
-  search(query: string, token: string): Promise<GroupSummary[]>;
+  search(query: string, token: string, page?: number): Promise<GroupSearchPage>;
   open(groupId: string, token: string): Promise<Group>;
   createGroup(input: GroupCreationInput, token: string): Promise<Group>;
   locationsAvailable?(extended: boolean | undefined, token: string): Promise<boolean>;
@@ -141,11 +141,11 @@ export function httpSync(baseUrl: string): SyncClient {
       const body = await request<{ groups: Group[] }>('/groups', token);
       return body.groups || [];
     },
-    async search(query, token) {
-      const body = await request<{ groups: GroupSummary[] }>(
-        `/groups/search?q=${encodeURIComponent(query)}`, token,
+    async search(query, token, page = 0) {
+      const body = await request<{ groups?: GroupSummary[]; nextPage?: number | null }>(
+        `/groups/search?q=${encodeURIComponent(query)}&page=${page}`, token,
       );
-      return body.groups || [];
+      return { groups: body.groups || [], nextPage: body.nextPage ?? null };
     },
     async open(groupId, token) {
       const body = await request<{ group: Group }>(`/groups/${encodeURIComponent(groupId)}`, token);

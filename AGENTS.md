@@ -14,9 +14,10 @@ Use `bunx` instead of `npx` if the project uses bun (`bun.lock` present).
 
 ```bash
 npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
-npx expo start              # start the dev server
-npx expo lint               # lint
-npx tsc --noEmit            # typecheck
+npm start                   # start the dev server for Expo Go (npm run start:dev for a development build)
+npm run lint                # lint the app, the local server and the Edge Functions
+npm run typecheck           # typecheck the app and the local server
+npm test                    # run tests
 npx expo-doctor             # diagnose dependency and config issues
 npx expo install --fix      # fix incompatible package versions
 ```
@@ -27,9 +28,13 @@ After each implementation, start or reuse the Expo Go preview and open its scann
 
 ## Navigation & Routing
 
-- Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.
+- Use **Expo Router** for all navigation. Routes live in `app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) in `src/`.
 - Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
 - Docs: https://docs.expo.dev/router/introduction.md
+
+## Design
+
+- Build screens from the shared components in `src/components/ui/` and the tokens in `src/theme.ts`. The rules are in `docs/design-system.md`, and `src/theme.test.ts` enforces them.
 
 ## Building with EAS
 

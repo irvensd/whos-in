@@ -139,6 +139,8 @@ export type GroupSummary = {
   nextWhen: string;
 };
 
+export type GroupSearchPage = { groups: GroupSummary[]; nextPage: number | null };
+
 export type LocalState = {
   version: 2;
   profile: Profile | null;
@@ -160,11 +162,6 @@ export type SessionDraft = {
   totalCost: number | string;
   splitMode: SplitMode;
   fixedPerPlayer: number | string;
-};
-
-export type RosterImport = {
-  players: Player[];
-  settings: Settings | null;
 };
 
 export type KeyValueStorage = {

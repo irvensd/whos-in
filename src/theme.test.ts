@@ -28,7 +28,7 @@ const files = [...uiFiles(join(root, 'app')), ...uiFiles(join(root, 'src', 'comp
   .map((path) => ({ name: relative(root, path).replace(/\\/g, '/'), source: readFileSync(path, 'utf8') }));
 
 function offenders(pattern: RegExp, skip: string[] = []) {
-  return files.filter(({ name }) => !skip.includes(name))
+  return files.filter(({ name }) => !skip.some((allowed) => name.startsWith(allowed)))
     .flatMap(({ name, source }) => (source.match(pattern) ?? []).map((match) => `${name}: ${match}`));
 }
 
@@ -95,7 +95,7 @@ describe('screens and components', () => {
   });
 
   it('build controls from the shared components', () => {
-    expect(offenders(/<(Pressable|TextInput|TouchableOpacity|ActivityIndicator|Switch|ScrollView)\b|@expo\/vector-icons/g, ['src/components/ui.tsx', 'src/components/motion.tsx'])).toEqual([]);
+    expect(offenders(/<(Pressable|TextInput|TouchableOpacity|ActivityIndicator|Switch|ScrollView)\b|@expo\/vector-icons/g, ['src/components/ui/', 'src/components/motion.tsx'])).toEqual([]);
   });
 
   it('keep scrollbars visible and text untruncated', () => {

@@ -1,6 +1,6 @@
 # Who's In design system
 
-Who's In should feel like a native iPhone app. The values live in `src/theme.ts`, the components in `src/components/ui.tsx`, navigation in `src/components/navigation.tsx`, and motion in `src/components/motion.tsx`. `src/theme.test.ts` fails when a screen steps outside them.
+Who's In should feel like a native iPhone app. The values live in `src/theme.ts`, the components in `src/components/ui/`, navigation in `src/components/navigation.tsx`, and motion in `src/components/motion.tsx`. `src/theme.test.ts` fails when a screen steps outside them.
 
 ## Principles
 
@@ -34,14 +34,14 @@ The app follows the system appearance. `palettes.light` and `palettes.dark` shar
 | `danger` | Errors, canceled, destructive actions |
 | `neutral` | Out, no reply, general information |
 
-`avatarColor(name)` gives each person and group one color everywhere.
+`avatarColor(name)` gives each person and group one color everywhere. The account button at the top of each tab shows your profile photo, or your initials when there isn't one.
 
 ## Type, spacing, and shape
 
 - System font with the iOS Dynamic Type scale. Row titles and field text are 17-point body. Section headings are title 3.
 - No all-caps labels and no small labels above titles.
 - Spacing: 0, 2, 4, 8, 12, 16, 20, 24, 32, 48. Use `gap` on the container.
-- Radii: 8 for small marks, 14 for the court and inner controls, 24 for grouped surfaces, full for buttons, chips, search, and avatars.
+- Radii: 14 for the court and inner controls, 24 for grouped surfaces, full for buttons, chips, search, and avatars.
 - Content is flat. Shadows appear only on a selected segment and on floating overlays.
 
 ## Components

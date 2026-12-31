@@ -7,17 +7,18 @@ import { radius, size, space } from '../theme';
 import { themedStyles } from '../use-theme';
 import { useInvitationCount } from './GroupInvitationControls';
 import { barElements, nativeBar, shownActions, type BarActions } from './navigation';
-import { Avatar, IconButton, Tappable, Text, useContentStyle } from './ui';
+import { PlayerAvatar, useOwnPhoto } from './PlayerProfileScreen';
+import { IconButton, Tappable, Text, useContentStyle } from './ui';
 
 type Props = { title: string; wide?: boolean; actions?: BarActions };
 
 /** The top of each tab: screen actions, invitations, and the way into your account. */
 export function MainHeader(props: Props) {
   const profile = useApp().state.profile;
-  return profile ? <Header key={profile.id} {...props} name={profile.name} /> : null;
+  return profile ? <Header key={profile.id} {...props} id={profile.id} name={profile.name} /> : null;
 }
 
-function Header({ title, wide, actions = [], name }: Props & { name: string }) {
+function Header({ title, wide, actions = [], id, name }: Props & { id: string; name: string }) {
   const router = useRouter();
   const { top } = useSafeAreaInsets();
   const styles = useStyles();
@@ -25,6 +26,8 @@ function Header({ title, wide, actions = [], name }: Props & { name: string }) {
   const count = useInvitationCount();
   const accountLabel = features.social ? 'Your profile' : 'Account settings';
   const openAccount = () => router.push(features.social ? '/profile' : '/you');
+  const avatarVersion = useOwnPhoto(features.social);
+  const avatar = <PlayerAvatar decorative profile={{ id, name, details: { avatarVersion } }} size={nativeBar ? size.compact : size.touch} />;
   const all: BarActions = [
     ...actions,
     count !== null && { label: count ? `Invitations (${count})` : 'Invitations', icon: 'mail-outline', badge: count, onPress: () => router.push('/invitations') },
@@ -36,7 +39,7 @@ function Header({ title, wide, actions = [], name }: Props & { name: string }) {
         {barElements(all)}
         <Stack.Toolbar.View hidesSharedBackground separateBackground>
           <Tappable label={accountLabel} style={styles.account} feedback="scale" onPress={openAccount}>
-            <Avatar name={name} diameter={size.compact} />
+            {avatar}
           </Tappable>
         </Stack.Toolbar.View>
       </Stack.Toolbar>
@@ -58,7 +61,7 @@ function Header({ title, wide, actions = [], name }: Props & { name: string }) {
           </View>
         ) : null)}
         <Tappable label={accountLabel} style={styles.account} feedback="scale" onPress={openAccount}>
-          <Avatar name={name} diameter={size.touch} />
+          {avatar}
         </Tappable>
       </View>
     </View>

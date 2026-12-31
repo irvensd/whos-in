@@ -111,6 +111,31 @@ describe('remembered profiles', () => {
   });
 });
 
+describe('your own photo', () => {
+  const alex: PlayerIdentity = { id: 'alex', name: 'Alex', username: 'alex', avatarVersion: 'one.jpg' };
+
+  it('stays through other changes and follows what your profile says', async () => {
+    const { cache, wait } = setup();
+    const seen: (string | null)[] = [];
+    cache.subscribe(() => seen.push(cache.ownPhoto()));
+    cache.rememberProfile(profileOf(maya));
+    expect(cache.ownPhoto()).toBeNull();
+    cache.rememberProfile(profileOf(alex));
+    expect(seen).toContain('one.jpg');
+    await Promise.all(Array.from({ length: 45 }, (_, index) => cache.loadPhoto(`p${index}`, 'one.jpg')));
+    cache.invalidate();
+    wait(recallMs);
+    expect(cache.ownPhoto()).toBe('one.jpg');
+    expect(cache.ownPhotoIsFresh()).toBe(false);
+    expect(cache.photo('alex', 'one.jpg')).toContain('/alex/');
+    cache.rememberProfile(profileOf({ ...alex, avatarVersion: undefined }));
+    expect(seen.at(-1)).toBeNull();
+    cache.rememberProfile(profileOf(alex));
+    cache.setViewer('blair');
+    expect(cache.ownPhoto()).toBeNull();
+  });
+});
+
 describe('store', () => {
   async function signedIn(overrides: Partial<SyncClient>) {
     const me = { id: 'alex', name: 'Alex', username: 'alex', venmo: '', cashapp: '' };
@@ -156,6 +181,27 @@ describe('store', () => {
     playerProfile.mockRejectedValueOnce(new SyncError('Unavailable.', 404));
     await expect(store.playerProfile('maya')).rejects.toThrow('Unavailable.');
     expect(store.players.profile('maya')).toBeNull();
+  });
+
+  it('loads your own photo once and updates it when you change it', async () => {
+    const alex: PlayerIdentity = { id: 'alex', name: 'Alex', username: 'alex', avatarVersion: 'one.jpg' };
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const playerProfile = jest.fn(async () => { await gate; return profileOf(alex); });
+    const store = await signedIn({
+      profilePhotos: true, playerProfile,
+      actOnPeople: async () => directoryOf(maya),
+      savePlayerAvatar: async () => profileOf({ ...alex, avatarVersion: undefined }),
+    });
+    const loads = [store.refreshOwnProfile(), store.refreshOwnProfile()];
+    await store.actOnPeople({ type: 'request', playerId: 'maya' });
+    release();
+    await Promise.all(loads);
+    await store.refreshOwnProfile();
+    expect(playerProfile).toHaveBeenCalledTimes(2);
+    expect(store.players.ownPhoto()).toBe('one.jpg');
+    await store.savePlayerAvatar(null, 1);
+    expect(store.players.ownPhoto()).toBeNull();
   });
 
   it('has the new connections list ready when screens hear about a change', async () => {

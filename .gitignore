@@ -45,3 +45,4 @@ agent-tools
 server/data.json
 server/data.json.tmp
 server/staging-data/
+supabase/.temp/

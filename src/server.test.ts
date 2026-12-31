@@ -567,7 +567,7 @@ describe('group server', () => {
       await expect(sync.open(group.id, player.token)).rejects.toMatchObject({ status: 403 });
       await expect(sync.joinOpen(group.id, player.token)).rejects.toMatchObject({ status: 403 });
       await expect(sync.list(player.token)).resolves.toEqual([]);
-      await expect(sync.search('Tuesday', player.token)).resolves.toEqual([]);
+      await expect(sync.search('Tuesday', player.token)).resolves.toEqual({ groups: [], nextPage: null });
       await expect(sync.join('NOPE00', player.token)).rejects.toThrow(/no group/i);
 
       await sync.join(group.code, player.token);
@@ -608,7 +608,7 @@ describe('group server', () => {
       await sync.act(group.id, { type: 'rsvp', sessionId: game.id, memberId: host.profile.id, status: 'in' }, host.token);
       await sync.act(group.id, { type: 'record-payment', sessionId: game.id, memberId: host.profile.id, method: 'cash', amountCents: 800 }, host.token);
 
-      const found = await sync.search('park', player.token);
+      const { groups: found } = await sync.search('park', player.token);
       expect(found.map((item) => item.id)).toContain(group.id);
       const preview = await sync.open(group.id, player.token);
       expect(preview).toMatchObject({ code: '', members: [], settings: { venmo: '', cashapp: '' } });
@@ -856,7 +856,7 @@ describe('group server', () => {
       expect(kept.members[0].role).toBe('organizer');
       await sync.deleteAccount(player.token);
       const outsider = await register(sync, { name: 'Casey', email: 'casey@example.com', password: 'secret3' });
-      expect(await sync.search('Tuesday', outsider.token)).toEqual([]);
+      expect((await sync.search('Tuesday', outsider.token)).groups).toEqual([]);
     });
   });
 

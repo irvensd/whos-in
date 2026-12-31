@@ -13,11 +13,9 @@ export const unstable_settings = { anchor: '(tabs)' };
 function WebAccessibility() {
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return undefined;
-    const style = document.getElementById('whosin-web-styles') ? null : document.createElement('style');
-    if (style) {
-      style.textContent = webStyles;
-      document.head.appendChild(style);
-    }
+    const style = document.createElement('style');
+    style.textContent = webStyles;
+    document.head.appendChild(style);
     // Screens behind the current one stay mounted on web. Keep keyboard focus out of them.
     const syncHidden = (node: Element) => {
       if (!(node instanceof HTMLElement)) return;
@@ -42,7 +40,7 @@ function WebAccessibility() {
     observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-hidden'] });
     return () => {
       observer.disconnect();
-      style?.remove();
+      style.remove();
     };
   }, []);
   return null;

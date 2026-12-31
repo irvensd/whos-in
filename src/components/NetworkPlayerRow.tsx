@@ -7,14 +7,13 @@ import { ListItem } from './ui';
 
 export function NetworkPlayerRow({
   player, action, children, link = true,
-  trailing, value, meta, accessibilityLabel, checked, disabled, onPress,
+  trailing, meta, accessibilityLabel, checked, disabled, onPress,
 }: {
   player: PlayerIdentity;
   action?: ReactNode;
   children?: ReactNode;
   link?: boolean;
   trailing?: ReactNode;
-  value?: string;
   meta?: string;
   accessibilityLabel?: string;
   checked?: boolean;
@@ -27,13 +26,12 @@ export function NetworkPlayerRow({
   const press = onPress ?? (link && !selecting
     ? () => router.push({ pathname: '/profile/[playerId]', params: { playerId: player.id } })
     : undefined);
-  const label = accessibilityLabel ?? [player.name, description, meta, value].filter(Boolean).join(', ');
+  const label = accessibilityLabel ?? [player.name, description, meta].filter(Boolean).join(', ');
   return (
     <ListItem
       title={player.name}
       subtitle={description || undefined}
       meta={meta}
-      value={value}
       leading={<PlayerAvatar profile={{ id: player.id, name: player.name, details: { avatarVersion: player.avatarVersion ?? null } }} size={size.avatar} />}
       trailing={trailing}
       accessory={action}

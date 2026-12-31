@@ -4,7 +4,7 @@ import { isDemoProfile } from './demo';
 import { applyGroupAction, emptyLocal, isMember, type GroupCommand, type GroupDefaults, type GroupModerationAction } from './groups';
 import { STORAGE_KEY, emptyState } from './logic';
 import { cacheOwnPaymentStatus } from './payments';
-import { claimableUsername, normalizeUsername, usernameClaimHelp, usernameHelp, type PlayerAction, type PlayerDirectory, type PlayerIdentity, type ReportReason, type SafetyPreferences } from './people';
+import { claimableUsername, usernameClaimHelp, type PlayerAction, type PlayerDirectory, type PlayerIdentity, type ReportReason, type SafetyPreferences } from './people';
 import type { DiscoveryQuery } from './player-discovery';
 import { sendInvitations, type GroupInviteDecision } from './group-invitations';
 import { isSyncUnavailable, SyncError, type GroupCreationInput, type SyncClient } from './sync-client';
@@ -97,6 +97,8 @@ export function createStore<Photo = never>(storage: KeyValueStorage, client: Syn
     if (era === players.era()) remember(value);
     return value;
   }
+
+  let ownProfileLoad: { session: SavedSession; result: Promise<void> } | null = null;
 
   function invalidatePeople(remember?: () => void) {
     players.invalidate();
@@ -413,8 +415,8 @@ export function createStore<Photo = never>(storage: KeyValueStorage, client: Syn
         return result;
       },
     } : undefined,
-    async search(query: string) {
-      return withSession((token) => client.search(query, token));
+    async search(query: string, page = 0) {
+      return withSession((token) => client.search(query, token, page));
     },
     profileScope: key,
     supportsProfilePhotos: client.profilePhotos,
@@ -465,6 +467,24 @@ export function createStore<Photo = never>(storage: KeyValueStorage, client: Syn
         throw error;
       }
     },
+    /** Keeps your own photo current. Overlapping calls share one request. */
+    refreshOwnProfile(): Promise<void> {
+      const active = session;
+      if (!active || !client.profilePhotos || players.ownPhotoIsFresh()) return Promise.resolve();
+      if (ownProfileLoad?.session === active) return ownProfileLoad.result;
+      const load = async () => {
+        // A change to someone else's data can drop the first answer, so ask once more.
+        for (let attempt = 0; attempt < 2 && session === active && !players.ownPhotoIsFresh(); attempt += 1) {
+          await recalling((token) => client.playerProfile(null, token), players.rememberProfile);
+        }
+      };
+      const current = {
+        session: active,
+        result: load().finally(() => { if (ownProfileLoad === current) ownProfileLoad = null; }),
+      };
+      ownProfileLoad = current;
+      return current.result;
+    },
     async savePlayerProfile(profile: PlayerProfileUpdate, revision: number) {
       const saved = await withSession((token) => client.savePlayerProfile(profile, revision, token));
       if (state.profile?.id === saved.id) {
@@ -491,11 +511,6 @@ export function createStore<Photo = never>(storage: KeyValueStorage, client: Syn
       players.supersede();
       players.rememberDirectory(saved);
       return saved;
-    },
-    async searchPlayer(query: string) {
-      const username = normalizeUsername(query);
-      if (!username) throw new SyncError(usernameHelp);
-      return withSession((token) => client.searchPlayer(username, token));
     },
     async actOnPeople(action: PlayerAction) {
       if (action.type === 'username') return saveUsername(action.username);

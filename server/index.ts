@@ -4,17 +4,15 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ensureDemoGroups, isDemoProfile } from '../src/demo';
-import { applyGroupAction, createGroup, createGroupCode, creatorId, findByCode, groupFromLegacy, isMember, joinGroup, joinOpenGroup, removeAccountFromGroups, removeGroupMember, searchGroups, viewGroup, withStandingWeek, GroupError, type GroupCommand } from '../src/groups';
+import { applyGroupAction, createGroup, createGroupCode, creatorId, findByCode, groupFromLegacy, isMember, joinGroup, joinOpenGroup, removeAccountFromGroups, removeGroupMember, searchGroups, searchPage, viewGroup, withStandingWeek, GroupError, type GroupCommand } from '../src/groups';
 import { missingInviteGameMessage, previewInviteGroup, readInvite } from '../src/invites';
 import type { AccountSession, AppState, Group, Profile } from '../src/types';
-import { playerProfileId, validatePlayerProfile } from '../src/player-profile';
-import { claimableUsername, usernameClaimHelp } from '../src/people';
+import { emptyPlayingDetails, playerProfileId, validatePlayerProfile } from '../src/player-profile';
+import { claimableUsername, usernameClaimHelp, validSafetyPreferences } from '../src/people';
 import { migrateGroupPayments } from '../src/payments';
 import { allowedReturnUrl, applyConfirmedCharge, quoteCardPay, stripeCheckout, type CardCheckout } from './checkout';
 import { ensureDemoAccounts, loginAccount, registerAccount, toProfile, updateAccount, type Account } from './accounts';
 import { discoverPlayers, endConnection, favoriteConnection, findPlayer, holdUsername, playerDirectory, playerSafety, projectPlayerProfile, requestPlayer, respondToPlayer, saveUsername, usernameAvailable, type PlayerRequest, type UsernameHold } from './people';
-import { validSafetyPreferences } from '../src/people';
-import { emptyPlayingDetails } from '../src/player-profile';
 import { deliverDuePushJobs, expoPushTransport, isExpoPushToken, queueGameAlerts, type PushJob, type PushTransport } from './push';
 import { findSession, issueSession, type StoredAccountSession } from './sessions';
 import { createWebHandler } from './web';
@@ -516,7 +514,10 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
   }
 
   if (req.method === 'GET' && url.pathname === '/groups/search') {
-    send(res, 200, { groups: searchGroups(db.groups.filter(groupAvailable), url.searchParams.get('q') || '', actorId) });
+    const found = searchGroups(db.groups.filter(groupAvailable), url.searchParams.get('q') || '', actorId);
+    const page = url.searchParams.get('page');
+    // Older apps don't ask for a page and expect every result.
+    send(res, 200, page === null ? { groups: found } : searchPage(found, Number(page)));
     return;
   }
 

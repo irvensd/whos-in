@@ -5,24 +5,18 @@ import {
   courtsNeeded,
   defaultCap,
   enforceCap,
-  exportRosterPayload,
-  inviteText,
-  lineupText,
-  mergeImportedRoster,
   newSessionDraft,
   nextWeeklyDate,
-  parseRosterImport,
   askMaybesText,
   nightBeforeSummary,
   perPlayerFee,
   playerCharge,
   repeatSession,
   sessionStats,
-  stillOwesText,
+  stillOwesIds,
   owesSummary,
   playerOweLine,
   courtPayText,
-  upcomingSession,
   validateSessionDraft,
   venmoPayUrl,
   waitlistPosition,
@@ -273,24 +267,11 @@ describe('fees and pay links', () => {
 });
 
 describe('copy and recurring', () => {
-  it('builds a short invite for the group text', () => {
-    const text = inviteText(session());
-    expect(text).toContain("Who's In:");
-    expect(text).toContain('Memorial Park');
-    expect(text).toContain('2 courts, 8 spots');
-    expect(text).toContain('Reply IN, OUT, or MAYBE');
-    expect(text).not.toMatch(/[—–]/);
-  });
-
-  it('builds a lineup and a still-owes reminder', () => {
+  it('tracks who still owes and builds the payment message', () => {
     let current = applyRsvp(session(), 'a', 'in');
     current = applyRsvp(current, 'b', 'in');
     current.payments = legacyPayments({ a: true });
-    expect(lineupText(current, players)).toContain('In (2): Alex, Blair');
-    const owes = stillOwesText(current, players, { venmo: 'irvens', cashapp: 'irvens' });
-    expect(owes).toContain('- Blair');
-    expect(owes).not.toContain('- Alex');
-    expect(owes).toContain('https://venmo.com/irvens');
+    expect(stillOwesIds(current)).toEqual(['b']);
     expect(owesSummary(current)).toBe('1 still owes $16.');
     current.payments = legacyPayments({ a: true, b: true });
     expect(owesSummary(current)).toBe('Everyone is paid.');
@@ -316,51 +297,6 @@ describe('copy and recurring', () => {
 
   it('adds seven days across a month boundary', () => {
     expect(nextWeeklyDate('2026-10-29')).toBe('2026-11-05');
-  });
-
-  it('picks the next upcoming session, else the latest', () => {
-    const sessions = [
-      session({ id: 'old', date: '2026-10-10' }),
-      session({ id: 'soon', date: '2026-10-25' }),
-      session({ id: 'later', date: '2026-11-01' }),
-    ];
-    expect(upcomingSession(sessions, '2026-10-19')?.id).toBe('soon');
-    expect(upcomingSession(sessions, '2026-12-01')?.id).toBe('later');
-  });
-});
-
-describe('roster export and import', () => {
-  it('round trips a roster file', () => {
-    const payload = exportRosterPayload({
-      players: [{ id: 'p1', name: 'Alex', level: '3.5', venmo: 'alex', cashapp: '' }],
-      settings: { venmo: 'org', cashapp: 'org', defaultVenue: 'Memorial Park', defaultTime: '08:00', defaultCourts: 2 },
-    });
-    const imported = parseRosterImport(JSON.stringify(payload));
-    expect(imported.players[0].name).toBe('Alex');
-    expect(imported.settings?.venmo).toBe('org');
-  });
-
-  it('rejects a file that is not a roster', () => {
-    expect(() => parseRosterImport('{"foo":1}')).toThrow(/roster/i);
-  });
-
-  it('merges imported players by name without wiping the session list', () => {
-    const state = {
-      version: 1 as const,
-      players: [{ id: 'p1', name: 'Alex', level: '', venmo: '', cashapp: '' }],
-      sessions: [session({ id: 'keep' })],
-      settings: { venmo: '', cashapp: '', defaultVenue: '', defaultTime: '08:00', defaultCourts: 2 },
-    };
-    const next = mergeImportedRoster(state, {
-      players: [
-        { id: 'x', name: 'Alex', level: '4.0', venmo: 'alex', cashapp: '' },
-        { id: 'y', name: 'Blair', level: '', venmo: '', cashapp: 'blair' },
-      ],
-      settings: null,
-    });
-    expect(next.sessions).toEqual(state.sessions);
-    expect(next.players).toHaveLength(2);
-    expect(next.players[0].level).toBe('4.0');
   });
 });
 

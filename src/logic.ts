@@ -3,7 +3,6 @@ import { isPlayerPaid } from './payments';
 import type {
   AppState,
   Player,
-  RosterImport,
   RsvpChoice,
   RsvpReply,
   Session,
@@ -265,10 +264,6 @@ export function formatISODate(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
-export function todayISO(now = new Date()): string {
-  return formatISODate(now);
-}
-
 export function nextWeeklyDate(dateStr: string): string {
   const date = parseISODate(dateStr);
   date.setDate(date.getDate() + 7);
@@ -363,33 +358,9 @@ export function askMaybesText(session: Session, players: Player[], venue = sessi
   return `${joinNames(names)}: ${spots} ${formatSessionWhen(session)} at ${where}. Are you in?`;
 }
 
-export function inviteText(session: Session): string {
-  const when = formatSessionWhen(session) || 'this week';
-  const venue = session.venue?.trim() || 'TBD';
-  const courts = Number(session.courts) || 0;
-  const cap = Number(session.cap) || 0;
-  const courtLabel = courts === 1 ? '1 court' : `${courts} courts`;
-  return [`Who's In: ${when} at ${venue}`, `${courtLabel}, ${cap} spots`, 'Reply IN, OUT, or MAYBE'].join('\n');
-}
-
 function namesFor(ids: string[], players: Player[]): string[] {
   const byId = new Map(players.map((player) => [player.id, player.name]));
   return ids.map((id) => byId.get(id) || 'Unknown');
-}
-
-export function lineupText(session: Session, players: Player[]): string {
-  const stats = sessionStats(session);
-  const inNames = namesFor(inOrderIds(session), players);
-  const waitNames = namesFor(waitlistIds(session), players);
-  const maybeNames = namesFor(idsByStatus(session, 'maybe'), players);
-  const lines = [
-    `Lineup: ${formatSessionWhen(session)} at ${session.venue?.trim() || 'TBD'}`,
-    `In (${stats.in}): ${inNames.join(', ') || 'none'}`,
-  ];
-  if (waitNames.length) lines.push(`Waitlist: ${waitNames.join(', ')}`);
-  if (maybeNames.length) lines.push(`Maybe: ${maybeNames.join(', ')}`);
-  lines.push(`Courts needed: ${stats.courtsNeeded}`);
-  return lines.join('\n');
 }
 
 export function stillOwesIds(session: Session): string[] {
@@ -438,53 +409,6 @@ export function courtPayText(session: Session, settings: Partial<Settings> = {},
   return lines.join('\n');
 }
 
-export function stillOwesText(session: Session, players: Player[], settings: Partial<Settings> = {}): string {
-  const fee = perPlayerFee(session);
-  const names = namesFor(stillOwesIds(session), players);
-  const when = formatSessionWhen(session);
-  const venue = session.venue?.trim() || 'TBD';
-  const lines = [
-    `Still owe for ${when} at ${venue} ($${formatMoney(fee)} each):`,
-    names.length ? names.map((name) => `- ${name}`).join('\n') : '- nobody',
-  ];
-  const venmo = venmoPayUrl(settings.venmo, fee, `${when} pickleball`);
-  const cash = cashAppPayUrl(settings.cashapp, fee);
-  if (venmo) lines.push(`Venmo: ${venmo}`);
-  if (cash) lines.push(`Cash App: ${cash}`);
-  return lines.join('\n');
-}
-
-export function payLinksMessage(session: Session, settings: Partial<Settings> = {}): string {
-  const fee = perPlayerFee(session);
-  const when = formatSessionWhen(session);
-  const venue = session.venue?.trim() || 'TBD';
-  const venmo = venmoPayUrl(settings.venmo, fee, `${when} pickleball`);
-  const cash = cashAppPayUrl(settings.cashapp, fee);
-  const lines = [`Court fee is $${formatMoney(fee)} each for ${when} at ${venue}`];
-  if (venmo) lines.push(`Venmo: ${venmo}`);
-  if (cash) lines.push(`Cash App: ${cash}`);
-  if (!venmo && !cash) lines.push('The organizer can add Venmo or Cash App in Group settings.');
-  return lines.join('\n');
-}
-
-export function latestSession(sessions: Session[]): Session | null {
-  return (
-    [...sessions].sort((a, b) => {
-      const stampA = `${a.date || ''}T${a.time || '00:00'}`;
-      const stampB = `${b.date || ''}T${b.time || '00:00'}`;
-      if (stampA !== stampB) return stampB.localeCompare(stampA);
-      return (b.createdAt || 0) - (a.createdAt || 0);
-    })[0] || null
-  );
-}
-
-export function upcomingSession(sessions: Session[], today = todayISO()): Session | null {
-  const future = sessions
-    .filter((session) => (session.date || '') >= today)
-    .sort((a, b) => `${a.date}T${a.time || '00:00'}`.localeCompare(`${b.date}T${b.time || '00:00'}`));
-  return future[0] || latestSession(sessions);
-}
-
 export function repeatSession(last: Session, now = Date.now()): Session {
   return {
     id: createId('s'),
@@ -522,61 +446,6 @@ export function newSessionDraft(settings: Partial<Settings> = {}, now = new Date
     totalCost: '',
     splitMode: 'even',
     fixedPerPlayer: '',
-  };
-}
-
-export function normalizePlayer(player: Partial<Player>, index = 0): Player {
-  return {
-    id: player.id || createId('p'),
-    name: String(player.name || '').trim() || `Player ${index + 1}`,
-    level: String(player.level || '').trim(),
-    venmo: normalizeHandle(player.venmo),
-    cashapp: normalizeHandle(player.cashapp),
-  };
-}
-
-export function exportRosterPayload(state: Pick<AppState, 'players' | 'settings'>) {
-  return {
-    type: 'whosin-roster',
-    version: 1 as const,
-    exportedAt: new Date().toISOString(),
-    players: state.players,
-    settings: state.settings,
-  };
-}
-
-export function parseRosterImport(raw: string | unknown): RosterImport {
-  const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
-  if (!data || !Array.isArray(data.players)) {
-    throw new Error("Not a Who's In roster file");
-  }
-  return {
-    players: data.players.map((player: Partial<Player>, index: number) => normalizePlayer(player, index)),
-    settings: data.settings ? { ...emptyState().settings, ...data.settings } : null,
-  };
-}
-
-export function mergeImportedRoster(state: AppState, imported: RosterImport): AppState {
-  const existingByName = new Map(state.players.map((player) => [player.name.toLowerCase(), player]));
-  const nextPlayers = [...state.players];
-  for (const player of imported.players) {
-    const match = existingByName.get(player.name.toLowerCase());
-    if (match) {
-      Object.assign(match, {
-        level: player.level || match.level,
-        venmo: player.venmo || match.venmo,
-        cashapp: player.cashapp || match.cashapp,
-      });
-    } else {
-      const added = { ...player, id: createId('p') };
-      nextPlayers.push(added);
-      existingByName.set(added.name.toLowerCase(), added);
-    }
-  }
-  return {
-    ...state,
-    players: nextPlayers,
-    settings: imported.settings ? { ...state.settings, ...imported.settings } : state.settings,
   };
 }
 

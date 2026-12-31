@@ -1,21 +1,23 @@
 # Who's In
 
-A React Native app (Expo, TypeScript) for the one person who organizes a regular pickleball group. Share an invite into the group text you already use, then tap each player In, Out, or Maybe as replies come in. The app counts courts (4 per court), keeps a waitlist, splits the court fee, and tracks who still owes.
+A React Native app (Expo, TypeScript) for organizing a regular pickleball group. Hosts schedule games, players reply In, Out, or Maybe, and the app handles the waitlist and the court fee.
 
-Organizers and players sign in to sync groups across devices. Players can discover public games and use an invitation code to join a private group. Organizers can also track guests who reply by text.
+Players sign in to keep their groups in sync across phones and the web. They can find public groups, or join private ones with an invite link, a code, or a direct invitation. Hosts can also add guests who reply by text.
 
-This project uses Expo SDK 58.
+This project uses Expo SDK 58. The web app is live at [who-s-in.vercel.app](https://who-s-in.vercel.app).
 
 ## What it does
 
-1. Save a roster (name, optional level, optional pay handles).
-2. Create a session: date, time, venue, courts, cap, court cost.
+1. Create a group and invite players with a link, a code, or their username. Add guests under **People**.
+2. Schedule a game with a date, time, venue, number of courts, player limit, and court cost.
 3. Share a game link in the group chat. Players go straight to the game after signing in or creating an account.
-4. Tap RSVPs. Overflow past the cap goes to the waitlist in tap order. A free spot promotes the first waitlisted player.
-5. Split the fee evenly, or set a fixed amount each. Share Venmo and Cash App links with the amount filled in.
-6. Record cash and external payments in Money and see payment history even after someone changes their RSVP.
-7. Repeat last week's session in one tap (same place and fee, date plus 7 days, empty RSVPs).
-8. Export or import the roster as a JSON file.
+4. Reply In, Out, or Maybe. On a phone, press and hold an upcoming game to reply without opening it. Hosts can set replies for anyone.
+5. Players beyond the limit join the waitlist in order. When a spot opens, the first waitlisted player gets it.
+6. Split the fee evenly or set a fixed amount each. Players can pay with Venmo or Cash App links that include the amount.
+7. Record cash and outside payments in **Payments**. Payment history stays even after someone changes their reply.
+8. Use **Repeat last game** to schedule the same game one week later with no replies.
+9. Add a game to the calendar, get directions to the court, and look back at past games in **History**.
+10. Connect with other players and share a playing profile.
 
 ## Run it
 
@@ -23,13 +25,6 @@ Use Node 22.13 or later on the Node 22 line.
 
 ```bash
 npm ci
-npm run sync
-```
-
-In a second terminal, start Expo.
-
-```bash
-npx expo start
 ```
 
 Accounts and groups are stored in the Supabase project `whos-in`. Copy `.env.example` to `.env.local` and set:
@@ -39,13 +34,36 @@ EXPO_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
 EXPO_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
 ```
 
-Restart Expo after changing those values. Sign-up and sign-in go through Supabase Auth. Games, replies, and payments are saved in Postgres, so phones do not need the laptop group server. Card checkout and push alerts stay off on this path.
+Then start Expo. Restart it after changing those values.
 
-The group server listens on port 8787 when Supabase is not configured. For a deployed app that still uses it, point `EXPO_PUBLIC_SYNC_URL` to the HTTPS address of the group server and keep `server/data.json` on a persistent volume. Deploy the updated client and server together. Users upgrading from a build that stored only a profile will sign in again with their existing accounts.
+```bash
+npm start
+```
 
-Set `EXPO_PUBLIC_INVITE_WEB_URL` to the deployed Expo web app's HTTPS base URL when building a native app for sharing invites in text messages. The web app uses its own address by default. Local development can use the Expo deep link.
+Sign-up and sign-in go through Supabase Auth. Games, replies, and payments are saved in Postgres. Card checkout and push alerts are off on this path.
 
-For local demo testing, add `WHOS_IN_DEMO_MODE=1` to `.env.local` before starting the group server. The app then shows the sample accounts. Each demo button signs in through the same session flow as a regular account.
+Invite links shared from the phone app point to the live web app. Set `EXPO_PUBLIC_INVITE_WEB_URL` to use a different HTTPS address. The web app uses its own address.
+
+## Test on your phone with Expo Go
+
+1. Install a build of **Expo Go** that supports SDK 58.
+2. On iPhone, Expo Go and the computer both need to be signed in to the same free Expo account. Run `npx expo login` on the computer, then sign in inside Expo Go.
+3. Run `npm start` on the same network as the phone. On a different network, run `npx expo start --go --tunnel`.
+4. Scan the QR code. On iPhone, use the Camera app and tap the banner. On Android, open Expo Go and tap Scan QR code.
+
+The preview is only served while Expo is running on the computer.
+
+### Local group server
+
+When Supabase is not configured, the app uses the local server in `server/` on port 8787.
+
+```bash
+npm run sync
+```
+
+For demo accounts, add `WHOS_IN_DEMO_MODE=1` to `.env.local` before starting the server. Each demo button signs in through the same session flow as a regular account.
+
+Set `EXPO_PUBLIC_SYNC_URL` when the phone can't reach the server on the local network, for example when using a tunnel. A deployed server needs an HTTPS address and a persistent volume for `server/data.json`. Deploy the client and server together.
 
 ## Optional extras
 
@@ -61,7 +79,7 @@ username the first time they open the app after extras come back.
 Players choose a username when they register. The local Supabase preview signs
 players in immediately and claims the username without sending a confirmation
 email. If someone claims the name first, the player chooses another. Existing
-players can add or edit their handle in **Edit Profile**.
+players can add or edit their handle in **Edit profile**.
 Former handles are reserved for 30 days. Player search resolves the current
 handle, and game records and connections stay attached to the account ID.
 
@@ -83,8 +101,9 @@ client rollback.
 
 ## Player profiles
 
-Open **My Profile** from Home. Use **Edit Profile** for your playing identity
-and **Account Settings** for account, payment, and notification controls.
+Open your profile from the avatar at the top of the main tabs. Use **Edit
+profile** for your playing identity and **Account settings** for account,
+payment, and notification controls.
 Authenticated players can find display names and usernames. Full profile
 details are shared with accepted connections by default. The owner can choose
 to share playing details with all signed-in players.
@@ -93,8 +112,8 @@ Supabase stores photos in the private `player-avatars` bucket. The
 `player-avatar` Edge Function issues short-lived photo links after checking
 the current profile visibility. It handles up to 20 photos per request. The app
 keeps loaded photos on the device and shows one again only while the server
-still lists that photo for the viewer. Signing out clears them. The HTTP backend supports text profiles,
-privacy, and connections. Photo controls are available on Supabase.
+still lists that photo for the viewer. Signing out clears them. The HTTP
+backend supports text profiles, privacy, and connections. Photo controls are available on Supabase.
 
 Apply the profile, avatar, and display name migrations and deploy the
 `player-avatar` Edge Function with the gateway JWT verification disabled as
@@ -124,12 +143,10 @@ join a new group. Keep the member-only reads in place during a rollback.
 
 ## Player safety and moderation
 
-Open **My Profile → Privacy & Safety** for profile visibility, requests,
-invitation preferences, blocked players, and reports. Reporting and photos
-require Supabase. Direct person-to-person invitations have no sender or
-delivery flow yet. Their eligibility rule lives in
-`whosin_private.can_invite_player`. The future sender must lock the pair,
-authorize the group or game, and check eligibility in its insert transaction.
+Open **Privacy and safety** from your profile for profile visibility, requests,
+invitation preferences, blocked players, and reports. Reporting, photos, and
+direct invitations require Supabase. The eligibility rule for direct
+invitations lives in `whosin_private.can_invite_player`.
 
 A personal block and a group restriction have separate effects. Blocking
 ends the personal relationship while common groups can keep showing the
@@ -233,13 +250,14 @@ server-side safety and discovery guards enabled during a client rollback.
 
 ## Direct group invitations
 
-Group creators can invite during group creation, from an existing group's
-invitation screen, or from another player's profile. Use the connection picker
+Group creators can invite during group creation, with **Invite players** under
+a group's **Share and invite** menu, or with **Invite to group** on another
+player's profile. Use the connection picker
 for favorites or accepted connections, or look up a registered player's exact
 username when their group-invitation preferences allow it. Send up to 20 at
 a time. If any sends fail, retry those players from the outcome screen.
 
-Players receive invitations under **Home → Invitations**. A pending invitation
+Players open invitations from the mail icon at the top of the main tabs. A pending invitation
 shows the group name, visibility, home court, aggregate member count, inviter,
 and expiration. Accepting joins that group through the standard membership
 transaction. Declining leaves the connection intact. External codes and links
@@ -272,14 +290,15 @@ changing the original destination. Switching back restores the original venue
 and its instructions. Direct and shared invitations show a venue label.
 Members can read the address and instructions from game details.
 
-Game Details shows the venue even for games saved with just a name. An active
+Game details show the venue even for games saved with just a name. Hosts move
+a game with **Move indoors** under **Host tools**. An active
 host can use **Add address** to open the picker directly on an upcoming game.
 The picker supports manual entry and recent courts. A street address with a
 city or postal code enables directions. A confirmed search result uses its
 pin for navigation. **Get directions** opens Apple Maps on iOS and Google Maps
 on Android and web. iOS also offers Google Maps. Members can copy the saved
-address. Upcoming Home and Groups cards link directly to directions when a
-member can see the destination.
+address. The next game card on Home and in a group links directly to
+directions when a member can see the destination.
 
 ### Geoapify setup
 
@@ -289,7 +308,7 @@ Supabase. The extension preserves the existing group document and previews.
 Older clients can still open games and RSVP. Use a current app to edit a
 provider-selected venue, because older editors only understand manual fields.
 
-Task 06B uses Geoapify's approved free plan for autocomplete and static maps.
+The app uses Geoapify's free plan for autocomplete and static maps.
 Set `EXPO_PUBLIC_GEOAPIFY_KEY` in an untracked `.env.local` for Expo Go or in the
 build's public environment, then restart or rebuild the app. Use a dedicated,
 restricted client key configured for autocomplete and static maps. Expo embeds
@@ -302,15 +321,7 @@ See the [Geoapify pricing](https://www.geoapify.com/pricing/),
 [static-map attribution requirements](https://apidocs.geoapify.com/docs/maps/static/).
 
 Geoapify allows commercial use on the free tier and storage of geocoding
-results with attribution. MapTiler's free tier is limited to noncommercial
-use and research and development. Mapbox Search Box results are for temporary
-use. Google Places limits storage of most results and requires billing for
-production. Public Nominatim disallows autocomplete.
-[Geoapify storage terms](https://www.geoapify.com/geocoding-api/) ·
-[MapTiler Cloud terms](https://www.maptiler.com/terms/cloud/) ·
-[Mapbox Search Box](https://docs.mapbox.com/api/search/search-box/) ·
-[Google Places policies](https://developers.google.com/maps/documentation/places/web-service/policies) ·
-[Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/)
+results with attribution. See the [Geoapify storage terms](https://www.geoapify.com/geocoding-api/).
 
 Search sends the entered venue or address query to Geoapify. A pinned preview
 sends the chosen coordinates once the picker or member-only game details opens.
@@ -322,8 +333,10 @@ migrations. The app can still display and navigate to previously saved pins.
 
 ## Staging on two phones
 
+Staging runs against the local group server, so build the web app without the Supabase settings.
+
 ```bash
-npm run web:build
+EXPO_NO_DOTENV=1 npm run web:build
 npm run stage
 ```
 
@@ -333,43 +346,27 @@ To test from cellular, point an HTTPS tunnel at `http://127.0.0.1:8789`. Open th
 
 For a native build using the same staging server, set `EXPO_PUBLIC_SYNC_URL` to the public HTTPS address ending in `/api` and `EXPO_PUBLIC_INVITE_WEB_URL` to the HTTPS address without `/api`.
 
-## Test on your phone with Expo Go
-
-1. Install a build of **Expo Go** that supports SDK 58.
-2. On the computer running this project, start the dev server:
-
-```bash
-npx expo start --tunnel
-```
-
-On the same network, `npx expo start` is enough. The Expo tunnel serves the app bundle. For sign-in on a different network, also set `EXPO_PUBLIC_SYNC_URL` to an API address the phone can reach.
-
-3. Scan the QR code.
-   - iPhone: Camera app, then tap the banner to open Expo Go.
-   - Android: Expo Go, then Scan QR code.
-4. On iPhone, Expo Go and the computer both need to be signed in to the same free Expo account. Run `npx expo login` on the computer, then sign in inside Expo Go.
-
-Nothing is published. The app is only served from the computer while `expo start` is running.
-
 ## Phone notifications
 
-On a signed iOS or Android build, turn on alerts under **You → Notifications**. Alerts go to the phones of signed-in players who opt in. A promotion alert opens the game that now has a spot. Time and venue alerts go to players who are in, waitlisted, or marked maybe.
+Push alerts only work with the local group server. On a signed iOS or Android build, turn on **Game alerts** under **Account settings → Notifications**. Alerts go to the phones of signed-in players who opt in. A promotion alert opens the game that now has a spot. Time and venue alerts go to players who are in, waitlisted, or marked maybe.
 
-Use a device build of the linked Expo project to test these alerts. Configure [Android FCM V1](https://docs.expo.dev/push-notifications/fcm-credentials/) or [iOS APNs](https://docs.expo.dev/push-notifications/push-notifications-setup/#get-credentials-for-development-builds) before building, and set the build’s sync URL to the same server used by the group. Expo Go and web continue to show game updates on-screen.
+Use a device build of the linked Expo project to test these alerts. Configure [Android FCM V1](https://docs.expo.dev/push-notifications/fcm-credentials/) or [iOS APNs](https://docs.expo.dev/push-notifications/push-notifications-setup/#get-credentials-for-development-builds) before building, and set the build’s sync URL to the same server used by the group. Expo Go and web show game updates on screen.
 
 If enhanced push security is enabled in Expo, set `WHOS_IN_EXPO_PUSH_ACCESS_TOKEN` on the server. Keep that token server-side.
 
-## Later store build
+## Cloud builds
 
-`app.json` has the iOS bundle id `app.whosin.pickleball` and the Android package `app.whosin.pickleball`. `eas.json` has development, preview, and production profiles. Do not submit yet. When you are ready:
+`app.json` has the iOS bundle id `app.whosin.pickleball`, the Android package `app.whosin.pickleball`, and the EAS project id. `eas.json` has development, preview, and production profiles.
+
+EAS stores `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` for all three environments, because cloud builds don't receive `.env.local`. Add any other `EXPO_PUBLIC_` setting there too.
 
 ```bash
 npx eas-cli@latest login
-npx eas-cli@latest init
+npx eas-cli@latest env:list --environment production
 npx eas-cli@latest build --profile preview --platform all
 ```
 
-`eas init` fills in the EAS project id. A store build needs an Apple Developer account for iOS and a Google Play account for Android. This repo does not submit or publish.
+Use `npm run start:dev` to connect a development build. A store build needs an Apple Developer account for iOS and a Google Play account for Android. Nothing in this repo submits or publishes automatically.
 
 ## Payment links
 
@@ -377,13 +374,27 @@ Venmo: `https://venmo.com/{username}?txn=pay&amount=7.20&note=Sat+pickleball`
 
 Cash App: `https://cash.app/$cashtag/7.20`
 
-Set the group’s Venmo username and Cash App $cashtag in Group settings. Players with a court fee can open those links from Money. After receiving cash or an external payment, the host can select the player, method, and amount under Record payment. Card checkout records the verified charge when it returns.
+Set the group’s Venmo username and Cash App $cashtag in **Group settings**. Players with a court fee can open those links from the game or from **Payments**. After receiving cash or an outside payment, the host uses **Record payment** to choose the player, amount, and method. On the local group server, card checkout records the verified charge when the player returns.
 
 ## Limits
 
 - Payment apps may ignore a prefilled amount or note depending on app version.
-- No chat, booking, ratings, or player-facing screens.
+- There is no chat, court booking, or player rating.
 
-## Tests
+## Project layout
 
-`npm test` covers account sessions, group permissions, shared games, roster import, waitlist behavior, and fee calculations.
+- `app/` holds the screens. Each file is a route.
+- `src/` holds the app logic. Shared interface components are in `src/components/ui/`.
+- `supabase/` holds database migrations, Edge Functions, and scheduled jobs.
+- `server/` holds the local group server.
+- [The design system](docs/design-system.md) describes the colors, spacing, and components.
+
+## Checks
+
+```bash
+npm run typecheck
+npm run lint
+npm test
+```
+
+The tests cover account sessions, group permissions, invitations, player safety, waitlists, payments, profile photos, and the design rules.

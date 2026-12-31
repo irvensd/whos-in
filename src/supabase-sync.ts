@@ -8,30 +8,25 @@ import {
   groupFromLegacy,
   isMember,
   leaveGroup,
-  searchGroups,
   viewGroup,
   withStandingWeek,
   type GroupCommand,
 } from './groups';
-import { normalizeHandle } from './logic';
+import { createGroupCache, type HeldGroup, type SyncedGroup } from './group-sync';
+import { publicVenueLabel } from './locations';
+import { formatISODate, formatSessionWhen, formatTimeValue, normalizeHandle } from './logic';
 import { presentInvitePreview, readInvite, type InviteParams } from './invites';
 import { claimableUsername, usernameClaimHelp, type PlayerDirectory, type PlayerIdentity, type PlayerReport, type PlayerSafety } from './people';
 import type { DiscoveryPage } from './player-discovery';
 import type { EligibleInvitationGroup, GroupInvitationHistory, GroupInvitationInbox, GroupInviteStatus } from './group-invitations';
 import { recoveryCredentials } from './recovery';
 import { verificationCredentials } from './verification';
-import { SyncError, type SyncClient } from './sync-client';
+import { isSyncUnavailable, SyncError, type SyncClient } from './sync-client';
 import { supabase } from './supabase';
-import type { AccountSession, AppState, Group, Profile, ProfileUpdate } from './types';
+import type { AccountSession, AppState, Group, GroupSummary, Profile, ProfileUpdate, Session } from './types';
 
 type StoredGroup = { body: Group; updated_at: string; member_count: number };
-
-const versions = new Map<string, string>();
-
-function remember(row: StoredGroup) {
-  versions.set(row.body.id, row.updated_at);
-  return row.body;
-}
+type FoundGroup = Omit<GroupSummary, 'nextWhen'> & { next: Pick<Session, 'date' | 'time'> | null };
 
 const unreachable = "Can't reach Who's In, so other phones can't see this yet.";
 
@@ -132,69 +127,105 @@ async function activatedProfile(): Promise<Profile> {
   }
 }
 
-async function visible(): Promise<StoredGroup[]> {
-  const { data, error, status } = await supabase.rpc('visible_groups');
+async function groupRpc<T>(name: string, params: Record<string, unknown>): Promise<T> {
+  const { data, error, status } = await supabase.rpc(name, params);
   // Ask the auth server whether a rejected token really means the sign-in is over.
   if (error && (status === 401 || status === 403)) await profile();
   if (error && status >= 500) throw new SyncError(unreachable, status);
+  if (error?.code === 'P0002') throw new SyncError(error.message, 404);
   if (error) fail(error);
-  const rows = (data || []) as StoredGroup[];
-  rows.forEach(remember);
-  return rows;
+  return data as T;
 }
 
-async function commit(group: Group, expected: string | null, attempt = 0): Promise<Group> {
+const groups = createGroupCache(async (known, targetId) =>
+  (await groupRpc<SyncedGroup[] | null>('sync_groups', { known, target_id: targetId ?? null })) || []);
+
+async function readGroup(viewer: string, groupId: string): Promise<HeldGroup | undefined> {
+  return (await groups.read(viewer, groupId))[0];
+}
+
+async function readOwnGroup(viewer: string, groupId: string): Promise<HeldGroup | undefined> {
+  const row = await readGroup(viewer, groupId);
+  return row && isMember(row.body, viewer) ? row : undefined;
+}
+
+function remember({ body, updated_at }: StoredGroup, viewer: string): Group {
+  if (isMember(body, viewer)) groups.remember(viewer, body, updated_at);
+  else groups.forget(body.id);
+  return body;
+}
+
+async function commit(group: Group, expected: string | null, viewer: string, attempt = 0): Promise<Group> {
   const { data, error } = await supabase.rpc('save_group', { next_body: group, expected_at: expected });
   if (error) {
     if (error.code === '23505' && attempt < 4) {
-      return commit({ ...group, code: createGroupCode() }, expected, attempt + 1);
+      return commit({ ...group, code: createGroupCode() }, expected, viewer, attempt + 1);
     }
     fail(error);
   }
-  return remember(data as StoredGroup);
+  return remember(data as StoredGroup, viewer);
 }
 
 const standingWeekRetry = new Map<string, number>();
 
-async function ensureStandingWeek(row: StoredGroup): Promise<Group> {
+async function ensureStandingWeek(row: HeldGroup, viewer: string): Promise<Group> {
   const next = withStandingWeek(row.body);
   if (next === row.body) return row.body;
   if ((standingWeekRetry.get(row.body.id) ?? 0) > Date.now()) return row.body;
   try {
-    return await commit(next, row.updated_at);
+    return await commit(next, row.updated_at, viewer);
   } catch (error) {
     if (!(error instanceof SyncError) || error.status !== 409) {
       standingWeekRetry.set(row.body.id, Date.now() + 60_000);
       return row.body;
     }
-    const fresh = (await visible()).find((item) => item.body.id === row.body.id);
+    const fresh = await readOwnGroup(viewer, row.body.id);
     if (!fresh) return row.body;
     const again = withStandingWeek(fresh.body);
     if (again === fresh.body) return fresh.body;
     try {
-      return await commit(again, fresh.updated_at);
+      return await commit(again, fresh.updated_at, viewer);
     } catch {
       return fresh.body;
     }
   }
 }
 
+function isConflict(error: unknown) {
+  return error instanceof SyncError && error.status === 409;
+}
+
 async function change(groupId: string, actorId: string, update: (current: Group) => Group): Promise<Group> {
   const attempts = 3;
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    const rows = await visible();
-    const current = rows.find((row) => row.body.id === groupId);
-    if (!current || !isMember(current.body, actorId)) {
-      throw new SyncError('This group is private.', 403);
-    }
-    const next = update(current.body);
+  const latest = async () => {
+    const row = await readOwnGroup(actorId, groupId);
+    if (!row) throw new SyncError('This group is private.', 403);
+    return row;
+  };
+  // Start from the copy already loaded. The server refuses the save if anyone else got there first.
+  const held = groups.get(actorId, groupId);
+  let unchecked = held !== undefined && isMember(held.body, actorId);
+  let current = held && unchecked ? held : await latest();
+  for (let attempt = 0; ; attempt += 1) {
     try {
-      return await commit(next, current.updated_at);
+      return await commit(update(current.body), current.updated_at, actorId);
     } catch (error) {
-      if (!(error instanceof SyncError) || error.status !== 409 || attempt === attempts - 1) throw error;
+      if (attempt === attempts - 1) throw error;
+      if (unchecked) {
+        // An outdated copy can be refused in other ways too, so check it before giving up.
+        if (isSyncUnavailable(error) || (error instanceof SyncError && error.status === 401)) throw error;
+        const fresh = await latest();
+        if (fresh.updated_at === current.updated_at && fresh.view === current.view && !isConflict(error)) throw error;
+        current = fresh;
+        unchecked = false;
+        // Trying the loaded copy doesn't use up one of the attempts.
+        attempt -= 1;
+        continue;
+      }
+      if (!isConflict(error)) throw error;
+      current = await latest();
     }
   }
-  throw new SyncError('Someone else updated this group. Try again.', 409);
 }
 
 function sessionFrom(data: { session: { access_token: string; expires_at?: number } | null }, person: Profile): AccountSession {
@@ -220,39 +251,35 @@ export function supabaseSync(): SyncClient {
     },
     async list() {
       const viewer = await viewerId();
-      const rows = (await visible()).filter((row) => isMember(row.body, viewer));
-      return Promise.all(rows.map((row) => ensureStandingWeek(row)));
+      const rows = (await groups.read(viewer)).filter((row) => isMember(row.body, viewer));
+      return Promise.all(rows.map((row) => ensureStandingWeek(row, viewer)));
     },
-    async search(query) {
-      const viewer = await viewerId();
-      const groups = (await visible()).map((row) => {
-        if (isMember(row.body, viewer) || row.body.members.length > 0) return row.body;
-        return {
-          ...row.body,
-          members: Array.from({ length: row.member_count }, () => ({
-            id: '',
-            name: '',
-            level: '',
-            venmo: '',
-            cashapp: '',
-            role: 'player' as const,
-            guest: true,
-          })),
-        };
+    async search(query, _token, page = 0) {
+      await viewerId();
+      const now = new Date();
+      const found = await groupRpc<{ groups: FoundGroup[]; nextPage: number | null }>('search_groups', {
+        query_text: query.trim().slice(0, 100),
+        local_now: `${formatISODate(now)}T${formatTimeValue(now)}`,
+        page,
       });
-      return searchGroups(groups, query, viewer);
+      return {
+        groups: found.groups.map(({ next, ...group }) => ({
+          ...group, venue: publicVenueLabel(group.venue || ''), nextWhen: next ? formatSessionWhen(next) : '',
+        })),
+        nextPage: found.nextPage ?? null,
+      };
     },
     async open(groupId) {
       const viewer = await viewerId();
-      const row = (await visible()).find((item) => item.body.id === groupId);
+      const row = await readGroup(viewer, groupId);
       if (!row) throw new SyncError('This group is private.', 403);
       if (!isMember(row.body, viewer)) return viewGroup(row.body, viewer);
-      return ensureStandingWeek(row);
+      return ensureStandingWeek(row, viewer);
     },
     async createGroup(input) {
       const person = await profile();
       const group = createGroup({ owner: person, ...input });
-      return commit(group, null);
+      return commit(group, null, person.id);
     },
     groupInvitations: {
       async create(input, requestId) {
@@ -260,7 +287,7 @@ export function supabaseSync(): SyncClient {
         const group = { ...createGroup({ owner: person, ...input }), id: requestId };
         for (let attempt = 0; attempt < 5; attempt++) {
           const { data, error } = await supabase.rpc('create_invitable_group', { next_body: group });
-          if (!error) return remember(data as StoredGroup);
+          if (!error) return remember(data as StoredGroup, person.id);
           if (error.code !== '23505' || attempt === 4) fail(error);
           group.code = createGroupCode();
         }
@@ -285,28 +312,31 @@ export function supabaseSync(): SyncClient {
         return peopleRpc<GroupInvitationHistory>('group_invitation_history', { target_group: groupId, page });
       },
       async respond(invitationId, decision) {
+        const viewer = await viewerId();
         const result = await peopleRpc<{ status: GroupInviteStatus; group: StoredGroup | null }>('respond_group_invitation', {
           invitation_id: invitationId, decision,
         });
-        return { status: result.status, group: result.group ? remember(result.group) : null };
+        return { status: result.status, group: result.group ? remember(result.group, viewer) : null };
       },
     },
     async importLegacy(legacy) {
       const person = await profile();
       const imported = groupFromLegacy(person, legacy);
       imported.id = importId(person.id, legacy);
-      const existing = (await visible()).find((row) => row.body.id === imported.id && isMember(row.body, person.id));
-      return existing ? existing.body : commit(imported, null);
+      const existing = await readOwnGroup(person.id, imported.id);
+      return existing ? existing.body : commit(imported, null, person.id);
     },
     async join(code, _token, sessionId) {
-      return remember(await peopleRpc<StoredGroup>('join_group', { invite_code: code, game_id: sessionId }));
+      const viewer = await viewerId();
+      return remember(await peopleRpc<StoredGroup>('join_group', { invite_code: code, game_id: sessionId }), viewer);
     },
     async joinOpen(groupId, _token, sessionId) {
-      return remember(await peopleRpc<StoredGroup>('join_group', { target_id: groupId, game_id: sessionId }));
+      const viewer = await viewerId();
+      return remember(await peopleRpc<StoredGroup>('join_group', { target_id: groupId, game_id: sessionId }), viewer);
     },
     async deleteGroup(groupId) {
       await peopleRpc<void>('delete_group', { target_group: groupId });
-      versions.delete(groupId);
+      groups.forget(groupId);
     },
     async leave(groupId) {
       const viewer = await viewerId();
@@ -314,6 +344,17 @@ export function supabaseSync(): SyncClient {
     },
     async act(groupId, action: Exclude<GroupCommand, { type: 'leave' }>) {
       const viewer = await viewerId();
+      if (action.type === 'rsvp') {
+        const held = groups.get(viewer, groupId);
+        if (held && !isMember(held.body, viewer)) throw new SyncError('This group is private.', 403);
+        return remember(await groupRpc<StoredGroup>('reply_to_game', {
+          target_group: groupId,
+          game_id: action.sessionId,
+          player_id: action.memberId,
+          reply: action.status,
+          toggle_reply: action.toggle !== false,
+        }), viewer);
+      }
       return change(groupId, viewer, (group) => applyGroupAction(group, { ...action, actorId: viewer }));
     },
     async startCheckout() {
@@ -411,6 +452,7 @@ export function supabaseSync(): SyncClient {
     },
     async signOut() {
       // Local scope clears the SDK's stored session before attempting network revocation.
+      groups.clear();
       const { error } = await supabase.auth.signOut({ scope: 'local' });
       if (error && !offline(error)) fail(error);
     },
@@ -467,6 +509,7 @@ export function supabaseSync(): SyncClient {
     async deleteAccount() {
       const { error } = await supabase.rpc('delete_account');
       if (error) fail(error);
+      groups.clear();
       await supabase.auth.signOut().catch(() => undefined);
     },
     async sessionProfile() {
@@ -493,7 +536,7 @@ export function supabaseSync(): SyncClient {
       }).eq('id', person.id).select('name, venmo, cashapp, username').single();
       if (error) fail(error);
       const next = { ...person, ...data };
-      const mine = (await visible()).filter((row) => isMember(row.body, person.id));
+      const mine = (await groups.read(person.id)).filter((row) => isMember(row.body, person.id));
       await Promise.all(mine.map((row) => {
         const update = (group: Group) => applyGroupAction(group, {
           type: 'update-self',
@@ -504,7 +547,7 @@ export function supabaseSync(): SyncClient {
         });
         const member = row.body.members.find((item) => item.id === person.id);
         if (member && member.name === (name ?? member.name) && member.venmo === next.venmo && member.cashapp === next.cashapp) return row.body;
-        return commit(update(row.body), row.updated_at).catch((problem: unknown) => {
+        return commit(update(row.body), row.updated_at, person.id).catch((problem: unknown) => {
           if (problem instanceof SyncError && problem.status === 409) return change(row.body.id, person.id, update);
           throw problem;
         });
@@ -566,10 +609,11 @@ export function supabaseSync(): SyncClient {
       return peopleRpc<PlayerIdentity[]>('group_restrictions', { target_group: groupId });
     },
     async moderateGroup(groupId, playerId, action) {
+      const viewer = await viewerId();
       const result = await peopleRpc<{ group: StoredGroup; restricted: PlayerIdentity[] }>('moderate_group_member', {
         target_group: groupId, target_player: playerId, operation: action,
       });
-      return { group: remember(result.group), restricted: result.restricted };
+      return { group: remember(result.group, viewer), restricted: result.restricted };
     },
     savePlayerSafety(preferences) {
       return peopleRpc<PlayerSafety>('save_player_safety', {

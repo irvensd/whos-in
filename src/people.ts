@@ -23,10 +23,6 @@ export function validSafetyPreferences(value: Record<string, unknown>): value is
     && invitePreferences.some((item) => item === value.groupInvites) && invitePreferences.some((item) => item === value.gameInvites);
 }
 
-export function invitationAllowed(preference: InvitePreference, connected: boolean, blocked: boolean): boolean {
-  return !blocked && (preference === 'players' || (preference === 'connections' && connected));
-}
-
 export const reportReasons = {
   harassment: 'Harassment or bullying',
   spam: 'Spam or unwanted invitations',

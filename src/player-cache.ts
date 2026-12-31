@@ -39,6 +39,8 @@ export function createPlayerCache<Photo>({ links, loader, now = Date.now }: {
   const profiles = new Map<string, Recalled<PlayerProfile>>();
   const identities = new Map<string, Recalled<PlayerIdentity>>();
   let directory: Recalled<PlayerDirectory> | null = null;
+  // Your own photo stays on screen through changes to other players' data.
+  let own: Recalled<string | null> | null = null;
   let queue: Wanted<Photo>[] = [];
   let checking = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -50,7 +52,7 @@ export function createPlayerCache<Photo>({ links, loader, now = Date.now }: {
   function keep(id: string, version: string, photo: Photo) {
     photos.delete(id);
     photos.set(id, { version, photo });
-    if (photos.size > maxPhotos) photos.delete(photos.keys().next().value!);
+    if (photos.size > maxPhotos) photos.delete([...photos.keys()].find((other) => other !== viewer)!);
     notify();
     return photo;
   }
@@ -163,14 +165,23 @@ export function createPlayerCache<Photo>({ links, loader, now = Date.now }: {
       profiles.clear();
       identities.clear();
       directory = null;
+      own = null;
       for (const { done } of queue.splice(0)) done(null);
       notify();
     },
     profile: (id: string | null) => recent(profiles.get(id ?? viewer)),
     identity: (id: string) => recent(identities.get(id)),
     directory: () => recent(directory),
+    /** The version of your own photo, kept until newer data replaces it. */
+    ownPhoto: () => own?.value ?? null,
+    ownPhotoIsFresh: () => Boolean(own && now() - own.at < recallMs),
     rememberProfile(profile: PlayerProfile) {
       const version = profile.details?.avatarVersion;
+      if (viewer && profile.id === viewer) {
+        const changed = (own?.value ?? null) !== (version || null);
+        own = { value: version || null, at: now() };
+        if (changed) notify();
+      }
       profiles.set(profile.id, { value: profile, at: now() });
       identities.set(profile.id, { at: now(), value: {
         id: profile.id, name: profile.name, username: profile.username, ...(version ? { avatarVersion: version } : {}),

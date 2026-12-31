@@ -10,7 +10,7 @@ import { Avatar, Icon, Text, TextButton } from './ui';
 const order = [0, 2, 1, 3];
 
 /** A pickleball court seen from above. Each player who is in takes a spot. */
-export function Court({ spots, small, animate = true }: { spots: CourtSpot[]; small?: boolean; animate?: boolean }) {
+export function Court({ spots, small }: { spots: CourtSpot[]; small?: boolean }) {
   const styles = useStyles();
   const arrived = useSettled();
   const diameter = small ? size.avatarSmall : size.touch;
@@ -21,7 +21,7 @@ export function Court({ spots, small, animate = true }: { spots: CourtSpot[]; sm
         const spot = spots[order[slot]];
         return (
           <View key={slot} style={styles.box}>
-            {spot ? <Spot key={spot.key} spot={spot} diameter={diameter} animate={animate && arrived} small={small} /> : null}
+            {spot ? <Spot key={spot.key} spot={spot} diameter={diameter} animate={arrived} small={small} /> : null}
           </View>
         );
       })}

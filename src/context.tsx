@@ -121,9 +121,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Your profile, connections, and their photos load ahead of time, so they're ready when opened.
   useEffect(() => {
+    if (!ready || !profileId || !features.social || !store.supportsProfilePhotos) return;
+    store.refreshOwnProfile().catch(() => undefined);
+  }, [ready, profileId, store]);
+  useEffect(() => {
     if (!ready || !socialId || !store.supportsProfilePhotos) return;
     store.playerDirectory().catch(() => undefined);
-    store.playerProfile().catch(() => undefined);
   }, [ready, socialId, store]);
 
   useEffect(() => {

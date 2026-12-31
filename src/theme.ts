@@ -150,9 +150,8 @@ export const space = {
 
 export type Space = (typeof space)[keyof typeof space];
 
-/** Small marks, inner controls, grouped surfaces, and capsules for actions. */
+/** Inner controls, grouped surfaces, and capsules for actions. */
 export const radius = {
-  small: 8,
   medium: 14,
   large: 24,
   full: 999,
@@ -189,7 +188,6 @@ export const motion = {
   enter: 240,
   exit: 160,
   pressScale: 0.97,
-  enterScale: 0.95,
   /** Strong ease-out for anything entering or responding. */
   easeOut: [0.23, 1, 0.32, 1] as [number, number, number, number],
   /** Settles without overshoot. */

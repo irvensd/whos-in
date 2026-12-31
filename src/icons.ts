@@ -17,7 +17,6 @@ const table = {
   'checkmark-circle-outline': ['checkmark.circle', 'check_circle'],
   'chevron-down': ['chevron.down', 'expand_more'],
   'chevron-forward': ['chevron.right', 'chevron_right'],
-  'chevron-up': ['chevron.up', 'expand_less'],
   'chevron-expand': ['chevron.up.chevron.down', 'unfold_more'],
   close: ['xmark', 'close'],
   'close-circle': ['xmark.circle.fill', 'cancel'],
