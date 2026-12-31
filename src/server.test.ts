@@ -665,7 +665,8 @@ describe('group server', () => {
       expect(JSON.parse(await readFile(file, 'utf8')).groups[0].sessions).toEqual(canceled.sessions);
 
       const invited = await sync.join(group.code, player.token, game.id);
-      expect(invited.sessions).toEqual(canceled.sessions);
+      expect(invited.sessions[0]).toMatchObject({ id: game.id, canceledAt: canceled.sessions[0].canceledAt, paid: {} });
+      expect(invited.sessions[0].payments).toBeUndefined();
       await expect(sync.act(group.id, { type: 'rsvp', sessionId: game.id, memberId: player.profile.id, status: 'in' }, player.token))
         .rejects.toMatchObject({ status: 409 });
       await expect(sync.act(group.id, { type: 'update-session', sessionId: game.id, draft }, host.token))
@@ -676,6 +677,28 @@ describe('group server', () => {
       const preview = await sync.open(group.id, player.token);
       expect(preview.sessions[0]).toMatchObject({ id: game.id, canceledAt: canceled.sessions[0].canceledAt, rsvps: {}, payments: [] });
       expect((await sync.open(group.id, host.token)).sessions.find((session) => session.id === game.id)).toEqual(canceled.sessions[0]);
+    });
+  });
+
+  it('serializes two phones claiming the last spot and promotes the other player', async () => {
+    await fixture(async (sync) => {
+      const host = await register(sync, alex);
+      const player = await register(sync, blair);
+      const group = await sync.createGroup({ name: 'League', venue: draft.venue, visibility: 'private' }, host.token);
+      await sync.join(group.code, player.token);
+      const { sessions: [game] } = await sync.act(group.id, { type: 'create-session', draft: { ...draft, cap: 1 } }, host.token);
+      const players = [host, player];
+      const reply = (person: AccountSession, status: 'in' | 'out') => sync.act(group.id, {
+        type: 'rsvp', sessionId: game.id, memberId: person.profile.id, status, toggle: false,
+      }, person.token);
+      await Promise.all(players.map(person => reply(person, 'in')));
+      const full = (await sync.open(group.id, host.token)).sessions[0];
+      expect(full.inOrder).toHaveLength(1);
+      expect(full.waitlistOrder).toHaveLength(1);
+      await reply(players.find(person => person.profile.id === full.inOrder[0])!, 'out');
+      const promoted = (await sync.open(group.id, player.token)).sessions[0];
+      expect(promoted.inOrder).toEqual(full.waitlistOrder);
+      expect(promoted.waitlistOrder).toEqual([]);
     });
   });
 
@@ -730,7 +753,7 @@ describe('group server', () => {
           { id: 'p_guest', name: 'Guest', level: '', venmo: '', cashapp: '' },
         ],
         sessions: [{
-          ...draft, id: 's_old', courts: 1, cap: 4, totalCost: 8, fixedPerPlayer: 0, createdAt: 1,
+          ...draft, durationMinutes: 120, id: 's_old', courts: 1, cap: 4, totalCost: 8, fixedPerPlayer: 0, createdAt: 1,
           rsvps: { p_alex: 'in', p_guest: 'maybe' }, inOrder: ['p_alex'], waitlistOrder: [], paid: { p_alex: true },
         }],
       };
@@ -771,6 +794,31 @@ describe('group server', () => {
       await server?.close();
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it('carries an installment through host, player, retry, settlement and void over HTTP', async () => {
+    await fixture(async (sync) => {
+      const host = await register(sync, alex);
+      const player = await register(sync, blair);
+      const group = await sync.createGroup({ name: 'League', venue: 'Park', visibility: 'private' }, host.token);
+      await sync.join(group.code, player.token);
+      const { sessions: [game] } = await sync.act(group.id, { type: 'create-session', draft: {
+        ...draft, splitMode: 'fixed', fixedPerPlayer: 10, venueTimeZone: 'America/Chicago', durationMinutes: 75,
+      } }, host.token);
+      expect(game.durationMinutes).toBe(75);
+      const memberId = player.profile.id;
+      const record = { type: 'record-payment', paymentId: 'first', sessionId: game.id, memberId, method: 'cash', amountCents: 500 } as const;
+      await sync.act(group.id, record, host.token);
+      const retry = await sync.act(group.id, record, host.token);
+      expect(retry.sessions[0].payments).toHaveLength(1);
+      const read = async () => (await sync.open(group.id, player.token)).sessions[0];
+      expect((await read()).paid).toEqual({ [memberId]: 500 });
+      expect((await read()).payments).toBeUndefined();
+      await sync.act(group.id, { ...record, paymentId: 'second' }, host.token);
+      expect((await read()).paid).toEqual({ [memberId]: true });
+      await sync.act(group.id, { type: 'void-payment', sessionId: game.id, paymentId: 'second' }, host.token);
+      expect((await read()).paid).toEqual({ [memberId]: 500 });
+    });
   });
 
   it('only allows an authorized host to record or correct a manual payment', async () => {
@@ -833,11 +881,13 @@ describe('group server', () => {
       const paid = await sync.confirmCheckout(group.id, sessionId, started.checkoutSessionId, player.token);
       expect(paid.sessions[0]).toMatchObject({
         rsvps: { [player.profile.id]: 'out' }, feeLocked: 4, canceledAt: expect.any(Number),
-        payments: [{ memberId: player.profile.id, method: 'card', amountCents: 494 }],
+        paid: { [player.profile.id]: true },
       });
-      const [entry] = paid.sessions[0].payments!;
+      const [entry] = (await sync.open(group.id, host.token)).sessions[0].payments!;
+        expect(entry).toMatchObject({ memberId: player.profile.id, method: 'card', amountCents: 494 });
       const retry = await sync.confirmCheckout(group.id, sessionId, started.checkoutSessionId, player.token);
-      expect(retry.sessions[0].payments).toEqual([entry]);
+      expect(retry.sessions[0].payments).toBeUndefined();
+        expect((await sync.open(group.id, host.token)).sessions[0].payments).toEqual([entry]);
       await expect(sync.act(group.id, { type: 'void-payment', sessionId, paymentId: entry.id }, host.token)).rejects.toThrow(/manual/);
     }, { cardCheckout });
   });

@@ -29,3 +29,13 @@ jobs:
       - run: npm run lint
       - run: npm test -- --runInBand
       - run: npm run web:build
+        env:
+          EXPO_PUBLIC_SHOW_EXTRAS: '0'
+      - name: Exercise signup, group creation and reload on a phone-sized browser
+        run: |
+          npm install --prefix e2e --no-save playwright@1.56.1
+          e2e/node_modules/.bin/playwright install --with-deps chromium
+          npm run stage &
+          trap 'kill $!' EXIT
+          curl --retry 15 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8789/api/health
+          node e2e/signup.mjs

@@ -1,6 +1,8 @@
 import { Stack, ThemeProvider, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { reportFailure } from '../src/monitoring';
+import { Button, Notice, Page } from '../src/components/ui';
+import { Component, type ReactNode, useEffect, useState } from 'react';
 import { Platform } from 'react-native';
 import { sheetOptions, useNavigationTheme, useStackOptions } from '../src/components/navigation';
 import { OpenGameNotifications } from '../src/components/OpenGameNotifications';
@@ -57,12 +59,35 @@ function useTabTitle() {
   return current;
 }
 
+class AppBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch() {
+    reportFailure('render');
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <Page>
+        <Notice tone="danger">This screen couldn't load.</Notice>
+        <Button label="Try again" onPress={() => this.setState({ failed: false })} />
+      </Page>
+    );
+  }
+}
+
 export default function RootLayout() {
   const tabTitle = useTabTitle();
   const theme = useNavigationTheme();
   const options = useStackOptions();
   return (
     <ThemeProvider value={theme}>
+    <AppBoundary>
     <AppProvider>
       <WebAccessibility />
       <OpenGameNotifications />
@@ -103,6 +128,7 @@ export default function RootLayout() {
         <Stack.Screen name="pay-return" options={{ headerShown: false, title: 'Payment' }} />
       </Stack>
     </AppProvider>
+    </AppBoundary>
     </ThemeProvider>
   );
 }

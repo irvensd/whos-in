@@ -36,13 +36,15 @@ export default function EditSessionScreen() {
   return (
     <Page>
     <Lede>{`Changes appear for everyone in ${group.name}.`}</Lede>
-    <SessionForm
+    <SessionForm editing
       recents={recentLocations(group)}
       openLocation={editLocation === '1'}
       lockLocation={`${session.date}T${session.time}` <= venueClock(new Date(), session.venueTimeZone)}
       initial={{
         date: session.date,
         time: session.time,
+        durationMinutes: session.durationMinutes,
+        venueTimeZone: session.venueTimeZone,
         venue: location?.name ?? session.venue,
         location,
         locationInstructions: session.locationInstructions,

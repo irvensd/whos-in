@@ -10,7 +10,7 @@ import { Avatar, Badge, Button, Card, Confirm, EmptyState, Hero, List, ListItem,
 import { useApp } from '../../../../../src/context';
 import { canRunWeek, creatorId, isCreator } from '../../../../../src/groups';
 import { cashAppPayUrl, formatDate, formatMoney, formatSessionWhen, inOrderIds, paidCount, perPlayerFee, playerById, playerCharge, separateWhen, stillOwesIds, venmoPayUrl } from '../../../../../src/logic';
-import { isManualPaymentMethod, isPlayerPaid, manualPaymentMethods, paymentRecords, playerPayment } from '../../../../../src/payments';
+import { balance, creditCents, isManualPaymentMethod, isPlayerPaid, manualPaymentMethods, paymentRecords, playerPayment } from '../../../../../src/payments';
 import { openLink } from '../../../../../src/share';
 import type { PaymentRecord } from '../../../../../src/types';
 
@@ -53,9 +53,10 @@ export default function MoneyScreen() {
   const receipt = session.payments && playerPayment(session, profile.id);
   const iAmIn = inIds.includes(profile.id);
   const canPay = !canceled && !host && iAmIn && !paid && fee > 0;
-  const charge = playerCharge(fee);
-  const venmo = venmoPayUrl(group.settings.venmo, fee, formatSessionWhen(session) + ' pickleball');
-  const cashapp = cashAppPayUrl(group.settings.cashapp, fee);
+  const remaining = balance(session, profile.id, fee);
+  const charge = playerCharge(remaining);
+  const venmo = venmoPayUrl(group.settings.venmo, remaining, formatSessionWhen(session) + ' pickleball');
+  const cashapp = cashAppPayUrl(group.settings.cashapp, remaining);
   const unpaid = stillOwesIds(session).length;
   const shareLine = session.splitMode !== 'fixed' && session.feeLocked != null
     ? 'The share stays at this amount.'
@@ -85,6 +86,7 @@ export default function MoneyScreen() {
       <RecordPaymentForm
         key={session.id}
         players={eligible}
+        remaining={(id) => balance(session, id, fee)}
         fee={canceled ? 0 : fee}
         onCancel={() => setRecording(false)}
         onRecord={async (memberId, method, amountCents) => {
@@ -101,9 +103,9 @@ export default function MoneyScreen() {
       {canceled ? (
         <Hero title="Game canceled" subtitle={separateWhen(formatSessionWhen(session, true))} detail={paid ? 'You paid' : undefined} />
       ) : paid ? (
-        <Hero icon="checkmark-circle" title={receipt?.amountCents == null ? 'Paid' : dollars(receipt.amountCents)} subtitle={receipt?.amountCents == null ? undefined : 'You paid'} detail={receipt ? paymentMethod(receipt) : undefined} />
+        <Hero icon="checkmark-circle" title={receipt?.amountCents == null ? 'Paid' : dollars(creditCents(session, profile.id))} subtitle={receipt?.amountCents == null ? undefined : 'You paid'} detail={receipt ? paymentMethod(receipt) : undefined} />
       ) : inIds.length ? (
-        <Hero title={fee > 0 ? shareAmount : 'No fee'} subtitle={fee > 0 ? (iAmIn && !host ? 'Your court share' : 'Per player') : undefined} detail={shareLine} />
+        <Hero title={canPay && remaining < fee ? dollars(Math.round(remaining * 100)) + ' left' : fee > 0 ? shareAmount : 'No fee'} subtitle={fee > 0 ? (iAmIn && !host ? 'Your court share' : 'Per player') : undefined} detail={shareLine} />
       ) : (
         <EmptyState icon="wallet-outline" title="No one is in yet" message="The court fee is split once players reply In." />
       )}
@@ -140,9 +142,9 @@ export default function MoneyScreen() {
             {canceled ? null : (
               <List>
                 {inPlayers.map((player) => {
-                  const entry = playerPayment(session, player.id);
+                  const entry = isPlayerPaid(session, player.id);
                   const role = player.id === hostId ? 'Host' : player.guest ? 'Guest' : '';
-                  const status = entry ? 'Paid' : fee > 0 ? 'Owes ' + shareAmount : 'No fee';
+                  const status = entry ? 'Paid' : fee > 0 ? 'Owes ' + dollars(Math.round(balance(session, player.id, fee) * 100)) : 'No fee';
                   return (
                     <ListItem key={player.id} title={player.name} subtitle={role} leading={<Avatar name={player.name} />}
                       accessibilityLabel={[player.name, role, status].filter(Boolean).join(', ')}

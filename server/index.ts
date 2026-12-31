@@ -4,12 +4,12 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ensureDemoGroups, isDemoProfile } from '../src/demo';
-import { applyGroupAction, createGroup, createGroupCode, creatorId, findByCode, groupFromLegacy, isMember, joinGroup, joinOpenGroup, removeAccountFromGroups, removeGroupMember, searchGroups, searchPage, viewGroup, withStandingWeek, GroupError, type GroupCommand } from '../src/groups';
+import { canRunWeek, applyGroupAction, createGroup, createGroupCode, creatorId, findByCode, groupFromLegacy, isMember, joinGroup, joinOpenGroup, removeAccountFromGroups, removeGroupMember, searchGroups, searchPage, viewGroup, withStandingWeek, GroupError, type GroupCommand } from '../src/groups';
 import { missingInviteGameMessage, previewInviteGroup, readInvite } from '../src/invites';
 import type { AccountSession, AppState, Group, Profile } from '../src/types';
 import { emptyPlayingDetails, playerProfileId, validatePlayerProfile } from '../src/player-profile';
 import { claimableUsername, usernameClaimHelp, validSafetyPreferences } from '../src/people';
-import { migrateGroupPayments } from '../src/payments';
+import { cacheOwnPaymentStatus, migrateGroupPayments } from '../src/payments';
 import { allowedReturnUrl, applyConfirmedCharge, quoteCardPay, stripeCheckout, type CardCheckout } from './checkout';
 import { ensureDemoAccounts, loginAccount, registerAccount, toProfile, updateAccount, type Account } from './accounts';
 import { discoverPlayers, endConnection, favoriteConnection, findPlayer, holdUsername, playerDirectory, playerSafety, projectPlayerProfile, requestPlayer, respondToPlayer, saveUsername, usernameAvailable, type PlayerRequest, type UsernameHold } from './people';
@@ -238,7 +238,11 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
   const actorId = actor.id;
   const peopleAccounts = () => db.accounts.filter((account) => demoMode || !isDemoProfile(account.id));
   const groupAvailable = (group: Group) => demoMode || !isDemoProfile(creatorId(group));
-  const presentGroup = (group: Group) => req.headers['x-client-info'] === locationClientInfo ? group : legacyVenueLabels(group);
+  const presentGroup = (group: Group) => {
+    const visible = isMember(group, actorId) && !canRunWeek(group, actorId)
+      ? cacheOwnPaymentStatus(group, actorId) : group;
+    return req.headers['x-client-info'] === locationClientInfo ? visible : legacyVenueLabels(visible);
+  };
   const myGroups = (groups: Group[]) => groups.filter((group) => groupAvailable(group) && isMember(group, actorId));
 
   function getGroup(groupId: string): Group {
@@ -616,11 +620,11 @@ async function route(req: IncomingMessage, res: ServerResponse, { db, enqueue, s
         } else if (body.action === 'remove') {
           const updated = removeGroupMember(group, playerId);
           if (updated !== group) await saveGroup(updated);
-          return { group: viewGroup(updated, actorId), restricted: restricted() };
+          return { group: presentGroup(viewGroup(updated, actorId)), restricted: restricted() };
         } else {
           throw new GroupError('Choose a valid membership action.');
         }
-        return { group: viewGroup(group, actorId), restricted: restricted() };
+        return { group: presentGroup(viewGroup(group, actorId)), restricted: restricted() };
       });
       send(res, 200, result);
       return;

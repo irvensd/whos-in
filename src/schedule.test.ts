@@ -1,5 +1,6 @@
+import { calendarEvent } from './calendar';
 import { createGroup } from './groups';
-import { replyForTap } from './logic';
+import { replyForTap, validateSessionDraft } from './logic';
 import { gameSchedule, gamesForPlayer, homeGames, playerRsvpLabel, quickReplies } from './schedule';
 import type { Session } from './types';
 
@@ -77,4 +78,18 @@ it('offers only the replies that would change something', () => {
   expect(labels(game('full', '2026-12-04', '18:00', full))).toEqual(['Join waitlist', 'Out', 'Maybe']);
   const waiting = game('waiting', '2026-12-04', '18:00', { ...full, alex: 'waitlist' });
   expect(quickReplies(waiting, owner.id)[0]).toEqual({ reply: '', label: 'Leave waitlist' });
+});
+
+it('orders by instant across zones and exports the saved duration', () => {
+  const now = new Date('2027-01-15T15:00:00Z');
+  const group = createGroup({ name: 'League', owner });
+  const west = { ...game('west', '2027-01-15', '08:00'), venueTimeZone: 'America/Los_Angeles', durationMinutes: 75 };
+  const east = { ...west, id: 'east', time: '09:30', venueTimeZone: 'America/New_York' };
+  group.sessions = [west, east];
+  const schedule = gameSchedule([group], now);
+  expect(schedule.history.map(row => row.session.id)).toEqual(['east']);
+  expect(schedule.upcoming.map(row => row.session.id)).toEqual(['west']);
+  expect(calendarEvent(group, west, now)?.end.toISOString()).toBe('2027-01-15T17:15:00.000Z');
+  expect(validateSessionDraft({ ...west, durationMinutes: 0 }).fields).toBeNull();
+  expect(validateSessionDraft({ ...west, venueTimeZone: 'bad-zone' }).fields).toBeNull();
 });

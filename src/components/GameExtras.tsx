@@ -28,7 +28,7 @@ export function GameExtras({ group, session, viewerId }: ScheduledGame & { viewe
 
   if (!hasTools && !playerLine) return null;
 
-  const links = courtPayLinks(session, group.settings);
+  const links = courtPayLinks(session, group.settings, viewerId);
   const paid = playerLine === 'Paid.';
   const canPay = Boolean(links.venmo || links.cashapp);
 

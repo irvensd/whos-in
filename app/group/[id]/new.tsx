@@ -33,7 +33,7 @@ export default function NewGroupSessionScreen() {
       feedback={<AppFlash />}
       onSubmit={async (draft) => {
         try {
-          const created = await store.createSession(group.id, { ...draft, ...(draft.location ? { venueTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}) });
+          const created = await store.createSession(group.id, draft);
           setFlash('Game scheduled.', { nextScreen: true, tone: 'success' });
           leaveSheet(`/group/${group.id}/session/${created.id}`);
         } catch (error) {

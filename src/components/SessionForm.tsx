@@ -1,13 +1,14 @@
 import { useState, type ReactNode } from 'react';
 import { features } from '../features';
-import { locationInstructionsLimit, locationLimits, simpleLocation, venueAddress, type VenueLocation } from '../locations';
+import { venueClock, locationInstructionsLimit, locationLimits, simpleLocation, venueAddress, type VenueLocation } from '../locations';
 import { LocationPicker, useLocationSupport } from './LocationPicker';
 import type { SessionDraft } from '../types';
-import { defaultCap, formatISODate, formatTimeValue, isPositiveInteger, validateSessionDraft } from '../logic';
+import { defaultCap, isPositiveInteger, validateSessionDraft } from '../logic';
 import { Button, DateTimeField, Field, FieldError, Form, List, ListBlock, ListItem, Notice, Section, SegmentedControl, Stack, Stepper, SwitchRow } from './ui';
 
 export function SessionForm({
   initial,
+  editing = false,
   recents,
   lockLocation,
   openLocation,
@@ -17,6 +18,7 @@ export function SessionForm({
   feedback,
 }: {
   initial: SessionDraft;
+  editing?: boolean;
   recents?: VenueLocation[];
   lockLocation?: boolean;
   openLocation?: boolean;
@@ -26,7 +28,7 @@ export function SessionForm({
   feedback?: ReactNode;
 }) {
   const locations = useLocationSupport();
-  const [draft, setDraft] = useState(initial);
+  const [draft, setDraft] = useState<SessionDraft>(() => ({ ...initial, durationMinutes: initial.durationMinutes ?? 120, venueTimeZone: editing ? initial.venueTimeZone : initial.venueTimeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC' }));
   const [courtsAtCapLink, setCourtsAtCapLink] = useState(Number(initial.cap) === defaultCap(Number(initial.courts)));
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -38,7 +40,7 @@ export function SessionForm({
   const inThePast = Boolean(
     !validation.errors.date &&
     !validation.errors.time &&
-    `${draft.date.trim()}T${draft.time.trim()}` < `${formatISODate(now)}T${formatTimeValue(now)}`,
+    `${draft.date.trim()}T${draft.time.trim()}` < venueClock(now, validation.fields?.venueTimeZone),
   );
 
   function set<K extends keyof SessionDraft>(key: K, value: SessionDraft[K]) {
@@ -62,6 +64,8 @@ export function SessionForm({
         <Form>
           <DateTimeField label="Date" mode="date" value={draft.date} error={errors.date} onChange={(value) => set('date', value)} />
           <DateTimeField label="Time" mode="time" value={draft.time} error={errors.time} onChange={(value) => set('time', value)} />
+          <Field label="Duration (minutes)" keyboardType="numeric" value={String(draft.durationMinutes)} error={errors.durationMinutes} onChangeText={(value) => set('durationMinutes', value)} />
+          {editing ? <Notice>Time zone {initial.venueTimeZone || 'device local'}</Notice> : <Field label="Venue time zone" value={draft.venueTimeZone || ''} autoCapitalize="none" error={errors.venueTimeZone} onChangeText={(value) => set('venueTimeZone', value.trim())} />}
         </Form>
         {inThePast ? <Notice tone="warning">This time has passed, so the game will appear in History.</Notice> : null}
       </Section>

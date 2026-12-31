@@ -1,5 +1,6 @@
-import { validateLocation, validateLocationInstructions } from './locations';
-import { isPlayerPaid } from './payments';
+import { venueTime } from './calendar';
+import { venueClock, validateLocation, validateLocationInstructions } from './locations';
+import { balance, isPlayerPaid } from './payments';
 import type {
   AppState,
   Player,
@@ -375,7 +376,9 @@ export function owesSummary(session: Session): string | null {
   if (fee <= 0 || sessionStats(session).in <= 0) return null;
   const owing = stillOwesIds(session).length;
   if (owing === 0) return 'Everyone is paid.';
-  const amount = shareAmount(fee);
+  const amounts = stillOwesIds(session).map(id => balance(session, id, fee));
+  if (new Set(amounts).size > 1) return owing + ' still owe ' + shareAmount(amounts.reduce((a, b) => a + b, 0)) + ' total.';
+  const amount = shareAmount(amounts[0]);
   return owing === 1 ? `1 still owes ${amount}.` : `${owing} still owe ${amount}.`;
 }
 
@@ -385,11 +388,11 @@ export function playerOweLine(session: Session, playerId: string): string | null
   const fee = perPlayerFee(session);
   if (fee <= 0) return null;
   if (isPlayerPaid(session, playerId)) return 'Paid.';
-  return `You owe ${shareAmount(fee)}.`;
+  return `You owe ${shareAmount(balance(session, playerId, fee))}.`;
 }
 
-export function courtPayLinks(session: Session, settings: Partial<Settings> = {}): { venmo: string; cashapp: string } {
-  const fee = perPlayerFee(session);
+export function courtPayLinks(session: Session, settings: Partial<Settings> = {}, viewer?: string): { venmo: string; cashapp: string } {
+  const fee = viewer ? balance(session, viewer, perPlayerFee(session)) : perPlayerFee(session);
   if (session.canceledAt != null || fee <= 0) return { venmo: '', cashapp: '' };
   const when = formatSessionWhen(session);
   return {
@@ -420,6 +423,7 @@ export function repeatSession(last: Session, now = Date.now()): Session {
     ...(last.venueTimeZone ? { venueTimeZone: last.venueTimeZone } : {}),
     courts: last.courts,
     cap: last.cap,
+    durationMinutes: last.durationMinutes ?? 120,
     totalCost: last.totalCost,
     splitMode: last.splitMode || 'even',
     fixedPerPlayer: last.fixedPerPlayer || 0,
@@ -467,6 +471,8 @@ export function draftToSessionFields(draft: SessionDraft) {
   return {
     date: draft.date,
     time: draft.time,
+    ...(draft.durationMinutes != null ? { durationMinutes: Number(draft.durationMinutes) } : {}),
+    ...(draft.venueTimeZone ? { venueTimeZone: draft.venueTimeZone } : {}),
     venue: String(draft.venue || '').trim(),
     ...(draft.location !== undefined ? { location: draft.location } : {}),
     ...(draft.locationInstructions !== undefined ? { locationInstructions: draft.locationInstructions } : {}),
@@ -520,6 +526,20 @@ export function validateSessionDraft(draft: Partial<SessionDraft> | null | undef
   const fixedPerPlayer = draftNumber(draft?.fixedPerPlayer, 0);
   const splitMode = draft?.splitMode === 'fixed' ? 'fixed' : 'even';
   const errors: SessionDraftErrors = {};
+  const durationMinutes = draftNumber(draft?.durationMinutes ?? 120);
+  if (!isPositiveInteger(durationMinutes) || durationMinutes > 1440) errors.durationMinutes = 'Enter 1 to 1440 minutes.';
+  const zone = draft?.venueTimeZone;
+  if (zone !== undefined) {
+    try {
+      if (typeof zone !== 'string' || !zone.trim()) throw new Error();
+      new Intl.DateTimeFormat('en-US', { timeZone: zone });
+      if (isSessionDate(date) && isSessionTime(time) && venueClock(venueTime(date, time, zone), zone) !== date + 'T' + time) {
+        errors.time = 'This time does not exist at the venue. Choose another time.';
+      }
+    } catch {
+      errors.venueTimeZone = 'Enter a time zone like America/New_York.';
+    }
+  }
   let location: SessionDraft['location'];
   let locationInstructions: string | undefined;
   try {
@@ -538,7 +558,7 @@ export function validateSessionDraft(draft: Partial<SessionDraft> | null | undef
   if (Object.keys(errors).length) return { errors, fields: null };
   return {
     errors,
-    fields: { date, time, venue: location?.name ?? venue, courts, cap, totalCost, splitMode,
+    fields: { date, time, ...(draft?.durationMinutes != null ? { durationMinutes } : {}), ...(zone ? { venueTimeZone: zone } : {}), venue: location?.name ?? venue, courts, cap, totalCost, splitMode,
       fixedPerPlayer: isSessionCost(fixedPerPlayer) ? fixedPerPlayer : 0,
       ...(location !== undefined ? { location } : {}),
       ...(locationInstructions !== undefined ? { locationInstructions } : {}),
