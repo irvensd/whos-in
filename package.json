@@ -1,6 +1,7 @@
 {
   "name": "whos-in",
   "main": "expo-router/entry",
+  "packageManager": "npm@10.9.2",
   "version": "0.1.0",
   "scripts": {
     "start": "expo start --go",
@@ -13,7 +14,7 @@
     "test": "jest",
     "typecheck": "tsc --noEmit && tsc -p server",
     "sync": "tsx server/index.ts",
-    "lint": "expo lint app src server supabase/functions"
+    "lint": "eslint app src server supabase/functions"
   },
   "dependencies": {
     "@expo/ui": "~58.2.1",
