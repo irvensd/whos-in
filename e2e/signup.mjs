@@ -17,9 +17,13 @@ try {
   await page.goto('http://127.0.0.1:8789/new-group');
   await page.getByPlaceholder('Friday night pickleball').fill('Evening League');
   await page.getByText('Create group', { exact: true }).last().click();
-  await page.getByText('Evening League', { exact: true }).first().waitFor();
+  await page.waitForURL('**/group/*');
+  const schedule = page.getByText('Schedule game', { exact: true }).filter({ visible: true }).first();
+  await schedule.waitFor();
   await page.reload();
-  await page.getByText('Evening League', { exact: true }).first().waitFor();
+  await schedule.waitFor();
+  await schedule.click();
+  await page.getByText('Duration (minutes)', { exact: true }).filter({ visible: true }).first().waitFor();
 } finally {
   await browser.close();
 }
