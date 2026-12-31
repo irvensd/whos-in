@@ -94,6 +94,7 @@ export default function RootLayout() {
       <StatusBar style="auto" />
       <Stack screenOptions={options}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false, title: tabTitle }} />
+        <Stack.Screen name="welcome-redesign" options={{ headerShown: false, title: "Who’s In" }} />
         <Stack.Screen name="sign-in" options={{ title: '', headerBackTitle: 'Home' }} />
         <Stack.Screen name="username-setup" options={{ title: features.social ? 'Username' : 'Signing in', headerShown: features.social }} />
         <Stack.Screen name="verify-email" options={{ title: 'Verify email' }} />

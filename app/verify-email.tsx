@@ -69,7 +69,7 @@ export default function VerifyEmailScreen() {
         {store.supportsEmailVerification ? (
           <Button label={sending ? 'Sending…' : 'Send new link'} disabled={sending || !email.trim()} onPress={resend} />
         ) : null}
-        <Button label="Back to sign in" variant={store.supportsEmailVerification ? 'plain' : 'primary'} onPress={() => router.replace('/sign-in')} />
+        <Button label="Back to sign in" variant={store.supportsEmailVerification ? 'plain' : 'primary'} onPress={() => router.replace('/sign-in?mode=in')} />
       </Stack>
     </Page>
   );

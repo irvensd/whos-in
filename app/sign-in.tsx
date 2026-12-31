@@ -1,4 +1,4 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect } from 'react';
 import { SignInForm } from '../src/components/SignInForm';
 import { Loading, Page } from '../src/components/ui';
@@ -29,6 +29,8 @@ export default function SignInScreen() {
   }, [router, signedIn, store]);
 
   if (!ready || state.profile) return <Loading full />;
+  // Old launch links have no mode. Only an explicit account action opens the form.
+  if (!creating && mode !== 'in') return <Redirect href="/welcome-redesign" />;
 
   return (
     <Page width="narrow">

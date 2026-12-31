@@ -59,7 +59,7 @@ export default function ResetPasswordScreen() {
     return (
       <MessageScreen icon="key-outline" title="Reset link unavailable"
         message={(checked?.url === url ? checked.error : undefined) || 'This reset link is missing or has expired. Request a new one from the sign-in screen.'}>
-        <Button label="Back to sign in" onPress={() => router.replace('/sign-in')} />
+        <Button label="Back to sign in" onPress={() => router.replace('/sign-in?mode=in')} />
       </MessageScreen>
     );
   }

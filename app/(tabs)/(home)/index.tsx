@@ -4,7 +4,6 @@ import { AppFlash } from '../../../src/components/AppFlash';
 import { GameExtras } from '../../../src/components/GameExtras';
 import { GroupActions } from '../../../src/components/GroupActions';
 import { GroupList } from '../../../src/components/GroupList';
-import { Landing } from '../../../src/components/Landing';
 import { MainHeader } from '../../../src/components/MainHeader';
 import { Reveal } from '../../../src/components/motion';
 import { nativeBar } from '../../../src/components/navigation';
@@ -34,14 +33,7 @@ export default function HomeScreen() {
   if (!ready) return <Loading full />;
 
   const profile = state.profile;
-  if (!profile) {
-    return (
-      <Landing
-        onCreate={() => router.push({ pathname: '/sign-in', params: { mode: 'up' } })}
-        onSignIn={() => router.push('/sign-in')}
-      />
-    );
-  }
+  if (!profile) return <Redirect href="/welcome-redesign" />;
 
   if (features.social && !profile.username && existing !== '1') return <Redirect href="/username-setup" />;
 
