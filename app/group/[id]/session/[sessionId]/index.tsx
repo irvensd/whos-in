@@ -175,7 +175,7 @@ export default function TallyScreen() {
         ListHeaderComponent={
           <Stack gap={24}>
             <GroupLoadNotice issue={issue} retrying={retrying} retry={retry} cached />
-            <GameHeading title={formatWeekday(session.date)} lines={[timeAndPlace(group, session), group.name]} />
+            <GameHeading title={formatWeekday(session.date)} lines={[timeAndPlace(group, session), [session.venueTimeZone, (session.durationMinutes ?? 120) + ' min'].filter(Boolean).join(' · '), group.name]} />
             <Stack gap={12}>
               <Card>
                 <Stack gap={12}>

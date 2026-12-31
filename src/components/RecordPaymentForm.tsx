@@ -9,9 +9,10 @@ const methodOptions = (Object.keys(manualPaymentMethods) as ManualPaymentMethod[
   label: manualPaymentMethods[value],
 }));
 
-export function RecordPaymentForm({ players, fee, onRecord, onCancel }: {
+export function RecordPaymentForm({ players, fee, remaining, onRecord, onCancel }: {
   players: Member[];
   fee: number;
+  remaining: (id: string) => number;
   onRecord: (memberId: string, method: ManualPaymentMethod, amountCents: number) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -35,6 +36,7 @@ export function RecordPaymentForm({ players, fee, onRecord, onCancel }: {
             <ListItem title={selected.name} leading={<Avatar name={selected.name} />}
               accessory={<TextButton label="Change" accessibilityLabel="Choose a different player" disabled={saving} onPress={() => setMemberId('')} />} />
           </List>
+          {fee > 0 ? <Hint>Balance due ${formatMoney(remaining(selected.id))}</Hint> : null}
           <Field label="Amount received" prefix="$" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" error={amountError} />
           <RadioList
             label="Payment method"
@@ -77,7 +79,7 @@ export function RecordPaymentForm({ players, fee, onRecord, onCancel }: {
                   chevron={false}
                   onPress={() => {
                     setMemberId(player.id);
-                    setAmount(fee > 0 ? formatMoney(fee) : '');
+                    setAmount(fee > 0 ? formatMoney(remaining(player.id)) : '');
                     setMethod('cash');
                     setError('');
                   }}

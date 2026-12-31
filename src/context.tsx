@@ -7,6 +7,7 @@ import { AppState } from 'react-native';
 import { features } from './features';
 import { emptyLocal } from './groups';
 import { photoLoader } from './photo-loader';
+import { reportFailure } from './monitoring';
 import { POLL_MS, startPolling } from './polling';
 import { accountSessionStorage } from './session-storage';
 import { createStore, LOCAL_KEY, type Store } from './store';
@@ -105,7 +106,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let stopped = false;
     const unsub = store.subscribe(setState);
-    store.hydrate().catch(() => store.getState()).then((next) => {
+    store.hydrate().catch(() => {
+      reportFailure('startup');
+      return store.getState();
+    }).then((next) => {
       if (stopped) return;
       setState(next);
       setReady(true);
@@ -139,7 +143,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!stopped) setOnline(true);
         return true;
       } catch {
-        if (!stopped) setOnline(false);
+        if (!stopped) {
+          setOnline(false);
+          reportFailure('sync');
+        }
         return false;
       }
     }, {

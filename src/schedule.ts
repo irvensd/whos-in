@@ -1,13 +1,14 @@
 import { effectiveLocation, indoorLocation, locationKey, scheduledLocation, venueClock } from './locations';
-import { formatISODate, formatTimeShort, formatTimeValue, formatWeekday, sessionStats, waitlistPosition } from './logic';
+import { formatTimeShort, formatWeekday, sessionStats, waitlistPosition } from './logic';
+import { venueTime } from './calendar';
 import type { Group, RsvpReply, Session } from './types';
 
 export type ScheduledGame = { group: Group; session: Session };
 
 export function gameSchedule(groups: Group[], now = new Date()) {
-  const currentTime = `${formatISODate(now)}T${formatTimeValue(now)}`;
+  const currentTime = Math.floor(now.getTime() / 60000) * 60000;
   const games = groups
-    .flatMap((group) => group.sessions.map((session) => ({ group, session, start: `${session.date}T${session.time || '00:00'}` })))
+    .flatMap((group) => group.sessions.map((session) => ({ group, session, start: venueTime(session.date, session.time || '00:00', session.venueTimeZone).getTime() })))
     .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
   const upcoming: ScheduledGame[] = [];
   const history: ScheduledGame[] = [];

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { GroupError, recordCardPayment } from '../src/groups';
 import { perPlayerFee, playerCharge } from '../src/logic';
-import { playerPayment } from '../src/payments';
+import { balance, isPlayerPaid } from '../src/payments';
 import type { Group } from '../src/types';
 
 export type CheckoutDraft = {
@@ -37,8 +37,8 @@ export function quoteCardPay(group: Group, memberId: string, sessionId: string) 
   if (!session) throw new GroupError('That day is gone.');
   if (session.canceledAt != null) throw new GroupError('This game is canceled.', 409);
   if (session.rsvps?.[memberId] !== 'in') throw new GroupError('Mark in before you pay.');
-  if (playerPayment(session, memberId)) throw new GroupError("You're already paid.");
-  const charge = playerCharge(perPlayerFee(session));
+  if (isPlayerPaid(session, memberId)) throw new GroupError("You're already paid.");
+  const charge = playerCharge(balance(session, memberId, perPlayerFee(session)));
   if (charge.totalCents <= 0) throw new GroupError("There's no court fee for this game.");
   return { charge, description: `${group.name} court share` };
 }

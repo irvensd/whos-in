@@ -2,7 +2,7 @@ import { displayNameHelp, normalizeDisplayName, type PlayerProfile, type PlayerP
 import { createPlayerCache, type PhotoLoader } from './player-cache';
 import { isDemoProfile } from './demo';
 import { applyGroupAction, emptyLocal, isMember, type GroupCommand, type GroupDefaults, type GroupModerationAction } from './groups';
-import { STORAGE_KEY, emptyState } from './logic';
+import { STORAGE_KEY, createId, emptyState } from './logic';
 import { cacheOwnPaymentStatus } from './payments';
 import { claimableUsername, usernameClaimHelp, type PlayerAction, type PlayerDirectory, type PlayerIdentity, type ReportReason, type SafetyPreferences } from './people';
 import type { DiscoveryQuery } from './player-discovery';
@@ -603,7 +603,7 @@ export function createStore<Photo = never>(storage: KeyValueStorage, client: Syn
       return replaceGroup(await withSession((token) => client.confirmCheckout(groupId, sessionId, checkoutSessionId, token)));
     },
     async recordPayment(groupId: string, sessionId: string, memberId: string, method: ManualPaymentMethod, amountCents: number) {
-      return act(groupId, { type: 'record-payment', sessionId, memberId, method, amountCents });
+      return act(groupId, { type: 'record-payment', paymentId: createId('payment'), sessionId, memberId, method, amountCents });
     },
     async voidPayment(groupId: string, sessionId: string, paymentId: string) {
       return act(groupId, { type: 'void-payment', sessionId, paymentId });

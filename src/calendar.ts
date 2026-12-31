@@ -3,8 +3,6 @@ import type { Group, Session } from './types';
 
 export type CalendarEvent = { id: string; title: string; start: Date; end: Date; location: string; timeZone?: string };
 
-/** Games have no saved end time, so the calendar holds a typical two hours. */
-const GAME_MS = 2 * 60 * 60 * 1000;
 
 /** The moment a wall-clock time happens at the venue, or on this device when the venue has no time zone. */
 export function venueTime(date: string, time: string, timeZone?: string): Date {
@@ -28,7 +26,7 @@ export function calendarEvent(group: Group, session: Session, now = new Date()):
     id: `${group.id}-${session.id}`,
     title: /pickleball/i.test(group.name) ? group.name : `Pickleball: ${group.name}`,
     start,
-    end: new Date(start.getTime() + GAME_MS),
+    end: new Date(start.getTime() + (session.durationMinutes ?? 120) * 60_000),
     location: [...new Set([place?.name?.trim(), venueAddress(place)])].filter(Boolean).join(', '),
     ...(session.venueTimeZone ? { timeZone: session.venueTimeZone } : {}),
   };

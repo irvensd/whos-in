@@ -1,14 +1,13 @@
+import { venueTime } from './calendar';
 import type { AppState, Group, GroupSearchPage, GroupSummary, GroupVisibility, LocalState, ManualPaymentMethod, Member, PaymentRecord, Player, Profile, RsvpReply, RsvpStatus, Session, SessionDraft, Settings } from './types';
-import { isManualPaymentMethod, legacyPayments, paymentRecords, playerPayment } from './payments';
+import { isPlayerPaid, isManualPaymentMethod, legacyPayments, paymentRecords, playerPayment } from './payments';
 import {
   applyRsvp,
   applySessionPatch,
   countByStatus,
   createId,
   draftToSessionFields,
-  formatISODate,
   formatSessionWhen,
-  formatTimeValue,
   lockShare,
   nextWeeklyDate,
   normalizeHandle,
@@ -36,7 +35,7 @@ export type GroupCommand =
   | { type: 'cancel-session'; sessionId: string }
   | { type: 'repeat-session'; sessionId: string }
   | { type: 'rsvp'; sessionId: string; memberId: string; status: RsvpReply; toggle?: boolean }
-  | { type: 'record-payment'; sessionId: string; memberId: string; method: ManualPaymentMethod; amountCents: number }
+  | { type: 'record-payment'; paymentId?: string; sessionId: string; memberId: string; method: ManualPaymentMethod; amountCents: number }
   | { type: 'void-payment'; sessionId: string; paymentId: string }
   | { type: 'add-guest'; name: string }
   | { type: 'update-settings'; settings: Partial<GroupDefaults> }
@@ -166,6 +165,8 @@ export function viewGroup(group: Group, memberId: string): Group {
       id: session.id,
       date: session.date,
       time: session.time,
+      venueTimeZone: session.venueTimeZone,
+      durationMinutes: session.durationMinutes,
       venue: publicVenueLabel(gameVenue(group, session)),
       courts: session.courts,
       cap: session.cap,
@@ -525,17 +526,18 @@ function sessionStart(session: Pick<Session, 'date' | 'time'>): string {
 
 /** Keep one future week on the schedule. Replies and payments start empty. A canceled week is skipped. */
 export function withStandingWeek(group: Group, now = new Date()): Group {
-  const current = `${formatISODate(now)}T${formatTimeValue(now)}`;
-  if (group.sessions.some((session) => session.canceledAt == null && sessionStart(session) >= current)) return group;
+  const start = (s: Session) => venueTime(s.date, s.time || '00:00', s.venueTimeZone).getTime();
+  const current = Math.floor(now.getTime() / 60000) * 60000;
+  if (group.sessions.some((session) => session.canceledAt == null && start(session) >= current)) return group;
   const template = group.sessions.reduce<Session | null>((latest, session) => {
-    if (!latest || sessionStart(session) > sessionStart(latest)) return session;
+    if (!latest || start(session) > start(latest)) return session;
     return latest;
   }, null);
   if (!template || !/^\d{4}-\d{2}-\d{2}$/.test(template.date)) return group;
   let date = template.date;
   for (let step = 0; step < 104; step += 1) {
     date = nextWeeklyDate(date);
-    if (`${date}T${template.time || '00:00'}` < current) continue;
+    if (start({ ...template, date }) < current) continue;
     if (group.sessions.some((session) => session.date === date)) continue;
     const repeated = repeatSession(template, now.getTime());
     return {
@@ -652,6 +654,7 @@ function trackLocationChange(group: Group, before: Session, after: Session, now 
 function sessionFromDraft(group: Group, session: Session, draft: SessionDraft, now: Date): Session {
   if (session.canceledAt != null) throw new GroupError('This game is canceled.', 409);
   const fields = requireValidSessionDraft(draft);
+  if (fields.venueTimeZone && fields.venueTimeZone !== session.venueTimeZone) throw new GroupError('The scheduled game time zone cannot be replaced.');
   if (fields.location === undefined && session.location && fields.venue !== session.venue && !session.indoors) {
     throw new GroupError('Use the location picker to change this venue.');
   }
@@ -731,10 +734,11 @@ function recordManualPayment(group: Group, action: Extract<GroupAction, { type: 
   if (!Number.isSafeInteger(amountCents) || amountCents <= 0) throw new GroupError('Enter a positive payment amount.');
   return updateGroupSession(group, sessionId, (session) => {
     const existing = playerPayment(session, memberId);
-    if (existing?.method === method && existing.amountCents === amountCents) return session;
-    if (existing) throw new GroupError('A payment is already recorded for this player.', 409);
+    if (action.paymentId && paymentRecords(session).some(row => row.id === action.paymentId)) return session;
+    if (!action.paymentId && existing?.method === method && existing.amountCents === amountCents) return session;
+    if (existing && isPlayerPaid(session, memberId)) throw new GroupError('A payment is already recorded for this player.', 409);
     const payment: PaymentRecord = {
-      id: createId('payment'), memberId, memberName: member.name, method, amountCents, recordedAt: Date.now(), recordedBy: actorId,
+      id: action.paymentId || createId('payment'), memberId, memberName: member.name, method, amountCents, recordedAt: Date.now(), recordedBy: actorId,
     };
     return { ...lockShare(session), payments: [...paymentRecords(session), payment] };
   });

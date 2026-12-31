@@ -29,6 +29,7 @@ export type Session = {
   id: string;
   date: string;
   time: string;
+  durationMinutes?: number;
   venue: string;
   location?: VenueLocation | null;
   locationInstructions?: string;
@@ -47,7 +48,7 @@ export type Session = {
   inOrder: string[];
   payments?: PaymentRecord[];
   /** Own paid status in restricted views, or a legacy map before migration. */
-  paid?: Record<string, boolean>;
+  paid?: Record<string, boolean | number>;
   confirmedCount?: number;
   waitlistCount?: number;
   feeLocked?: number;
@@ -150,6 +151,7 @@ export type LocalState = {
 };
 
 export type SessionDraft = {
+  durationMinutes?: number | string;
   date: string;
   time: string;
   venue: string;
