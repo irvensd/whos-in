@@ -21,7 +21,7 @@ This project uses Expo SDK 58. The web app is live at [who-s-in.vercel.app](http
 
 ## Run it
 
-Use Node 22.13 or later on the Node 22 line.
+Use Node 22.14.0 (see `.nvmrc`) and npm 10.9.2.
 
 ```bash
 npm ci
@@ -389,6 +389,21 @@ Set the group’s Venmo username and Cash App $cashtag in **Group settings**. Pl
 - `server/` holds the local group server.
 - [The design system](docs/design-system.md) describes the colors, spacing, and components.
 
+## Release notes for time zones, installments and monitoring
+
+Apply migrations in filename order through `20261231183100_app_failures.sql` before releasing clients. Publish the app and local server together. Older clients interpret a single receipt as settlement. Have organizers update before taking installments. Back up the database before rollout.
+
+- Pick the venue's IANA time zone when scheduling (for example, America/Chicago). The initial suggestion comes from the device. The zone is fixed after creation. Older games without a zone retain device-local times. Calendar entries use the saved duration, defaulting to 120 minutes.
+- Record each installment separately. A correction voids one receipt. Members see only their own settlement flag or partial credit in cents. Card receipts and legacy paid flags count as settled. A manual payment without a known share also counts as settled. The general group payment message still quotes the full share. Use individual payment links for remaining balances.
+- Signed-in production Supabase clients count render, startup and synchronization failures at most once per category per five minutes per running app. The app sends no error messages or stack traces. These best-effort reports can be lost offline. Use the Supabase SQL editor with an operator account to review the last day. The function prunes counters older than 30 days on the next report.
+
+```sql
+select bucket, category, occurrences
+from whosin_private.app_failures
+where bucket >= now() - interval '1 day'
+order by bucket desc, category;
+```
+
 ## Checks
 
 ```bash
@@ -396,5 +411,7 @@ npm run typecheck
 npm run lint
 npm test
 ```
+
+Run `bash supabase/tests/run-payment-access.sh` as a non-root user with PostgreSQL server tools on Linux. It builds a disposable database. GitHub Actions also serves an isolated web build with optional extras off and exercises signup, creating a group and reloading it in Chromium.
 
 The tests cover account sessions, group permissions, invitations, player safety, waitlists, payments, profile photos, and the design rules.

@@ -1,9 +1,12 @@
 import { chromium } from 'playwright';
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: 'chrome' });
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(15000);
+  page.on('response', response => {
+    if (response.status() >= 400) console.error(response.status(), new URL(response.url()).pathname);
+  });
   page.on('pageerror', error => console.error(error));
   await page.goto('http://127.0.0.1:8789/sign-in?mode=up');
   await page.getByPlaceholder('Jordan Smith').fill('Test Organizer');

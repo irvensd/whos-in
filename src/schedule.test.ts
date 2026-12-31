@@ -90,6 +90,7 @@ it('orders by instant across zones and exports the saved duration', () => {
   expect(schedule.history.map(row => row.session.id)).toEqual(['east']);
   expect(schedule.upcoming.map(row => row.session.id)).toEqual(['west']);
   expect(calendarEvent(group, west, now)?.end.toISOString()).toBe('2027-01-15T17:15:00.000Z');
+  expect(validateSessionDraft({ ...west, date: '2027-03-14', time: '02:30' }).errors.time).toBeDefined();
   expect(validateSessionDraft({ ...west, durationMinutes: 0 }).fields).toBeNull();
   expect(validateSessionDraft({ ...west, venueTimeZone: 'bad-zone' }).fields).toBeNull();
 });
